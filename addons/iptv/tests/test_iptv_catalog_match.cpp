@@ -5,6 +5,8 @@
 #include "IptvCatalogLogos.h"
 #include "IExternalArtworkHttpTransport.h"
 #include <fstream>
+#include <ctime>
+#include <fcntl.h>
 #include "IptvSourceMutation.h"
 #include "Database.h"
 
@@ -12,6 +14,7 @@
 #include <filesystem>
 #include <iostream>
 #include <sys/stat.h>
+#include <unistd.h>
 
 using namespace vdrsuite::iptv;
 using S = CatalogMatchState;
@@ -223,6 +226,114 @@ void catalogBrowseRequests() {
         "&catalogBrowse=1&catalogOffset=500001","&catalogBrowse=1&catalogCountry=AT&catalogCountry=DE"})
         CHECK(!parseBrowseRequest(uri+suffix,request));
     CHECK(parseBrowseRequest(uri+"&matches=1&catalogQuery=ZDF",request)&&!request.catalogBrowse&&request.matches);
+}
+
+void durableCatalog() {
+    auto root=(std::filesystem::temp_directory_path()/"iptv-metadata-XXXXXX").string();
+    CHECK(mkdtemp(root.data()));
+    const auto file=root+"/catalog-metadata-v1";
+    auto now=std::chrono::steady_clock::now();
+    const auto clock=[&]{return now;};
+    Source upstream;
+    {
+        CatalogSuggestions first(upstream.reader(),clock,root);
+        first.configure(true,"DE");first.refreshIfStale({});
+        CHECK(first.state()=="ready"&&first.lookup("ZDF.de")&&!first.lookup("Arte.fr"));
+        CHECK(first.contentRevision()==1&&!first.refreshDue()&&upstream.calls==2&&upstream.logoCalls==0);
+        struct stat st{};
+        CHECK(::lstat(file.c_str(),&st)==0&&S_ISREG(st.st_mode)&&(st.st_mode&07777)==0600);
+        const auto revision=first.contentRevision();
+        now+=std::chrono::hours(25);
+        CHECK(first.refreshDue());first.refreshIfStale({});
+        CHECK(first.contentRevision()==revision&&upstream.calls==4&&!first.refreshDue());
+        // Malformed second document cannot replace the last-good pair.
+        now+=std::chrono::hours(25);
+        upstream.feedJson="<html>";
+        first.refreshIfStale({});
+        CHECK(first.state()=="ready"&&first.contentRevision()==revision&&first.lookup("ZDF.de"));
+    }
+    const auto priorCalls=upstream.calls;
+    CatalogSuggestions restored(upstream.reader(),clock,root);
+    restored.refreshIfStale({});
+    CHECK(restored.state()=="disabled"&&upstream.calls==priorCalls&&!restored.refreshDue());
+    // Raw documents are re-filtered for current settings, not the old country.
+    restored.configure(true,"FR");restored.refreshIfStale({});
+    CHECK(restored.state()=="ready"&&restored.lookup("Arte.fr")&&!restored.lookup("ZDF.de"));
+    CHECK(restored.contentRevision()==1&&upstream.calls==priorCalls&&!restored.refreshDue());
+    // A restart with a stale file publishes the cached stand before network.
+    const auto wall=std::time(nullptr);
+    const struct timespec times[2]{{wall-172800,0},{wall-172800,0}};
+    CHECK(::utimensat(AT_FDCWD,file.c_str(),times,0)==0);
+    CatalogSuggestions stale(upstream.reader(),clock,root);
+    stale.configure(true,"DE");stale.refreshIfStale({});
+    CHECK(stale.state()=="ready"&&stale.lookup("ZDF.de")&&stale.refreshDue());
+    CHECK(upstream.calls==priorCalls);
+    stale.refreshIfStale({}); // current upstream failure
+    CHECK(stale.state()=="ready"&&stale.contentRevision()==1&&!stale.refreshDue());
+    now+=std::chrono::hours(2);
+    upstream.feedJson=feeds;
+    upstream.channelJson=R"([{"id":"New.de","name":"New","country":"DE"}])";
+    stale.refreshIfStale({});
+    CHECK(stale.state()=="ready"&&stale.lookup("New.de")&&!stale.lookup("ZDF.de"));
+    CHECK(stale.contentRevision()==2&&!stale.refreshDue());
+    // Uncommitted crash orphan is ignored, then removed on the next write.
+    {std::ofstream orphan(file+".tmp");orphan<<"partial";}
+    CatalogSuggestions again(upstream.reader(),clock,root);
+    again.configure(true,"DE");again.refreshIfStale({});
+    CHECK(again.lookup("New.de")&&!again.lookup("ZDF.de"));
+    now+=std::chrono::hours(25);
+    again.refreshIfStale({});
+    CHECK(!std::filesystem::exists(file+".tmp")&&again.contentRevision()==1);
+    // Truncated/corrupt cache falls back to network, not bogus matches.
+    CHECK(::truncate(file.c_str(),17)==0);
+    CatalogSuggestions broken(upstream.reader(),clock,root);
+    broken.configure(true,"DE");
+    const auto before=upstream.calls;
+    broken.refreshIfStale({});
+    CHECK(broken.lookup("New.de")&&upstream.calls==before+2);
+    // A same-size damaged document is caught by the checksum before parsing.
+    {
+        std::fstream damage(file,std::ios::in|std::ios::out|std::ios::binary);
+        damage.seekp(40);damage.put('X');CHECK(damage.good());
+    }
+    CatalogSuggestions damaged(upstream.reader(),clock,root);
+    damaged.configure(true,"DE");
+    const auto damagedCalls=upstream.calls;
+    damaged.refreshIfStale({});
+    CHECK(damaged.lookup("New.de")&&upstream.calls==damagedCalls+2);
+    // Cancellation after a complete response may not publish or overwrite.
+    bool cancelled=false;
+    const auto baseReader=upstream.reader();
+    CatalogSuggestions cancelledLoad([&](OrgDocument doc,std::string& body){
+        const auto result=baseReader(doc,body);
+        if(doc==OrgDocument::feeds)cancelled=true;
+        return result;
+    },clock,root);
+    cancelledLoad.configure(true,"DE");cancelledLoad.refreshIfStale({});
+    CHECK(cancelledLoad.lookup("New.de")&&!cancelled);
+    now+=std::chrono::hours(25);
+    upstream.channelJson=R"([{"id":"Other.de","name":"Other","country":"DE"}])";
+    cancelledLoad.refreshIfStale([&]{return cancelled;});
+    CHECK(cancelled&&cancelledLoad.lookup("New.de")&&!cancelledLoad.lookup("Other.de"));
+    CatalogSuggestions afterCancel(upstream.reader(),clock,root);
+    afterCancel.configure(true,"DE");afterCancel.refreshIfStale({});
+    CHECK(afterCancel.lookup("New.de")&&!afterCancel.lookup("Other.de"));
+    upstream.channelJson=R"([{"id":"New.de","name":"New","country":"DE"}])";
+    // Symlinks cannot be read as cache files; they may be safely replaced in
+    // the private owner, without touching the target or existing access modes.
+    CHECK(::rename(file.c_str(),(file+".other").c_str())==0);
+    CHECK(::symlink((file+".other").c_str(),file.c_str())==0);
+    CatalogSuggestions symlink(upstream.reader(),clock,root);
+    symlink.configure(true,"DE");
+    const auto calls=upstream.calls;
+    symlink.refreshIfStale({});
+    CHECK(symlink.lookup("New.de")&&upstream.calls==calls+2&&!std::filesystem::is_symlink(file));
+    CHECK(std::filesystem::exists(file+".other"));
+    // An unavailable cache location degrades to the original memory-only mode.
+    CatalogSuggestions unwritable(upstream.reader(),clock,root+"/not-present");
+    unwritable.configure(true,"DE");unwritable.refreshIfStale({});
+    CHECK(unwritable.lookup("New.de"));
+    std::filesystem::remove_all(root);
 }
 
 void lifecycle() {
@@ -711,6 +822,7 @@ int main() {
     lifecycle();
     catalogBrowsing();
     catalogBrowseRequests();
+    durableCatalog();
     requests();
     logos();
     logoData();

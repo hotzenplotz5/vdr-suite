@@ -7608,7 +7608,8 @@ bool DaemonRuntime::initialize()
         // enables it in the settings.
         if (iptvSourceRuntime_)
         {
-            iptvSourceRuntime_->setCatalog(vdrsuite::iptv::makeIptvCatalogSuggestions());
+            iptvSourceRuntime_->setCatalog(vdrsuite::iptv::makeIptvCatalogSuggestions(
+                (secrets / "iptv").string()));
             // Downloaded logos are private state, never a public static root.
             iptvSourceRuntime_->setLogos(vdrsuite::iptv::makeIptvCatalogLogos(
                 (secrets / "iptv").string()));
@@ -8213,7 +8214,8 @@ bool DaemonRuntime::initialize()
                     suggest=[runtime,worker](const SourceMetadata& source,const std::vector<CatalogRow>& rows,
                             const std::string& query,bool details){
                         auto view=runtime->suggest(source,rows,query,details);
-                        if (worker && ((view.state!="ready" && view.state!="disabled") || view.pending))
+                        if (worker && (runtime->catalog()->refreshDue() ||
+                            (view.state!="ready" && view.state!="disabled") || view.pending))
                             worker->requestCatalog();
                         return view;
                     };
@@ -8224,7 +8226,8 @@ bool DaemonRuntime::initialize()
                 if (runtime && runtime->catalog())
                     browse=[runtime,worker](const std::string& backend,const CatalogBrowseQuery& query){
                         auto view=runtime->browseCatalog(backend,query);
-                        if (worker && view.state!="ready" && view.state!="disabled")
+                        if (worker && (runtime->catalog()->refreshDue() ||
+                            (view.state!="ready" && view.state!="disabled")))
                             worker->requestCatalog();
                         return view;
                     };

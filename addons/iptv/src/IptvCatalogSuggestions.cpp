@@ -4,6 +4,13 @@
 #include "OsdJsonCursor.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <ctime>
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <tuple>
+#include <unistd.h>
 
 namespace vdrsuite::iptv {
 namespace {
@@ -40,6 +47,144 @@ std::string json(const CatalogMatch& match) {
     return out + "]}";
 }
 
+// One atomic, versioned pair of the two public metadata documents. The
+// private root is the existing IPTV state owner. No URLs from playlist
+// locators, logo document, guide document, or stream document are stored here.
+constexpr const char* cacheName = "catalog-metadata-v1";
+constexpr const char* cacheTemp = "catalog-metadata-v1.tmp";
+constexpr std::uint64_t cacheMagic = 0x3154414356545049ULL;
+constexpr std::size_t cacheLimit = 32 * 1024 * 1024;
+constexpr auto refreshInterval = std::chrono::hours(24);
+using CacheHeader = std::array<unsigned char,40>;
+struct CachedDocuments {
+    std::array<std::string,2> bodies;
+    std::chrono::seconds freshFor{};
+};
+struct CacheFd {
+    int value;
+    explicit CacheFd(int fd) : value(fd) {}
+    ~CacheFd() { if(value>=0)::close(value); }
+    CacheFd(const CacheFd&)=delete;
+    CacheFd& operator=(const CacheFd&)=delete;
+};
+bool cachePrivate(int fd,bool directory,struct stat& st) {
+    return fd>=0&&::fstat(fd,&st)==0&&st.st_uid==::geteuid()&&
+        (directory?S_ISDIR(st.st_mode)&&(st.st_mode&07777)==0700:
+                    S_ISREG(st.st_mode)&&(st.st_mode&07777)==0600);
+}
+bool cacheRead(int fd,void* data,std::size_t size) {
+    auto* p=static_cast<unsigned char*>(data);
+    while(size) {
+        const auto n=::read(fd,p,size);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)return false;
+        p+=n;size-=static_cast<std::size_t>(n);
+    }
+    return true;
+}
+bool cacheWrite(int fd,const void* data,std::size_t size) {
+    auto* p=static_cast<const unsigned char*>(data);
+    while(size) {
+        const auto n=::write(fd,p,size);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)return false;
+        p+=n;size-=static_cast<std::size_t>(n);
+    }
+    return true;
+}
+void cacheEncode(CacheHeader& h,std::size_t off,std::uint64_t n) {
+    for(std::size_t i=0;i<8;++i)h[off+i]=static_cast<unsigned char>(n>>(i*8));
+}
+std::uint64_t cacheDecode(const CacheHeader& h,std::size_t off) {
+    std::uint64_t n=0;
+    for(std::size_t i=0;i<8;++i)n|=static_cast<std::uint64_t>(h[off+i])<<(i*8);
+    return n;
+}
+// Detect accidental corruption; the private-state owner and the full JSON
+// parser supply trust and schema validation, not this non-cryptographic sum.
+std::uint64_t cacheChecksum(const std::string& body) {
+    std::uint64_t n=14695981039346656037ULL;
+    for(const unsigned char c:body){n^=c;n*=1099511628211ULL;}
+    return n;
+}
+std::optional<CachedDocuments> readCache(const std::string& root) {
+    if(root.empty())return {};
+    CacheFd dir(::open(root.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    struct stat st{};
+    if(!cachePrivate(dir.value,true,st))return {};
+    CacheFd file(::openat(dir.value,cacheName,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+    if(!cachePrivate(file.value,false,st)||st.st_size<0)return {};
+    CacheHeader h{};
+    if(!cacheRead(file.value,h.data(),h.size())||cacheDecode(h,0)!=cacheMagic)return {};
+    const auto a=cacheDecode(h,8),b=cacheDecode(h,16);
+    if(!a||!b||a>cacheLimit||b>cacheLimit||
+       static_cast<std::uint64_t>(st.st_size)!=h.size()+a+b)return {};
+    CachedDocuments result;
+    result.bodies[0].resize(static_cast<std::size_t>(a));
+    result.bodies[1].resize(static_cast<std::size_t>(b));
+    for(std::size_t i=0;i<2;++i)
+        if(!cacheRead(file.value,result.bodies[i].data(),result.bodies[i].size())||
+           cacheChecksum(result.bodies[i])!=cacheDecode(h,24+i*8))return {};
+    char extra;
+    if(::read(file.value,&extra,1)!=0)return {};
+    const auto now=std::time(nullptr);
+    // A future/invalid timestamp is stale, never an indefinite freshness grant.
+    if(now>=0&&st.st_mtime>=0&&st.st_mtime<=now) {
+        const auto age=std::chrono::seconds(now-st.st_mtime);
+        if(age<refreshInterval)result.freshFor=std::chrono::duration_cast<std::chrono::seconds>(refreshInterval-age);
+    }
+    return result;
+}
+void writeCache(const std::string& root,const CachedDocuments& docs,const OrgCancellation& stopped) {
+    if(root.empty()||(stopped&&stopped()))return;
+    CacheHeader h{};
+    cacheEncode(h,0,cacheMagic);
+    for(std::size_t i=0;i<2;++i) {
+        if(docs.bodies[i].empty()||docs.bodies[i].size()>cacheLimit)return;
+        cacheEncode(h,8+i*8,docs.bodies[i].size());
+        cacheEncode(h,24+i*8,cacheChecksum(docs.bodies[i]));
+    }
+    CacheFd dir(::open(root.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    struct stat st{};
+    if(!cachePrivate(dir.value,true,st))return;
+    // The existing schedule thread is the sole writer; clear a crash orphan.
+    if(::unlinkat(dir.value,cacheTemp,0)!=0&&errno!=ENOENT)return;
+    CacheFd file(::openat(dir.value,cacheTemp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600));
+    if(file.value<0)return;
+    bool ok=::fchmod(file.value,0600)==0&&cacheWrite(file.value,h.data(),h.size());
+    for(const auto& body:docs.bodies)ok=ok&&cacheWrite(file.value,body.data(),body.size());
+    if(ok&&::fsync(file.value)==0&&!(stopped&&stopped())&&
+       ::renameat(dir.value,cacheTemp,dir.value,cacheName)==0)
+        (void)::fsync(dir.value);
+    else (void)::unlinkat(dir.value,cacheTemp,0);
+}
+OrgRefreshResult parseCache(const CachedDocuments& docs,OrgCatalog& catalog,const OrgOptions& options,
+                            const OrgCancellation& stopped) {
+    return catalog.refresh([&](OrgDocument document,std::string& body){
+        const auto i=static_cast<std::size_t>(document);
+        if(i>=docs.bodies.size())return OrgRefreshResult::readError;
+        body=docs.bodies[i];return OrgRefreshResult::published;
+    },options,stopped);
+}
+// This owner loads only channels and feeds. Compare every field it publishes
+// before rebuilding the name index or notifying unchanged metadata.
+bool sameMetadata(const OrgSnapshot& old,const OrgSnapshot& next) {
+    const auto& a=old.channels();const auto& b=next.channels();
+    if(a.size()!=b.size())return false;
+    for(std::size_t i=0;i<a.size();++i) {
+        const auto& x=a[i];const auto& y=b[i];
+        if(std::tie(x.id,x.name,x.country,x.replacedBy,x.altNames,x.categories,x.closed,x.nsfw,x.ambiguousFeeds)!=
+           std::tie(y.id,y.name,y.country,y.replacedBy,y.altNames,y.categories,y.closed,y.nsfw,y.ambiguousFeeds)||
+           x.feeds.size()!=y.feeds.size())return false;
+        for(std::size_t j=0;j<x.feeds.size();++j) {
+            const auto& f=x.feeds[j];const auto& g=y.feeds[j];
+            if(std::tie(f.id,f.name,f.altNames,f.languages,f.broadcastArea,f.main)!=
+               std::tie(g.id,g.name,g.altNames,g.languages,g.broadcastArea,g.main))return false;
+        }
+    }
+    return true;
+}
+
 class HttpsReader {
 public:
     HttpsReader(const std::string& host, const std::string& base)
@@ -55,9 +200,10 @@ private:
 };
 }  // namespace
 
-CatalogSuggestions::CatalogSuggestions(OrgReader reader, Clock clock)
+CatalogSuggestions::CatalogSuggestions(OrgReader reader, Clock clock, std::string cacheRoot)
     : reader_(std::move(reader)),
-      clock_(clock ? std::move(clock) : Clock([] { return std::chrono::steady_clock::now(); })) {}
+      clock_(clock ? std::move(clock) : Clock([] { return std::chrono::steady_clock::now(); })),
+      cacheRoot_(std::move(cacheRoot)) {}
 
 void CatalogSuggestions::configure(bool enabled, const std::string& countries, bool logos) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -73,6 +219,7 @@ void CatalogSuggestions::configure(bool enabled, const std::string& countries, b
     countries_ = countries;
     ++config_;
     failed_ = false;
+    cacheAttempted_ = false;
     matcher_.reset();
     next_ = {};
 }
@@ -82,18 +229,23 @@ void CatalogSuggestions::refreshIfStale(const OrgCancellation& cancellation) {
     struct After {
         CatalogSuggestions& self;
         const OrgCancellation& cancellation;
-        ~After() { try { self.loadLogos(cancellation); } catch (...) {} }
+        bool defer = false;
+        ~After() { if(!defer)try { self.loadLogos(cancellation); } catch (...) {} }
     } after{*this, cancellation};
     OrgOptions options;
-    // Never part of the catalog: a logo failure must not affect matching.
     options.logos = options.streams = false;
     std::uint64_t config = 0;
+    bool tryCache=false;
+    std::shared_ptr<const CatalogMatcher> previous;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto now = clock_();
         if (!enabled_ || now < next_) return;
         next_ = now + std::chrono::hours(1);
         config = config_;
+        previous=matcher_;
+        tryCache=!previous&&!cacheAttempted_&&!cacheRoot_.empty();
+        cacheAttempted_=true;
         std::string code;
         for (const char c : countries_ + ',') {
             if (c != ',') code += c;
@@ -103,25 +255,69 @@ void CatalogSuggestions::refreshIfStale(const OrgCancellation& cancellation) {
             }
         }
     }
-    const auto changed = [&] {
+    const auto stopped = [&] {
+        if(cancellation&&cancellation())return true;
         std::lock_guard<std::mutex> lock(mutex_);
         return config != config_;
     };
-    // The matcher is the last good copy; a failed load leaves it in place.
-    OrgCatalog catalog;
-    const auto result = catalog.refresh(reader_, options, [&] {
-        return changed() || (cancellation && cancellation());
-    });
-    std::shared_ptr<const CatalogMatcher> next;
-    if (result == OrgRefreshResult::published)
-        next = std::make_shared<const CatalogMatcher>(catalog.snapshot());
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (config != config_) return;
-    failed_ = !next;
-    if (next) {
-        matcher_ = std::move(next);
-        next_ = clock_() + std::chrono::hours(24);
+    if(tryCache&&!stopped()) {
+        // Cache I/O is only here on the existing background owner. Restore a
+        // stale but valid snapshot first; an authorized reader can request
+        // its due network update after the normal SSE notification.
+        try {
+            if(const auto cached=readCache(cacheRoot_)) {
+                OrgCatalog disk;
+                if(parseCache(*cached,disk,options,stopped)==OrgRefreshResult::published&&!stopped()) {
+                    auto restored=std::make_shared<const CatalogMatcher>(disk.snapshot());
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if(config!=config_)return;
+                    matcher_=std::move(restored);
+                    ++contentRevision_;
+                    failed_=false;
+                    next_=clock_()+cached->freshFor;
+                    after.defer=true; // do not hold the restored state notification behind logo I/O
+                    return;
+                }
+            }
+        } catch (...) { /* Invalid/unreadable cache never disables live acquisition. */ }
     }
+    if(stopped())return;
+    OrgCatalog catalog;
+    CachedDocuments downloaded;
+    const auto result=catalog.refresh([&](OrgDocument doc,std::string& body){
+        if(!reader_)return OrgRefreshResult::readError;
+        const auto outcome=reader_(doc,body);
+        const auto i=static_cast<std::size_t>(doc);
+        if(outcome==OrgRefreshResult::published&&!cacheRoot_.empty()&&i<downloaded.bodies.size()&&body.size()<=cacheLimit)
+            downloaded.bodies[i]=body;
+        return outcome;
+    },options,stopped);
+    if(stopped())return;
+    const auto snapshot=catalog.snapshot();
+    std::shared_ptr<const CatalogMatcher> next;
+    if(result==OrgRefreshResult::published&&snapshot&&(!previous||!sameMetadata(previous->snapshot(),*snapshot)))
+        next=std::make_shared<const CatalogMatcher>(snapshot);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(config!=config_)return;
+        failed_=result!=OrgRefreshResult::published;
+        if(!failed_) {
+            if(next){matcher_=std::move(next);++contentRevision_;}
+            next_=clock_()+refreshInterval;
+        }
+    }
+    // A complete, fully parsed pair is the only thing that may replace the
+    // last-good file. Persistence failure never rolls back the live snapshot.
+    if(result==OrgRefreshResult::published)
+        try {writeCache(cacheRoot_,downloaded,stopped);} catch (...) {}
+}
+bool CatalogSuggestions::refreshDue() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return enabled_&&(clock_()>=next_||logosDueLocked());
+}
+std::uint64_t CatalogSuggestions::contentRevision() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return contentRevision_;
 }
 
 bool CatalogSuggestions::logosDueLocked() const {
@@ -302,8 +498,8 @@ CatalogBrowseView CatalogSuggestions::browse(const CatalogBrowseQuery& q) const 
     return view;
 }
 
-std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions() {
-    return std::make_shared<CatalogSuggestions>(HttpsReader("iptv-org.github.io", iptvOrgApiUrl));
+std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions(const std::string& cacheRoot) {
+    return std::make_shared<CatalogSuggestions>(HttpsReader("iptv-org.github.io", iptvOrgApiUrl),CatalogSuggestions::Clock{},cacheRoot);
 }
 
 }  // namespace vdrsuite::iptv

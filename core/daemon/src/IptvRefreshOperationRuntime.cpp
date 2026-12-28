@@ -57,8 +57,10 @@ void IptvRefreshOperationRuntime::schedule(std::string backend,Check check) {
             if(load&&catalog) {
                 try {
                     const auto before=catalog->state();
+                    const auto revision=catalog->contentRevision();
                     catalog->refreshIfStale([this]{return stopping_.load();});
-                    if(catalog->state()!=before&&catalogChanged_)catalogChanged_();
+                    if((catalog->state()!=before||catalog->contentRevision()!=revision)&&catalogChanged_)
+                        catalogChanged_();
                 } catch (...) { /* The last good catalog stays. */ }
             }
             // Missing logos in small batches, so scheduled checks stay due.

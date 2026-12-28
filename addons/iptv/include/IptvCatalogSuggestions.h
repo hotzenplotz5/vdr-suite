@@ -59,6 +59,10 @@ public:
     virtual bool logosDue() const { return false; }
     // Network. Call on an existing background thread only.
     virtual void refreshIfStale(const OrgCancellation& cancellation) = 0;
+    // Due work is requested by an already authorized existing read owner.
+    virtual bool refreshDue() const { return false; }
+    // Changes only when a new catalog projection is published.
+    virtual std::uint64_t contentRevision() const { return 0; }
     // "disabled", "loading", "unavailable" or "ready".
     virtual std::string state() const = 0;
     // Memory only. One JSON object per input; nullopt while not ready.
@@ -79,9 +83,11 @@ class CatalogSuggestions final : public ICatalogSuggestions {
 public:
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
     // Starts disabled.
-    explicit CatalogSuggestions(OrgReader reader, Clock clock = {});
+    explicit CatalogSuggestions(OrgReader reader, Clock clock = {}, std::string cacheRoot = {});
     void configure(bool enabled, const std::string& countries, bool logos = false) override;
     bool logosDue() const override;
+    bool refreshDue() const override;
+    std::uint64_t contentRevision() const override;
     // At most one load per 24 h, after a failure at most one attempt per hour.
     void refreshIfStale(const OrgCancellation& cancellation) override;
     std::string state() const override;
@@ -98,10 +104,11 @@ private:
     bool logosDueLocked() const;
     OrgReader reader_;
     Clock clock_;
+    std::string cacheRoot_;
     mutable std::mutex mutex_;
-    bool enabled_ = false, failed_ = false;
+    bool enabled_ = false, failed_ = false, cacheAttempted_ = false;
     std::string countries_;
-    std::uint64_t config_ = 0;
+    std::uint64_t config_ = 0, contentRevision_ = 0;
     std::shared_ptr<const CatalogMatcher> matcher_;
     std::chrono::steady_clock::time_point next_{}, logoNext_{};
     bool logos_ = false;
@@ -110,6 +117,6 @@ private:
 };
 
 // The public iptv-org API; nothing is requested until configured as enabled.
-std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions();
+std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions(const std::string& cacheRoot = {});
 
 }  // namespace vdrsuite::iptv

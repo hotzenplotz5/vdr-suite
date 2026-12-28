@@ -47,3 +47,6 @@ Off by default. Enable **IPTV-org verwenden** in the IPTV add-on settings (optio
 
 
 **Alternative Streams** in the player checks existing authorized playlists for matching, uniquely manual/strong channel and feed identities, never starts a stream automatically, and labels the playlist of each choice. Use **Weitere Treffer suchen** or **Alle Playlist-Einträge prüfen** for further pages/aliases. A selection rechecks both entries before the existing playback path starts. If no reliable identity is available, same-playlist name matches are labeled as unconfirmed similar senders. No external catalog stream URLs are imported.
+
+
+The optional sender catalog keeps a private, bounded last-good channels/feed metadata cache across restarts. On first authorized use a fresh cache avoids a new download; older data is available while an authorized read requests the existing background refresh. Invalid cache falls back to live acquisition. Disabling the catalog stops its reads/fetches; public cached metadata may remain for later re-enable. Separate logo consent/removal is unchanged. Conditional HTTP and upstream replacement-ID handling are still pending.

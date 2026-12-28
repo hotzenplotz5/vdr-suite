@@ -26,13 +26,16 @@ int main() {
     // A hanging catalog download must not occupy the refresh worker.
     struct Catalog final : ICatalogSuggestions {
         std::atomic<int> loads{0};
+        std::atomic<std::uint64_t> revision{0};
         std::atomic<bool> release{false};
         void configure(bool,const std::string&,bool) override {}
         void refreshIfStale(const OrgCancellation& cancelled) override {
             ++loads;
             while(!release&&!(cancelled&&cancelled()))std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if(release)++revision;
         }
         std::string state() const override {return release?"ready":"loading";}
+        std::uint64_t contentRevision() const override {return revision.load();}
         std::optional<std::vector<std::string>> suggest(const std::vector<CatalogMatchInput>&) const override {return {};}
         std::optional<CatalogName> lookup(const std::string&) const override {return {};}
         std::string search(const std::string&) const override {return "[]";}
@@ -124,6 +127,21 @@ int main() {
     worker.stop();  // cancels the hanging load
     assert(notifications>=5);
     assert(worker.start("backend","actor",source->sourceId,1,1,"third",[]{return true;}).statusCode==503);
+    // Publication with state ready -> ready must still emit the existing
+    // invalidation notification; a new in-memory content revision is enough.
+    const auto readyCatalog=std::make_shared<Catalog>();
+    readyCatalog->release=true;
+    runtime.setCatalog(readyCatalog);
+    std::atomic<int> catalogEvents{0};
+    IptvRefreshOperationRuntime readyWorker(db,ops,repository,runtime,{},[&]{++catalogEvents;});
+    readyWorker.schedule("backend",allow);
+    readyWorker.requestCatalog();
+    for(int i=0;i<1000&&catalogEvents.load()<1;++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(catalogEvents==1&&readyCatalog->contentRevision()==1);
+    readyWorker.requestCatalog();
+    for(int i=0;i<1000&&catalogEvents.load()<2;++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(catalogEvents==2&&readyCatalog->contentRevision()==2);
+    readyWorker.stop();
     db.close();std::filesystem::remove_all(root);
     std::cout<<"IPTV refresh operation lifecycle: PASS\n";
 }
