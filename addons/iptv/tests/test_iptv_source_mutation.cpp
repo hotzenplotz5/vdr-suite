@@ -9,6 +9,16 @@ int main() {
             ",\"name\":\"My IPTV\",\"kind\":\""+kind+"\",\"input\":\""+input+"\"}";
     };
     const std::string id(32,'a');
+    GuidePublicationRequest publication;
+    const auto request=std::string(R"({"backendId":"local","sourceId":")")+id+
+        R"(","expectedRevision":1,"generation":")"+id+
+        R"(","guideVersion":3,"providerVersion":"configured:1:2:3","digest":")"+std::string(64,'b')+
+        R"(","switchBackend":true})";
+    assert(parseGuidePublication(request,publication)&&publication.switchBackend&&publication.guideVersion==3);
+    assert(!parseGuidePublication(request.substr(0,request.size()-1)+R"(,"path":"/etc/epgd"})",publication));
+    auto invalidPublication=request;
+    invalidPublication.replace(invalidPublication.find("configured:1:2:3"),16,"none");
+    assert(!parseGuidePublication(invalidPublication,publication));
     const std::string url="https://example.test/playlist?token=fixture";
     SourceMutationRequest q;
     for(const std::string interval:{"0","6","12","24","1","junk"}) {

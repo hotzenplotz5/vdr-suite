@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """epgd publication without a channelmap writer. Synthetic files only."""
 import json
+import io
 import os
 from pathlib import Path
 import shutil
@@ -413,6 +414,117 @@ class MldFilterTest(unittest.TestCase):
             fragment.write_bytes(b'not a fragment\n')
             self.assertEqual(shell_filter(edited, fragment), edited)
 
+
+class WebPublicationTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.fx = Files(self.base)
+        self.db = self.base / 'suite.db'
+        self.root = self.base / 'secrets' / 'iptv'
+        self.root.mkdir(mode=0o700, parents=True)
+        with sqlite3.connect(self.db) as db:
+            db.executescript(f"""
+                CREATE TABLE addon_activation_intents AS SELECT 'iptv' module_id,'local' backend_id,
+                    1 desired_enabled,1 revision;
+                CREATE TABLE iptv_guide AS SELECT 'local' backend_id,'{ONE}' source_id,
+                    1 revision,1 version,'6|0||epgd' settings;
+                CREATE TABLE iptv_sources AS SELECT 'local' backend_id,'{ONE}' source_id,
+                    '{GEN}' active_generation,1 revision,1 active_revision,'m3u-file' kind;
+                CREATE TABLE iptv_catalog_entries AS SELECT 'local' backend_id,'{ONE}' source_id,
+                    '{GEN}' generation,'e' entry_id,0 position,'live' kind;
+                CREATE TABLE iptv_native_binding AS SELECT 'local' backend,'{ONE}' source,
+                    'e' entry,1 revision,1 verified,10001 tid;
+                CREATE TABLE security_actors AS SELECT 'admin' actor_id,'user' actor_type,1 active,'' revoked_at;
+                CREATE TABLE security_actor_permission_grants AS SELECT 'admin' actor_id,'role.admin' permission,
+                    '*' backend_id,1 active,'' revoked_at;
+                CREATE TABLE backend_runtime_generations AS SELECT 'local' backend_id,2 generation;
+                CREATE TABLE backend_agents(backend_id TEXT,backend_generation INTEGER);
+            """)
+        data = b'http://provider/private\0One.de'
+        locator = self.root / f'{ONE}.{GEN}.locators'
+        locator.write_bytes(struct.pack('<QQQQ', 0x31534C5054564956, 1, 32, len(data)) + data)
+        locator.chmod(0o600)
+        self.provider = self.root / f'{ONE}.1.guide-url'
+        self.provider.write_text('https://example.org/xml?key=private')
+        self.provider.chmod(0o600)
+        self.config = self.base / '.config/vdr-suite' / f'iptv-guide-{ONE}.env'
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(f'GUIDE_SCRIPT=/unused/helper.py\nSUITE_DB={self.db}\nBACKEND_ID=local\n'
+            f'EXTEPG_PORT=8080\nGUIDE_EXTRA_ARGS="--epgd-xml {self.fx.xml} --epgd-map {self.fx.map} '
+            f'--epgd-fragment {self.fx.fragment}"\n')
+        self.config.chmod(0o600)
+        self.version = extepg.web_provider_version(self.root, ONE, 1)
+
+    def invoke(self, *action, content=None, failure=False, fetch=None):
+        output = io.StringIO()
+        argv = ['helper', str(self.db), 'local', ONE, '--provider','--web','--web-actor','admin',
+                '--web-generation','2','--web-activation','1','--expected-revision','1',
+                '--expected-generation',GEN,'--expected-guide-version','1',
+                '--expected-provider-version',self.version,*action]
+        with patch.dict(os.environ, HOME=str(self.base)), patch.object(sys,'argv',argv), \
+                patch.object(sys,'stdout',output), patch.object(sys,'stderr',io.StringIO()), \
+                patch.object(extepg,'download',side_effect=fetch,return_value=content or guide()), \
+                patch.object(extepg,'send') as send:
+            if failure:
+                with self.assertRaises((ValueError, OSError)):
+                    extepg.main()
+                send.assert_not_called()
+                return
+            self.assertEqual(extepg.main(),0)
+            self.assertNotIn('private',output.getvalue())
+            return json.loads(output.getvalue()),send.call_count
+
+    def test_preview_explicit_publish_and_owner_pending(self):
+        original = self.fx.state()
+        report, calls = self.invoke('--publication-preview')
+        self.assertEqual((report['mapped'],report['total'],report['backend'],calls),(1,1,'epgd',0))
+        self.assertEqual(self.fx.state(),original)
+        self.assertFalse((self.root/(ONE+'.guide-state')).exists())
+        self.invoke('--publish',report['digest'],content=guide('Changed'),failure=True)
+        self.assertEqual(self.fx.state(),original)
+        result,calls=self.invoke('--publish',report['digest'])
+        self.assertEqual((result,calls),({'status':'pending'},0))
+        self.assertEqual(self.fx.map.read_bytes(),MANUAL)
+        self.assertEqual(self.fx.xml.read_bytes(),b'')
+        self.fx.apply()
+        report,_ = self.invoke('--publication-preview')
+        result,_ = self.invoke('--publish',report['digest'])
+        self.assertEqual(result,{'status':'sent'})
+        self.assertIn(b'News',self.fx.xml.read_bytes())
+
+    def test_extepg_and_explicit_switch(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE iptv_guide SET settings='6|0||extepg'")
+        report,calls=self.invoke('--publication-preview')
+        self.assertEqual((report['backend'],calls),('extepg',0))
+        result,calls=self.invoke('--publish',report['digest'])
+        self.assertEqual((result,calls),({'status':'sent'},1))
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE iptv_guide SET settings='6|0||epgd'")
+        report,_=self.invoke('--publication-preview')
+        self.assertEqual(report['previousBackend'],'extepg')
+        self.invoke('--publish',report['digest'],failure=True)
+        self.assertEqual(self.fx.fragment.read_bytes(),b'')
+        result,calls=self.invoke('--publish',report['digest'],'--switch-backend')
+        self.assertEqual((result,calls),({'status':'pending'},0))
+
+    def test_provider_target_and_revocation_fence(self):
+        report,_=self.invoke('--publication-preview')
+        original=self.fx.state()
+        original_config=self.config.read_text()
+        self.config.write_text(original_config.replace('8080','8081'))
+        self.invoke('--publish',report['digest'],failure=True)
+        self.config.write_text(original_config)
+        self.assertEqual(self.fx.state(),original)
+        def revoked(_):
+            with sqlite3.connect(self.db) as db:
+                db.execute('UPDATE security_actor_permission_grants SET active=0')
+            return guide()
+        report,_=self.invoke('--publication-preview')
+        self.invoke('--publish',report['digest'],fetch=revoked,failure=True)
+        self.assertEqual(self.fx.state(),original)
 
 class CliTest(unittest.TestCase):
     def test_approval_schedule_switch_and_remove(self):

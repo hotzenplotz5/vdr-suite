@@ -23,6 +23,8 @@ class IptvRefreshOperationRuntime final {
 public:
     using Admission=std::function<bool()>;
     using Import=std::function<NativeImportResult(const SourceMetadata&,const Admission&)>;
+    enum class GuideResult { sent, pending, notDispatched, unknown };
+    using Guide=std::function<GuideResult(const SourceMetadata&,const Admission&)>;
     using Notify=std::function<void(const std::string&)>;
     IptvRefreshOperationRuntime(Database& database,operations::MutationOperationRepository& operations,
         IptvCatalogRepository& repository,M3uSourceRuntime& sourceRuntime,Notify notify,
@@ -31,7 +33,7 @@ public:
     RefreshSubmission start(const std::string& backend,const std::string& actor,
         const std::string& sourceId,std::int64_t revision,std::uint64_t backendGeneration,
         const std::string& idempotencyKey,Admission admission,
-        Import importTask={},std::string fingerprint={});
+        Import importTask={},std::string fingerprint={},Guide guideTask={});
     using Check=std::function<std::uint64_t(const PlaylistSchedule&)>;
     void schedule(std::string backend,Check check);
     void runDue(const std::string& backend,const Check& check);
@@ -48,7 +50,7 @@ private:
     using State=operations::MutationOperationState;
     bool recover(const std::string& family);
     bool advance(Operation& op,State next,const std::string& result={});
-    void execute(Operation op,const SourceMetadata& source,const Admission& admission,const Import& importTask);
+    void execute(Operation op,const SourceMetadata& source,const Admission& admission,const Import& importTask,const Guide& guideTask);
     void interrupted(const std::string& id);
     Database& database_;
     operations::MutationOperationRepository& operations_;
@@ -62,6 +64,6 @@ private:
     std::condition_variable wake_;
     bool catalogRequested_=false;
     std::atomic<bool> stopping_{false},running_{false};
-    bool available_=false;
+    bool available_=false,guideAvailable_=false;
 };
 }

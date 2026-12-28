@@ -21,7 +21,7 @@ struct BrowseRequest {
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
     bool matches = false, catalogBrowse = false, nativeOnly = false;
-    bool guidePreview=false,guideDiscovery=false;
+    bool guidePreview=false,guideDiscovery=false,publicationPreview=false;
     std::int64_t previewRevision=0,guideVersion=0;
     std::string providerVersion;
     std::vector<std::string> nativeIds;
@@ -119,6 +119,23 @@ inline bool validGuideDiscoveryResult(const std::string& body) {
         oneOf(sourcePublication,{"extepg_pending","epgd_pending","extepg_checkpoint","epgd_checkpoint","no_checkpoint","not_verified"})&&
         c.consume('}')&&c.finished();
 }
+inline bool validPublicationPreviewResult(const BrowseRequest& q,const std::string& body) {
+    if(!q.publicationPreview||body.size()>2048)return false;
+    agent::osd_json::Cursor c(body);
+    std::string source,generation,backend,previous,digest;
+    std::int64_t revision=0,version=0,mapped=0,total=0;
+    return c.consume('{')&&c.key("source")&&c.string(source,32)&&source==q.sourceId&&
+        c.consume(',')&&c.key("generation")&&c.string(generation,32)&&generation==q.generation&&
+        c.consume(',')&&c.key("revision")&&c.signedInteger(revision)&&revision==q.previewRevision&&
+        c.consume(',')&&c.key("guideVersion")&&c.signedInteger(version)&&version==q.guideVersion&&
+        c.consume(',')&&c.key("backend")&&c.string(backend,8)&&(backend=="extepg"||backend=="epgd")&&
+        c.consume(',')&&c.key("previousBackend")&&c.string(previous,8)&&(previous=="none"||previous=="extepg"||previous=="epgd")&&
+        c.consume(',')&&c.key("mapped")&&c.signedInteger(mapped)&&mapped>=0&&
+        c.consume(',')&&c.key("total")&&c.signedInteger(total)&&total>0&&mapped<=total&&
+        c.consume(',')&&c.key("digest")&&c.string(digest,64)&&
+        (mapped==total?(digest.size()==64&&digest.find_first_not_of("0123456789abcdef")==digest.npos):digest.empty())&&
+        c.consume('}')&&c.finished();
+}
 // Accept only the helper's exact bounded read-only result schema and scope.
 // Never relay arbitrary child stdout (or stderr) to an administrator.
 inline bool validGuidePreviewResult(const BrowseRequest& q,const std::string& body) {
@@ -203,6 +220,14 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
             if(value!="1"||!take("expectedRevision",value)||
                 !decimal(value,std::numeric_limits<std::int64_t>::max(),q.previewRevision)||q.previewRevision<=0)return false;
             q.guideDiscovery=true;
+        } else if(take("publicationPreview",value)) {
+            if(value!="1"||!take("expectedRevision",value)||
+                !decimal(value,std::numeric_limits<std::int64_t>::max(),q.previewRevision)||q.previewRevision<=0||
+                !take("guideVersion",value)||!decimal(value,std::numeric_limits<std::int64_t>::max(),q.guideVersion)||
+                !take("providerVersion",value)||!decode(value,q.providerVersion,128)||
+                q.providerVersion.rfind("configured:",0)!=0||q.providerVersion.size()<=11||
+                q.providerVersion.find_first_not_of("0123456789:-",11)!=q.providerVersion.npos)return false;
+            q.publicationPreview=true;
         } else if(take("guidePreview",value)) {
             if(value!="1"||!take("expectedRevision",value)||
                 !decimal(value,std::numeric_limits<std::int64_t>::max(),q.previewRevision)||q.previewRevision<=0||
@@ -301,7 +326,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     const std::function<std::string(const SourceMetadata&)>& guideProviderVersion={}) {
     using namespace browse_detail;
     if(q.guideDiscovery)return error(503,"iptv_guide_discovery_unavailable");
-    if(q.guidePreview)return error(503,"iptv_guide_preview_unavailable");
+    if(q.guidePreview||q.publicationPreview)return error(503,"iptv_guide_preview_unavailable");
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
         if(q.endpoint!=BrowseEndpoint::Library)return error(404,"iptv_disabled");

@@ -599,3 +599,66 @@ actual service identities, xattr/ACL behavior on MLD, coordinated writers and
 native XMLTV reload/import/readback remain NOT_VERIFIED. The source patch is
 not installed or submitted upstream. A successful owner update is not evidence
 of epgd import. IPTV.6j remains partial.
+
+
+## 17. Explicit browser preview and publication (IPTV.6k/6h)
+
+In IPTV source settings, save the XMLTV provider, target and mappings, then
+choose **EPG-Übergabe prüfen**. The existing authenticated source read
+(`GET /api/v1/addons/iptv/sources` with `publicationPreview=1`, sourceId,
+generation, expectedRevision, guideVersion and providerVersion) runs a
+read-only full-source preview on the existing bounded IPTV worker. It returns
+only source/generation/revision/guideVersion, selected and previous backend,
+mapped/total counts and the opaque approval digest (empty when incomplete).
+No provider URL, filesystem path, XMLTV body or map text goes to the browser.
+
+The helper reuses the already documented private timer environment
+`~/.config/vdr-suite/iptv-guide-<sourceId>.env` of the same service account,
+even when the timer is not enabled. The file must contain the existing literal
+SUITE_DB, BACKEND_ID and EXTEPG_PORT settings, with optional GUIDE_EXTRA_ARGS
+containing only the existing absolute epgd target paths. It is parsed as data,
+not sourced or executed; GUIDE_SCRIPT cannot select another executable.
+Missing/unreadable/invalid owner configuration affects only this new browser
+handoff, not existing CLI/timer or other IPTV functionality. No new file or
+permission change is performed by Suite.
+
+After the preview is complete, **EPG übergeben** and the explicit confirmation
+submit a POST to `/api/v1/addons/iptv/guide-publish` with the existing admin
+browser session, CSRF, writable local backend and Idempotency-Key contract.
+Body order: backendId, sourceId, expectedRevision, generation, guideVersion,
+providerVersion, digest, switchBackend. Core uses the existing IPTV worker
+and mutation operation journal (`iptv.guide.publish`); progress and completion
+use the existing actor-scoped operation read/SSE. Duplicate keys resolve the
+same operation; changed fingerprints conflict; interrupted dispatches are
+outcome_unknown, never replayed on startup. A new explicit preview/approval is
+required for another dispatch. A helper failure after process launch may be
+unconfirmed and must not be automatically repeated.
+
+The web digest additionally binds the configured provider file version, Core
+actor/backend generation/activation, and exact private target configuration
+bytes. The provider feed is reacquired and its existing projection digest
+verified before publication. The helper rechecks current native bindings,
+guide settings, provider version/configuration and the same durable admin
+identity/grant and generation before mutation (again under the epgd target
+lock where applicable). CLI approval formats, prior scheduled routing and
+existing native import/refresh operation scopes are unchanged. Backend switch
+uses the existing explicit ExtEPG-to-epgd switch confirmation; removal of an
+old epgd target remains the existing administrator CLI operation. No automatic
+withdrawal or switch, no new permission, service, polling or target default.
+
+The operation result is a confirmed handoff action or a pending owner
+fragment, not verified epgd/VDR import. On success the UI reloads the last
+guide status and labels it accordingly. No MLD updater invocation, live map
+write, hash modification or signal is added by this UI.
+
+Validation: 47 focused Python tests PASS (guide, publication incl. Web ExtEPG
+and epgd fixtures, owner and recording), Public-v1 JS client and composed
+settings DOM tests PASS (explicit confirmation, incomplete/foreign result,
+source replacement, SSE completion); focused C++ mutation and browse parser
+checks PASS and worker/worker-test syntax PASS. SQLite-backed C++ worker and
+SecurityHttpGate execution and full daemon build require hosted CI or yaVDR
+(SQLite development headers absent here). Installed target configuration,
+real MLD/yaVDR operation and import readback NOT_VERIFIED. IPTVnator remains
+a reference for easy guide setup; its equivalent native VDR owner publication
+workflow is not verified. Existing Suite CLI and Web mapping behavior remain
+the baseline; this integrates their explicit handoff rather than replacing them.

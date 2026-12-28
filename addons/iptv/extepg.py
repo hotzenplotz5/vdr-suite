@@ -24,6 +24,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import shlex
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -1077,12 +1078,15 @@ def snapshot(dbpath, root, args, catalog=None):
         channels, gen, rev = bindings(db, root, args.backend, args.source, catalog)
         config, version = settings(db, args, rev)
         activation = None
-        if args.scheduled or not config.startswith('0|'):
+        if args.scheduled or args.web or not config.startswith('0|'):
             row = db.execute("""SELECT revision FROM addon_activation_intents
                 WHERE module_id='iptv' AND backend_id=? AND desired_enabled=1""",
                              (args.backend,)).fetchone()
             check(row)
             activation = row[0]
+        if args.web:
+            check(activation == args.web_activation)
+            web_authority(db, args)
         return channels, gen, rev, config, version, activation
     finally:
         db.close()
@@ -1139,6 +1143,67 @@ def save_state(path, state):
         os.close(directory)
 
 
+def web_target(args):
+    """Reuse the existing private timer environment, never execute its contents."""
+    path = Path.home() / '.config/vdr-suite' / f'iptv-guide-{args.source}.env'
+    values = {}
+    args.web_config_path = path
+    args.web_config = private(path, 16384)
+    for line in args.web_config.decode('utf-8').splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        key, sep, value = line.partition('=')
+        check(sep and key in ('GUIDE_SCRIPT', 'SUITE_DB', 'BACKEND_ID',
+                              'EXTEPG_PORT', 'GUIDE_EXTRA_ARGS') and key not in values)
+        # Existing documented literal assignments; no shell expansion.
+        tokens = shlex.split(value)
+        if key == 'GUIDE_EXTRA_ARGS':
+            values[key] = shlex.split(tokens[0]) if len(tokens) == 1 else tokens
+        else:
+            check(len(tokens) == 1)
+            values[key] = tokens[0]
+    check(values.get('BACKEND_ID') == args.backend
+          and Path(values['SUITE_DB']).resolve(strict=True) == args.database.resolve(strict=True))
+    args.port = int(values['EXTEPG_PORT'])
+    options = values.get('GUIDE_EXTRA_ARGS', [])
+    check(len(options) % 2 == 0)
+    for name, value in zip(options[::2], options[1::2]):
+        check(name in ('--epgd-xml', '--epgd-map', '--epgd-fragment', '--epgd-foreign'))
+        key = name[2:].replace('-', '_')
+        check(getattr(args, key) is None and Path(value).is_absolute())
+        setattr(args, key, Path(value))
+    return values
+
+
+def web_digest(args, digest):
+    return hashlib.sha256(json.dumps([digest, args.expected_provider_version, args.backend,
+        args.web_actor, args.web_generation, args.web_activation,
+        hashlib.sha256(args.web_config).hexdigest()], separators=(',', ':')).encode()).hexdigest()
+
+
+def web_provider_version(root, source, rev):
+    st = (root / f'{source}.{rev}.guide-url').lstat()
+    check(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
+          and stat.S_IMODE(st.st_mode) == 0o600)
+    return 'configured:' + ':'.join(str(x) for x in
+        (st.st_dev, st.st_ino, *divmod(st.st_mtime_ns, 10**9), *divmod(st.st_ctime_ns, 10**9)))
+
+
+def web_authority(db, args):
+    # Recheck the same durable admin identity/grant and generation used by
+    # Core at dispatch; this is not an independent authorization entry point.
+    check(db.execute("""SELECT 1 FROM security_actors a
+        JOIN security_actor_permission_grants g ON g.actor_id=a.actor_id
+        WHERE a.actor_id=? AND a.actor_type='user' AND a.active=1 AND a.revoked_at=''
+        AND g.permission='role.admin' AND g.backend_id='*' AND g.active=1 AND g.revoked_at=''""",
+        (args.web_actor,)).fetchone())
+    generation = db.execute("""SELECT MAX(value) FROM (
+        SELECT generation AS value FROM backend_runtime_generations WHERE backend_id=?
+        UNION ALL SELECT backend_generation FROM backend_agents WHERE backend_id=?)""",
+        (args.backend, args.backend)).fetchone()[0]
+    check(generation == args.web_generation)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
@@ -1152,6 +1217,12 @@ def main():
     parser.add_argument('--port', type=int, default=8080)
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--publish', metavar='PREVIEW_SHA256')
+    action.add_argument('--publication-preview', action='store_true')
+    parser.add_argument('--web', action='store_true')
+    parser.add_argument('--web-actor')
+    parser.add_argument('--web-generation', type=int)
+    parser.add_argument('--web-activation', type=int)
+    parser.add_argument('--expected-provider-version')
     action.add_argument('--mapping-preview', action='store_true',
                         help='Read-only JSON mapping preview including saved catalog corrections')
     action.add_argument('--epgd-preview', action='store_true',
@@ -1174,12 +1245,21 @@ def main():
     args = parser.parse_args()
     expected = (args.expected_revision, args.expected_generation, args.expected_guide_version)
     if any(v is not None for v in expected) or args.preview_native_id:
-        check(args.mapping_preview and all(v is not None for v in expected)
+        check((args.mapping_preview or args.web) and all(v is not None for v in expected)
               and args.expected_revision > 0 and args.expected_guide_version >= 0
               and re.fullmatch('[a-f0-9]{32}', args.expected_generation)
               and len(args.preview_native_id) <= 100
               and len(set(args.preview_native_id)) == len(args.preview_native_id)
               and all(re.fullmatch('I-1-[0-9]{5}-1', native) for native in args.preview_native_id))
+    check(not args.publication_preview or args.web)
+    if args.web:
+        check(args.provider and (args.publication_preview or args.publish) and all(v is not None for v in expected)
+              and args.web_actor and args.web_generation and args.web_activation
+              and args.expected_provider_version and not args.preview_native_id and not args.map
+              and args.minutes is None and not args.playlist
+              and all(getattr(args, k) is None for k in ('epgd_xml','epgd_map','epgd_fragment','epgd_foreign'))
+              and re.fullmatch('[a-f0-9]{32}', args.source))
+        web_target(args)
     check(1 <= args.port <= 65535 and (args.epgd_remove or args.provider == (args.xmltv is None)))
     paths = (args.epgd_xml, args.epgd_map, args.epgd_fragment, args.epgd_foreign)
     epgd = any(value is not None for value in paths)
@@ -1303,6 +1383,8 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
     offset = int(minutes) if args.minutes is None else args.minutes
     provider = ''
     if args.provider:
+        if args.web:
+            check(web_provider_version(root, args.source, rev) == args.expected_provider_version)
         url = provider_url(root, args.source, rev)
         provider = hashlib.sha256(url.encode()).hexdigest()
         if args.scheduled:
@@ -1316,6 +1398,9 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
         # Never label old-provider evidence as current. Keep the URL out of output.
         if args.provider:
             check(provider_url(root, args.source, rev) == url)
+            if args.web:
+                check(web_provider_version(root, args.source, rev) == args.expected_provider_version)
+                check(private(args.web_config_path, 16384) == args.web_config)
 
     if args.mapping_preview:
         rows = mapping_preview(data, channels, overrides, offset, catalog)
@@ -1364,6 +1449,21 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
         check(epgd_memberships(root, args.backend + '/' + args.source) <= own)
     marker = dict(backend='epgd', target=publication.set_id) if publication.name == 'epgd' else {}
     digest = publication.preview_digest(gen, rev, activation, version, provider)
+    if args.web:
+        # Bind the actual publication digest to the provider file revision.
+        digest = web_digest(args, digest)
+    if args.publication_preview:
+        check(snapshot(dbpath, root, args) == initial)
+        check_provider()
+        recorded = json.loads(private(state_path, 16 << 20)) if state_path.exists() else {}
+        previous_backend = recorded.get('backend', 'extepg') if recorded else 'none'
+        check(previous_backend in ('none', 'extepg', 'epgd'))
+        print(json.dumps(dict(source=args.source, generation=gen, revision=rev,
+                              guideVersion=version, backend=publication.name,
+                              previousBackend=previous_backend, mapped=len(mapping),
+                              total=len(channels), digest=digest if mapping and len(mapping)==len(channels) else ''),
+                         separators=(',', ':')))
+        return 0
     if args.publish or args.scheduled:
         check(mapping and len(mapping) == len(channels))
         scope = publication.scope_digest(args.backend, rev, activation, offset)
@@ -1390,13 +1490,18 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
             def validate_epgd():
                 check(snapshot(dbpath, root, args) == initial)
                 check_provider()
-                check(publication.preview_digest(gen, rev, activation, version, provider) == digest)
+                current_digest = publication.preview_digest(gen, rev, activation, version, provider)
+                if args.web:
+                    current_digest = web_digest(args, current_digest)
+                check(current_digest == digest)
             accepted_message = publication.publish(validate_epgd)
         else:
             accepted_message = publication.publish()
         save_state(state_path, state)
         args.status = publication.status
         print(accepted_message, file=sys.stderr)
+        if args.web:
+            print(json.dumps(dict(status=publication.status), separators=(',', ':')))
     else:
         if publication.fragment:
             print(publication.fragment)

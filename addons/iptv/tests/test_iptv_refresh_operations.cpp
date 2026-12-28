@@ -97,6 +97,24 @@ int main() {
     assert(verified.state==MutationOperationState::succeeded&&verified.resultReference=="I-1-10001-1");
     assert(submit("entry-a").operation.operationId==verified.operationId&&imports==1);
     assert(submit("entry-b").statusCode==409);
+    std::atomic<int> guideCalls{0};
+    auto publishGuide=[&](const std::string& fingerprint) {
+        return worker.start("backend","actor",source->sourceId,1,1,"guide-key",[]{return true;},{},fingerprint,
+            [&](const SourceMetadata& s,const IptvRefreshOperationRuntime::Admission& allowed) {
+                assert(allowed()&&s.sourceId==source->sourceId);++guideCalls;
+                return IptvRefreshOperationRuntime::GuideResult::pending;
+            });
+    };
+    auto guideOp=publishGuide("approval-a");
+    for(int i=0;i<100&&guideOp.statusCode==409;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));guideOp=publishGuide("approval-a");
+    }
+    assert(guideOp.statusCode==202);
+    const auto guideDone=wait(guideOp.operation.operationId);
+    assert(guideDone.state==MutationOperationState::succeeded&&guideDone.actionFamily=="iptv.guide.publish"&&
+        guideDone.resultReference=="iptv_guide_owner_pending");
+    assert(publishGuide("approval-a").operation.operationId==guideDone.operationId&&guideCalls==1);
+    assert(publishGuide("approval-b").statusCode==409);
     const auto before=*repository.read("backend",source->sourceId);
     PlaylistSchedule plan;
     plan.actor="actor";plan.activation=7;plan.hours=6;

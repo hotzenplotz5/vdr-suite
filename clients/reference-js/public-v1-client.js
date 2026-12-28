@@ -921,7 +921,7 @@
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
     const selection=resource==='sources'&&Object.keys(query).length>0;
-    const allowed=selection?['sourceId','generation','guidePreview','guideDiscovery','expectedRevision','guideVersion','providerVersion','nativeIds']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
+    const allowed=selection?['sourceId','generation','guidePreview','guideDiscovery','publicationPreview','expectedRevision','guideVersion','providerVersion','nativeIds']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
     if(paged||selection) {
@@ -934,6 +934,15 @@
            Object.keys(query).some(k=>!['sourceId','generation','guideDiscovery','expectedRevision'].includes(k)))
           throw new Error('Invalid IPTV guide discovery');
         pairs.push('guideDiscovery=1','expectedRevision='+query.expectedRevision);
+      } else if(selection&&Object.prototype.hasOwnProperty.call(query,'publicationPreview')){
+        if(query.publicationPreview!=='1'||!Number.isSafeInteger(query.expectedRevision)||query.expectedRevision<1||
+           !Number.isSafeInteger(query.guideVersion)||query.guideVersion<0||
+           typeof query.providerVersion!=='string'||query.providerVersion.length>128||
+           !/^configured:[0-9:-]+$/.test(query.providerVersion)||
+           Object.keys(query).some(k=>!['sourceId','generation','publicationPreview','expectedRevision','guideVersion','providerVersion'].includes(k)))
+          throw new Error('Invalid IPTV publication preview');
+        for(const key of ['publicationPreview','expectedRevision','guideVersion','providerVersion'])
+          pairs.push(key+'='+encodeURIComponent(query[key]));
       } else if(selection&&Object.keys(query).some(k=>!['sourceId','generation'].includes(k))){
         if(query.guidePreview!=='1'||!Number.isSafeInteger(query.expectedRevision)||query.expectedRevision<1||
            !Number.isSafeInteger(query.guideVersion)||query.guideVersion<0||
@@ -3429,6 +3438,22 @@
       saveIptvSource(options,body) {
         return requestPublicJsonPost('/api/v1/addons/iptv/sources',options,
           iptvSourcePayload(options,body)).then(result=>result.data);
+      },
+      publishIptvGuide(options,body) {
+        iptvPath(options,'sources');
+        if(!body||Object.keys(body).some(k=>!['sourceId','expectedRevision','generation','guideVersion','providerVersion','digest','switchBackend'].includes(k))||
+           ![body.sourceId,body.generation].every(v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v))||
+           !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<=0||
+           !Number.isSafeInteger(body.guideVersion)||body.guideVersion<0||
+           typeof body.providerVersion!=='string'||body.providerVersion.length>128||!/^configured:[0-9:-]+$/.test(body.providerVersion)||
+           typeof body.digest!=='string'||!/^[0-9a-f]{64}$/.test(body.digest)||typeof body.switchBackend!=='boolean'||
+           typeof options.idempotencyKey!=='string'||!/^[!-~]{1,160}$/.test(options.idempotencyKey))
+          throw new Error('Invalid IPTV guide publication');
+        return requestPublicJsonPost('/api/v1/addons/iptv/guide-publish',options,
+          {backendId:options.backendId,sourceId:body.sourceId,expectedRevision:body.expectedRevision,
+            generation:body.generation,guideVersion:body.guideVersion,providerVersion:body.providerVersion,
+            digest:body.digest,switchBackend:body.switchBackend},
+          {'Idempotency-Key':options.idempotencyKey}).then(result=>result.data);
       },
       importIptvChannel(options,body) {
         iptvPath(options,'sources');

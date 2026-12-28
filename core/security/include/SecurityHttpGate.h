@@ -167,6 +167,7 @@ public:
                        path == "/api/v1/addons/iptv/sources" ||
                        path == "/api/v1/addons/iptv/refresh" ||
                        path == "/api/v1/addons/iptv/import" ||
+                       path == "/api/v1/addons/iptv/guide-publish" ||
                        path == "/api/v1/addons/weather/settings");
         const bool isAddonSourceRead =
             request.method == "GET" &&

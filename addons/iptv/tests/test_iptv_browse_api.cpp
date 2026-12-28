@@ -46,9 +46,24 @@ void testGuideDiscoveryContract() {
     assert(!validGuideDiscoveryResult(body.substr(0,body.size()-1)+R"(,"path":"private"})"));
     assert(!validGuideDiscoveryResult(body+"garbage"));
 }
+void testPublicationPreviewContract() {
+    const std::string source(32,'a'),gen(32,'b');
+    const auto uri="/api/v1/addons/iptv/sources?backendId=local&sourceId="+source+"&generation="+gen+
+        "&publicationPreview=1&expectedRevision=1&guideVersion=3&providerVersion=configured%3A1%3A2%3A3";
+    BrowseRequest q;
+    assert(parseBrowseRequest(uri,q)&&q.publicationPreview);
+    assert(!parseBrowseRequest(uri+"&port=8080",q));
+    const auto prefix=std::string(R"({"source":")")+source+R"(","generation":")"+gen+
+        R"(","revision":1,"guideVersion":3,"backend":"epgd","previousBackend":"extepg","mapped":)";
+    assert(validPublicationPreviewResult(q,prefix+R"(1,"total":1,"digest":")"+std::string(64,'c')+"\"}"));
+    assert(validPublicationPreviewResult(q,prefix+R"(0,"total":1,"digest":""})"));
+    assert(!validPublicationPreviewResult(q,prefix+R"(0,"total":1,"digest":")"+std::string(64,'c')+"\"}"));
+    assert(!validPublicationPreviewResult(q,prefix+R"(1,"total":1,"digest":""})"));
+}
 int main() {
     testGuidePreviewContract();
     testGuideDiscoveryContract();
+    testPublicationPreviewContract();
     Database db;
     assert(db.open(":memory:"));
     IptvCatalogRepository repo(db);

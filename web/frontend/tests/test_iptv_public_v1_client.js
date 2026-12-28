@@ -56,6 +56,21 @@ async function run(){
   for(const bad of [{...discovery,guideDiscovery:'0'},{...discovery,expectedRevision:0},
       {...discovery,port:8080},{...discovery,guidePreview:'1'}])
     assert.throws(()=>api.getIptvSources({...options,query:bad}));
+  const publicationPreview={sourceId,generation,publicationPreview:'1',expectedRevision:1,guideVersion:3,providerVersion:'configured:1:2:3'};
+  await api.getIptvSources({...options,query:publicationPreview});
+  for(const [key,value] of Object.entries(publicationPreview))
+    assert.equal(new URL(calls.at(-1).url).searchParams.get(key),String(value));
+  assert.throws(()=>api.getIptvSources({...options,query:{...publicationPreview,port:8080}}));
+  const publication={sourceId,generation,expectedRevision:1,guideVersion:3,providerVersion:'configured:1:2:3',
+    digest:'d'.repeat(64),switchBackend:true};
+  const pubOpts={...options,idempotencyKey:'publication-fixture',headers:{'X-CSRF-Token':'fixture'}};
+  await api.publishIptvGuide(pubOpts,publication);
+  assert.equal(calls.at(-1).url,'https://suite.invalid/vdr-suite/api/v1/addons/iptv/guide-publish');
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...publication});
+  assert.equal(calls.at(-1).init.headers['Idempotency-Key'],'publication-fixture');
+  for(const bad of [{...publication,digest:'bad'},{...publication,providerVersion:'none'},
+    {...publication,path:'/etc/epgd'},{...publication,switchBackend:'yes'}])
+    assert.throws(()=>api.publishIptvGuide(pubOpts,bad));
   const schedule={sourceId,expectedRevision:1,name:'Test',kind:'schedule',input:'12',generation,version:0};
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},schedule);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...schedule});

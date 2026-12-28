@@ -8054,12 +8054,29 @@ bool DaemonRuntime::initialize()
                 liveMediaSessionController_->handleIptvRequest(
                     body,actor.actor.actorId,authorizedBackend,resolve),true);
         });
-    const auto sourceOperation=[this,iptvAdmission,authorizeRefresh](bool native) {
-        return [this,iptvAdmission,native,authorizeRefresh](const RequestSecurityContext& actor,const std::string& body,
+    const auto guideHelper=[] {
+        std::string helper;
+        std::vector<std::filesystem::path> helperRoots{"/usr/share/vdr-suite","/usr/local/share/vdr-suite"};
+        if(const char* root=std::getenv("VDR_SUITE_FRONTEND_ROOT"))
+            if(std::filesystem::path(root).is_absolute())
+                helperRoots.emplace_back(std::filesystem::path(root).parent_path().parent_path());
+        for(const auto& root:helperRoots) {
+            std::error_code error;
+            const auto path=root/"iptv/extepg.py";
+            if(std::filesystem::is_regular_file(path,error)){helper=path.string();break;}
+        }
+        return helper;
+    };
+    const auto sourceOperation=[this,iptvAdmission,authorizeRefresh,guideHelper](bool native,bool guide=false) {
+        return [this,iptvAdmission,native,guide,authorizeRefresh,guideHelper](const RequestSecurityContext& actor,const std::string& body,
             const std::string& idempotencyKey)->ApiResponse {
             using namespace vdrsuite::iptv;
             NativeImportRequest q;
-            if(native) {
+            GuidePublicationRequest publication;
+            if(guide) {
+                if(!parseGuidePublication(body,publication))return browse_detail::error(422,"invalid_iptv_guide_publication");
+                static_cast<RefreshRequest&>(q)=publication;
+            } else if(native) {
                 if(!parseNativeImport(body,q))return browse_detail::error(422,"invalid_iptv_import");
                 if(!iptvNativeRelay_)return browse_detail::error(503,"iptv_local_vdr_unavailable");
             } else if(!parseRefreshRequest(body,q))return browse_detail::error(422,"invalid_iptv_refresh_request");
@@ -8087,8 +8104,44 @@ bool DaemonRuntime::initialize()
                 return authorizeRefresh(backend,actorId,activationRevision)==generation;
             };
             IptvRefreshOperationRuntime::Import work;
+            IptvRefreshOperationRuntime::Guide guideWork;
             std::string fingerprint;
-            if(native) {
+            if(guide) {
+                const auto helper=guideHelper();
+                if(helper.empty()||!iptvSourceRuntime_)return browse_detail::error(503,"iptv_guide_unavailable");
+                auto* runtime=iptvSourceRuntime_.get();
+                auto* worker=iptvRefreshOperations_.get();
+                const auto db=std::filesystem::absolute(database_.filename());
+                const auto actorId=actor.actor.actorId;
+                fingerprint="iptv.guide.v1:"+publication.generation+":"+std::to_string(publication.guideVersion)+
+                    ":"+publication.providerVersion+":"+publication.digest+":"+(publication.switchBackend?"switch":"same");
+                guideWork=[publication,repository,runtime,worker,helper,db,actorId,generation,activationRevision](
+                    const SourceMetadata& source,const IptvRefreshOperationRuntime::Admission& allowed) {
+                    using Result=IptvRefreshOperationRuntime::GuideResult;
+                    const auto settings=repository->selection(source);
+                    if(!allowed()||source.activeGeneration!=publication.generation||source.activeRevision!=source.revision||
+                        !settings||settings->guideVersion!=publication.guideVersion||
+                        runtime->guideProviderVersion(source)!=publication.providerVersion)return Result::notDispatched;
+                    std::vector<std::string> argv{"/usr/bin/python3","-I","-B",helper,db.string(),
+                        publication.backendId,publication.sourceId,"--provider","--web","--web-actor="+actorId,
+                        "--web-generation",std::to_string(generation),"--web-activation",std::to_string(activationRevision),
+                        "--expected-revision",std::to_string(publication.expectedRevision),
+                        "--expected-generation",publication.generation,"--expected-guide-version",std::to_string(publication.guideVersion),
+                        "--expected-provider-version",publication.providerVersion,"--publish",publication.digest};
+                    if(publication.switchBackend)argv.emplace_back("--switch-backend");
+                    const auto result=MediaProcessRunner().runAndCapture(argv,db.parent_path().string(),
+                        std::chrono::minutes(3),2048,{},&worker->stopRequested());
+                    if(!result.started)return Result::notDispatched;
+                    if(!result.success)return Result::unknown;
+                    vdrsuite::agent::osd_json::Cursor c(result.output);
+                    std::string status;
+                    if(!c.consume('{')||!c.key("status")||!c.string(status,16)||!c.consume('}')||!c.finished())
+                        return Result::unknown;
+                    if(status=="sent")return Result::sent;
+                    if(status=="pending")return Result::pending;
+                    return Result::unknown;
+                };
+            } else if(native) {
                 fingerprint="iptv.import.v1:"+q.generation+":"+q.entryId+":"+std::to_string(q.selectionVersion);
                 work=[this,q,repository,port=config_.suiteBridge().port](const SourceMetadata& source,
                     const IptvRefreshOperationRuntime::Admission& allowed)->NativeImportResult {
@@ -8099,7 +8152,7 @@ bool DaemonRuntime::initialize()
                 };
             }
             const auto result=iptvRefreshOperations_->start(q.backendId,actor.actor.actorId,q.sourceId,
-                q.expectedRevision,generation,idempotencyKey,admission,std::move(work),fingerprint);
+                q.expectedRevision,generation,idempotencyKey,admission,std::move(work),fingerprint,std::move(guideWork));
             if(result.errorCode)return browse_detail::error(result.statusCode,result.errorCode);
             return browse_detail::json(202,"{\"operationId\":"+browse_detail::quote(result.operation.operationId)+
                 ",\"state\":"+browse_detail::quote(vdrsuite::operations::mutationOperationStateName(result.operation.state))+"}");
@@ -8107,6 +8160,7 @@ bool DaemonRuntime::initialize()
     };
     browserHttpServer->setIptvRefreshMutation(sourceOperation(false));
     browserHttpServer->setIptvImportMutation(sourceOperation(true));
+    browserHttpServer->setIptvGuideMutation(sourceOperation(false,true));
     browserHttpServer->setIptvSourceMutation(
         [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body)->ApiResponse {
             using namespace vdrsuite::iptv;
@@ -8204,7 +8258,7 @@ bool DaemonRuntime::initialize()
                 (q.kind=="guide-provider"?",\"guideProviderVersion\":"+quote(savedGuideProviderVersion):"")+"}");
         });
     browserHttpServer->setIptvBrowseApi(
-        [this,iptvAdmission,authorizeRefresh](const RequestSecurityContext& actor,const std::string& uri,
+        [this,iptvAdmission,authorizeRefresh,guideHelper](const RequestSecurityContext& actor,const std::string& uri,
             const std::string& authorizedBackend,DeferredProviderRead* deferred)->ApiResponse {
             using namespace vdrsuite::iptv;
             BrowseRequest q;
@@ -8214,7 +8268,7 @@ bool DaemonRuntime::initialize()
                 return browse_detail::error(403,"iptv_backend_scope_denied");
             bool enabled=false; std::int64_t revision=0; IptvCatalogRepository* repository=nullptr;
             if (auto failure=iptvAdmission(q,enabled,revision,repository)) return *failure;
-            if(q.guidePreview||q.guideDiscovery) {
+            if(q.guidePreview||q.guideDiscovery||q.publicationPreview) {
                 // Explicit administrator read, never a provider fetch during
                 // ordinary inventory browsing or on the HTTP owner.
                 auto* worker=iptvRefreshOperations_.get();
@@ -8239,21 +8293,12 @@ bool DaemonRuntime::initialize()
                     return settings&&settings->guideVersion==q.guideVersion;
                 };
                 if(!currentScope())return browse_detail::error(409,"iptv_guide_preview_changed");
-                const auto acquirePreview=[this,q,currentScope,worker]()->ApiResponse {
+                const auto acquirePreview=[this,q,currentScope,worker,guideHelper,actorId,revision,backendGeneration]()->ApiResponse {
                     if(worker->stopRequested()||!currentScope())
                         return browse_detail::error(409,"iptv_guide_preview_changed");
                     // Only the installed optional owner helper; never a
                     // browser-supplied path, URL, shell or command argument.
-                    std::string helper;
-                    std::vector<std::filesystem::path> helperRoots{"/usr/share/vdr-suite","/usr/local/share/vdr-suite"};
-                    if(const char* root=std::getenv("VDR_SUITE_FRONTEND_ROOT"))
-                        if(std::filesystem::path(root).is_absolute())
-                            helperRoots.emplace_back(std::filesystem::path(root).parent_path().parent_path());
-                    for(const auto& root:helperRoots) {
-                        std::error_code error;
-                        const auto path=root/"iptv/extepg.py";
-                        if(std::filesystem::is_regular_file(path,error)){helper=path.string();break;}
-                    }
+                    const auto helper=guideHelper();
                     if(helper.empty())return browse_detail::error(503,"iptv_guide_preview_unavailable");
                     const auto db=std::filesystem::absolute(database_.filename());
                     if(q.guideDiscovery) {
@@ -8263,6 +8308,19 @@ bool DaemonRuntime::initialize()
                         if(!currentScope())return browse_detail::error(409,"iptv_guide_preview_changed");
                         if(!result.success||!validGuideDiscoveryResult(result.output))
                             return browse_detail::error(503,"iptv_guide_discovery_failed");
+                        return browse_detail::json(200,result.output);
+                    }
+                    if(q.publicationPreview) {
+                        const auto result=MediaProcessRunner().runAndCapture(
+                            {"/usr/bin/python3","-I","-B",helper,db.string(),q.backendId,q.sourceId,"--provider",
+                             "--web","--publication-preview","--web-actor="+actorId,"--web-generation",std::to_string(backendGeneration),
+                             "--web-activation",std::to_string(revision),"--expected-revision",std::to_string(q.previewRevision),
+                             "--expected-generation",q.generation,"--expected-guide-version",std::to_string(q.guideVersion),
+                             "--expected-provider-version",q.providerVersion},db.parent_path().string(),
+                             std::chrono::seconds(90),2048,{},&worker->stopRequested());
+                        if(!currentScope())return browse_detail::error(409,"iptv_guide_preview_changed");
+                        if(!result.success||!validPublicationPreviewResult(q,result.output))
+                            return browse_detail::error(503,"iptv_guide_publication_preview_failed");
                         return browse_detail::json(200,result.output);
                     }
                     std::vector<std::string> argv{"/usr/bin/python3","-I","-B",helper,db.string(),

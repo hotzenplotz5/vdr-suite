@@ -160,8 +160,8 @@ int main()
     }
     assert(fixture.grantRepository.revokeGrant(fixture.actorId,"recordings.view","default"));
 
-    {
-        auto request=fixture.mutationRequest("/api/v1/addons/iptv/import","default");
+    for(const std::string endpoint : {"import","guide-publish"}) {
+        auto request=fixture.mutationRequest("/api/v1/addons/iptv/"+endpoint,"default");
         assert(!fixture.gate.evaluate(request).allowed);
         fixture.addBrowserAuthentication(request,true);
         assert(fixture.gate.evaluate(request).rejection.statusCode==403);

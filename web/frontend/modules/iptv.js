@@ -1463,10 +1463,10 @@
     }
     guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
     guide.appendChild(guidePanel);
-    let guideRequest=null,guideProviderInput=null,discoveryRequest=null,openDiscovery=null;
+    let guideRequest=null,guideProviderInput=null,discoveryRequest=null,publicationRequest=null,openDiscovery=null;
     guide.addEventListener('toggle',()=>{if(guide.open&&openDiscovery)openDiscovery();});
-    function cancelGuideRequest(){if(discoveryRequest)discoveryRequest.abort();discoveryRequest=null;openDiscovery=null;if(guideRequest)guideRequest.abort();guideRequest=null;if(guideProviderInput)guideProviderInput.value="";guideProviderInput=null;}
-    function renderGuideMappings(source,manual,valid,settings){
+    function cancelGuideRequest(){if(publicationRequest)publicationRequest.abort();publicationRequest=null;if(discoveryRequest)discoveryRequest.abort();discoveryRequest=null;openDiscovery=null;if(guideRequest)guideRequest.abort();guideRequest=null;if(guideProviderInput)guideProviderInput.value="";guideProviderInput=null;}
+    function renderGuideMappings(source,manual,valid,settings,onDraftChanged){
       const host=element(doc,'div'),report=element(doc,'div'),note=element(doc,'p');
       note.setAttribute('role','status');
       const search=element(doc,'input');search.type='search';search.maxLength=256;
@@ -1484,6 +1484,7 @@
           if(index>=0)lines[index]=id+'='+key;else lines.push(id+'='+key);
         }else if(index>=0)lines.splice(index,1);
         manual.value=lines.join('\n');
+        onDraftChanged();
         note.textContent='Entwurf geändert. Zum Übernehmen EPG-Einstellungen speichern.';
         return true;
       }
@@ -1694,6 +1695,61 @@
       if(guide.open)openDiscovery();
       return host;
     }
+    function renderGuidePublication(data,item,valid){
+      const host=element(doc,'div'),report=element(doc,'p'),approve=button(doc,'EPG übergeben',()=>void publish());
+      report.setAttribute('role','status');
+      let proposal=null;
+      const previewButton=button(doc,'EPG-Übergabe prüfen',()=>void prepare());
+      function invalidate(){
+        if(publicationRequest)publicationRequest.abort();publicationRequest=null;proposal=null;
+        approve.disabled=true;previewButton.disabled=false;
+        report.textContent='Gespeicherte Einstellungen zunächst prüfen.';
+      }
+      async function prepare(){
+        if(!valid()||busy||operationId||publicationRequest)return;
+        if(!/^configured:[0-9:-]+$/.test(data.guideProviderVersion||'')){
+          report.textContent='Zuerst die XMLTV-Adresse speichern.';return;
+        }
+        invalidate();
+        const owner=new AbortController();publicationRequest=owner;previewButton.disabled=true;
+        const providerVersion=data.guideProviderVersion,guideVersion=data.guideVersion;
+        const active=()=>valid()&&publicationRequest===owner&&!owner.signal.aborted&&data.guideProviderVersion===providerVersion;
+        report.textContent='Gespeicherte EPG-Zuordnungen und konfiguriertes Ziel werden geprüft …';
+        try{
+          const result=await api.getIptvSources({...clientOptions(options,owner.signal),cache:'no-store',query:{
+            sourceId:item.sourceId,generation:item.generation,expectedRevision:item.revision,
+            publicationPreview:'1',guideVersion,providerVersion}});
+          if(!active())return;
+          if(!result||result.source!==item.sourceId||result.generation!==item.generation||
+             result.revision!==item.revision||result.guideVersion!==guideVersion||
+             !['extepg','epgd'].includes(result.backend)||!['none','extepg','epgd'].includes(result.previousBackend)||
+             !Number.isSafeInteger(result.mapped)||!Number.isSafeInteger(result.total)||result.total<1||
+             result.mapped<0||result.mapped>result.total||
+             (result.mapped===result.total?!/^[0-9a-f]{64}$/.test(result.digest):result.digest!==''))throw new Error('Invalid approval');
+          const label=result.backend==='epgd'?'epgd':'ExtEPG';
+          report.textContent=result.mapped+' von '+result.total+' Sendern vollständig zugeordnet · '+label+'.';
+          if(!result.digest){report.textContent+=' Fehlende Zuordnungen ergänzen und erneut prüfen.';return;}
+          if(result.previousBackend==='epgd'&&result.backend==='extepg'){
+            report.textContent+=' Vor dem Wechsel muss der Administrator die alte epgd-Quelle entfernen.';return;
+          }
+          if(result.previousBackend==='extepg'&&result.backend==='epgd')
+            report.textContent+=' Backend-Wechsel: bereits importierte Ereignisse bleiben bis zum Ablauf.';
+          proposal={...result,providerVersion};approve.disabled=false;
+        }catch(_){if(active())report.textContent='Vorschau nicht bestätigt. XMLTV-Angebot und serverseitig eingerichtetes EPG-Ziel prüfen.';}
+        finally{if(active()){publicationRequest=null;previewButton.disabled=false;}}
+      }
+      async function publish(){
+        if(!valid()||busy||operationId||!proposal||proposal.providerVersion!==data.guideProviderVersion)return;
+        const previous=proposal;const switching=previous.previousBackend==='extepg'&&previous.backend==='epgd';
+        if(!global.confirm(switching?'EPG an epgd übergeben und Backend wechseln? Bereits importierte Ereignisse bleiben bis zum Ablauf.':
+          'Geprüfte EPG-Daten an '+(previous.backend==='epgd'?'epgd':'ExtEPG')+' übergeben?'))return;
+        invalidate();
+        await submit(null,{generation:item.generation,guideVersion:previous.guideVersion,
+          providerVersion:previous.providerVersion,digest:previous.digest,switchBackend:switching});
+      }
+      for(const node of [element(doc,'h4','EPG-Übergabe'),report,previewButton,approve])host.appendChild(node);
+      invalidate();return {host,invalidate};
+    }
     function showGuide(data,item,valid){
       if(!activation.desiredEnabled||typeof data.guide!=='string'||!Number.isSafeInteger(data.guideVersion))return;
       const [interval,shift,pairs,selectedBackend='server']=data.guide.split('|');
@@ -1731,16 +1787,19 @@
       });
       const [code,stamp]=String(data.guideStatus||'').split('|');
       const labels={sent:'EPG-Daten übergeben (Import nicht bestätigt)',unchanged:'Geprüft, keine Änderungen',
-        failed:'Aktualisierung fehlgeschlagen',pending:'Übergabe unbestätigt, EPG-Server prüfen'};
+        failed:'Aktualisierung fehlgeschlagen',pending:'Übergabe unbestätigt – bei epgd ggf. Channelmap-Übernahme ausstehend'};
       const last=Object.prototype.hasOwnProperty.call(labels,code)&&/^\d{10}$/.test(stamp)?
         labels[code]+' · '+new Date(Number(stamp)*1000).toLocaleString('de-DE'):'Noch kein Ergebnis vom Serverauftrag.';
-      const mappings=renderGuideMappings(item,manual,valid,data);
-      guidePanel.replaceChildren(renderGuideBackend(item,valid),renderGuideProvider(data,item,valid,mappings.invalidate),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
+      const publication=renderGuidePublication(data,item,valid);
+      const mappings=renderGuideMappings(item,manual,valid,data,publication.invalidate);
+      for(const control of [hours,minutes,backend,manual])control.addEventListener('change',publication.invalidate);
+      manual.addEventListener('input',publication.invalidate);
+      guidePanel.replaceChildren(renderGuideBackend(item,valid),renderGuideProvider(data,item,valid,()=>{mappings.invalidate();publication.invalidate();}),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen speichern und anschließend die EPG-Übergabe prüfen.'),
         element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'EPG-Server für die nächste bestätigte Übergabe',backend),
         element(doc,'p','Der bisher bestätigte Serverauftrag bleibt bis zur Freigabe erhalten. epgd benötigt die vom Administrator eingerichteten Zieldateien.'),
         field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
         element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
-        mappings.host,field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
+        mappings.host,field(doc,'Manuelle Zuordnungen',manual),apply,feedback,publication.host);
       guide.hidden=false;
     }
     let filterEpoch=0;
@@ -1748,7 +1807,7 @@
     for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,schedule,filters,guide,catalogPanel])parent.appendChild(node);
     let activation=options.activation,sources=[],selected=null,busy=false,operationId='',operationStream=null,disposed=false,epoch=0;
     const current=()=>!disposed&&parent.isConnected!==false;
-    let importing=false;
+    let importing=false,publishingGuide=false;
     const preview=importPreview(doc,options,current,(source,item,version)=>{
       if(source!==selected||busy||operationId||!activation.desiredEnabled)return;
       if(global.confirm('„'+item.name+'“ als neuen Kanal an die VDR-Liste anhängen? Bestehende Kanäle bleiben unverändert.'))
@@ -1807,8 +1866,15 @@
     }catch(error){if(current())status.textContent=message(error);}finally{busy=false;if(current())controls();}}
     async function readOperation(){const id=operationId;if(!current()||!id)return;try{const response=await api.getOperation({operationId:id,cache:'no-store'});if(!current()||operationId!==id)return;const data=response.data;
       if(!data||data.operationId!==id||data.backendId!==options.backendId)return;
-      if(['accepted','queued','dispatching','executed_unverified'].includes(data.state)){opStatus.textContent=importing?'VDR-Import wird geprüft …':'Playlist wird aktualisiert …';return;}
+      if(['accepted','queued','dispatching','executed_unverified'].includes(data.state)){opStatus.textContent=publishingGuide?'EPG-Übergabe läuft …':importing?'VDR-Import wird geprüft …':'Playlist wird aktualisiert …';return;}
       operationId='';close(operationStream);operationStream=null;
+      if(publishingGuide){
+        publishingGuide=false;controls();
+        opStatus.textContent=data.state==='succeeded'?'EPG-Übergabeauftrag ausgeführt. Nativen Import nicht bestätigt. Details unter Fernsehprogramm.':
+          data.state==='outcome_unknown'?'EPG-Übergabe nicht bestätigt. Serverstatus prüfen; nicht automatisch wiederholen.':
+          'EPG-Übergabe nicht ausgeführt. Neue Vorschau erstellen.';
+        await reload(selected&&selected.sourceId);return;
+      }
       if(importing){
         importing=false;controls();
         opStatus.textContent=data.state==='succeeded'?'VDR-Kanal bestätigt.':data.state==='outcome_unknown'?
@@ -1817,12 +1883,13 @@
       }
       opStatus.textContent=data.state==='succeeded'?'Playlist aktualisiert.':data.state==='outcome_unknown'?'Ergebnis nicht bestätigt.':'Aktualisierung fehlgeschlagen. Bisheriger Katalog bleibt erhalten.';controls();await reload(selected&&selected.sourceId,data.state==='succeeded');
     }catch(error){if(current()&&operationId===id)opStatus.textContent='Auftragsstatus nicht verfügbar. '+message(error);}}
-    async function submit(candidate){if(!current()||busy||operationId||!selected||!activation.desiredEnabled)return;busy=true;controls();try{
+    async function submit(candidate,guideCandidate){if(!current()||busy||operationId||!selected||!activation.desiredEnabled)return;busy=true;controls();try{
       const request={...clientOptions(options),headers:headers(),idempotencyKey:refreshKey()};
       const body={sourceId:selected.sourceId,expectedRevision:selected.revision};
-      const result=candidate?await api.importIptvChannel(request,{...body,...candidate}):await api.refreshIptvSource(request,body);
-      importing=!!candidate;
-      if(!current())return;operationId=result.operationId;preview.reset(null);opStatus.textContent=importing?'VDR-Import läuft …':'Playlist wird aktualisiert …';
+      const result=guideCandidate?await api.publishIptvGuide(request,{...body,...guideCandidate}):
+        candidate?await api.importIptvChannel(request,{...body,...candidate}):await api.refreshIptvSource(request,body);
+      importing=!!candidate;publishingGuide=!!guideCandidate;
+      if(!current())return;operationId=result.operationId;preview.reset(null);opStatus.textContent=publishingGuide?'EPG-Übergabe läuft …':importing?'VDR-Import läuft …':'Playlist wird aktualisiert …';
       operationStream=options.createOperationSource?options.createOperationSource(operationId):null;
       if(operationStream){operationStream.onopen=()=>void readOperation();listen(operationStream,'operation',event=>{try{if(JSON.parse(event.data).operationId===operationId)void readOperation();}catch(_){}});listen(operationStream,'resync',()=>void readOperation());}
       await readOperation();

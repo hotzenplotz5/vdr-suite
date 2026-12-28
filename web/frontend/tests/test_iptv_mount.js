@@ -607,6 +607,46 @@ async function run(){
   assert.equal(writes.length,0);planner.dispose();
 
   {
+    const host=doc.createElement('article'),published=[],stream=events();
+    let incomplete=true,foreign=false,delay=false,resolvePreview,publicationReads=0;
+    const owner=window.VdrSuiteIptv.renderSettings(host,{backendId:'local',activation:{desiredEnabled:true,revision:1},
+      createOperationSource:()=>stream,api:{...api,
+        getIptvSources:async o=>{
+          if(o.query?.publicationPreview){
+            ++publicationReads;
+            const result={source:foreign?'f'.repeat(32):sourceId,generation,revision:1,guideVersion:3,
+              backend:'epgd',previousBackend:'extepg',mapped:incomplete?0:1,total:1,digest:incomplete?'':'d'.repeat(64)};
+            return delay?new Promise(r=>{resolvePreview=()=>r(result);}):result;
+          }
+          return {...await api.getIptvSources(o),guideProviderVersion:'configured:1:2:3'};
+        },
+        publishIptvGuide:async(o,b)=>{published.push({o,b});return {operationId};}
+      }});
+    await flush();
+    const picker=host.find(e=>e.tagName==='select');picker.value=sourceId;picker.emit('change');await flush();
+    const press=async name=>{const el=host.find(e=>e.textContent===name);assert(el);el.emit('click');await flush();};
+    const approval=()=>host.find(e=>e.textContent==='EPG übergeben');
+    assert(approval().disabled);assert.equal(publicationReads,0);
+    await press('EPG-Übergabe prüfen');assert(approval().disabled);
+    incomplete=false;foreign=true;await press('EPG-Übergabe prüfen');assert(approval().disabled);
+    foreign=false;await press('EPG-Übergabe prüfen');assert(!approval().disabled);
+    window.confirm=()=>false;await press('EPG übergeben');assert.equal(published.length,0);
+    delay=true;await press('EPG-Übergabe prüfen');
+    picker.value='';picker.emit('change');resolvePreview();await flush();
+    assert(!approval());
+    delay=false;picker.value=sourceId;picker.emit('change');await flush();
+    await press('EPG-Übergabe prüfen');assert(!approval().disabled);
+    window.confirm=()=>true;state='dispatching';
+    await press('EPG übergeben');assert.equal(published.length,1);
+    assert.deepEqual(JSON.parse(JSON.stringify(published[0].b)),{sourceId,expectedRevision:1,generation,
+      guideVersion:3,providerVersion:'configured:1:2:3',digest:'d'.repeat(64),switchBackend:true});
+    assert(host.find(e=>e.textContent==='EPG-Übergabe läuft …'));
+    state='succeeded';stream.emit('operation',{operationId});await flush();
+    assert(host.find(e=>e.textContent.includes('Nativen Import nicht bestätigt.')));
+    state='dispatching';owner.dispose();
+  }
+
+  {
     const host=doc.createElement('article'),saved=[];
     let catalog={enabled:false,countries:'',version:0,state:'disabled'};
     const owner=window.VdrSuiteIptv.renderSettings(host,{backendId:'local',activation:{desiredEnabled:true,revision:1},

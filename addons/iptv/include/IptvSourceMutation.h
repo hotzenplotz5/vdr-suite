@@ -63,6 +63,31 @@ inline bool validGuideProviderVersion(const std::string& value) {
     return value=="none" || (value.rfind("configured:",0)==0 && value.size()>11 &&
         value.size()<=128 && value.find_first_not_of("0123456789:-",11)==value.npos);
 }
+struct GuidePublicationRequest : RefreshRequest {
+    std::string generation,providerVersion,digest;
+    std::int64_t guideVersion=0;
+    bool switchBackend=false;
+};
+inline bool parseGuidePublication(const std::string& body,GuidePublicationRequest& out) {
+    if(body.size()>1024)return false;
+    agent::osd_json::Cursor c(body);
+    GuidePublicationRequest q;
+    if(!c.consume('{')||!c.key("backendId")||!c.string(q.backendId,128)||
+        !c.consume(',')||!c.key("sourceId")||!c.string(q.sourceId,32)||
+        !c.consume(',')||!c.key("expectedRevision")||!c.signedInteger(q.expectedRevision)||
+        !c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||
+        !c.consume(',')||!c.key("guideVersion")||!c.signedInteger(q.guideVersion)||
+        !c.consume(',')||!c.key("providerVersion")||!c.string(q.providerVersion,128)||
+        !c.consume(',')||!c.key("digest")||!c.string(q.digest,64)||
+        !c.consume(',')||!c.key("switchBackend")||!c.boolean(q.switchBackend)||
+        !c.consume('}')||!c.finished()||q.expectedRevision<=0||q.guideVersion<0)return false;
+    auto hex=[](const std::string& s,std::size_t n){return s.size()==n&&s.find_first_not_of("0123456789abcdef")==s.npos;};
+    if(q.backendId.empty()||q.backendId=="."||q.backendId==".."||
+       q.backendId.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=q.backendId.npos||
+       !hex(q.sourceId,32)||!hex(q.generation,32)||!hex(q.digest,64)||
+       q.providerVersion=="none"||!validGuideProviderVersion(q.providerVersion))return false;
+    out=std::move(q);return true;
+}
 inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& out) {
     if (body.size() > 128*1024) return false;
     agent::osd_json::Cursor c(body);

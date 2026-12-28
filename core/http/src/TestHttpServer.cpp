@@ -2492,6 +2492,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                 ? iptvPlaybackMutation_(gate.context,request.body,gate.authorizationDecision.backendId)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_stream_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/guide-publish")
+        {
+            apiResponse=iptvGuideMutation_
+                ? iptvGuideMutation_(gate.context,request.body,requestHeaderValue(request,"Idempotency-Key"))
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_guide_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/import")
         {
             apiResponse=iptvImportMutation_
