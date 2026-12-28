@@ -72,6 +72,11 @@ unverändert. Der konkrete Stargate-Workerfehler und die installierten
 Komponentenversionen sind dadurch weiterhin nicht nachgewiesen; die
 eingefügten Shell-Zeilen enthalten Markdown-Begrenzer und liefern kein
 verwertbares neues Journal.
+**Operator-Diagnose:** Das bestehende [MLD-Laufzeitskript V5](../../tools/addons/diagnose_mld_media_tools_runtime.sh)
+erfasst jetzt beide Worker-Journalformate, sichtbare frühere Systemstarts,
+Komponentenversionen, FFmpeg-Fähigkeiten und die lesenden Agent-/ACL-/Marker-
+Prüfungen. Kein Testimport, keine Rechteänderung oder automatische Freigabe.
+REAL-MLD-Ausgabe steht aus; Core-Zustand bleibt separat zu prüfen.
 
 REAL-MLD/yaVDR für diese Änderungen: **NOT_VERIFIED**. Kodi/Plex bieten
 Bibliotheksimport, aber deren spezifische VDR-Import-/Recovery-Fehleranzeige

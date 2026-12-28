@@ -94,7 +94,7 @@ und dessen systemd-Sandbox zugänglich sein. Die genaue Paketrevision und der vo
 Wenn der Import nach der Indexerstellung fehlschlägt und keine
 `MEDIA_IMPORT_WORKER_DIAG`-Zeile erscheint, das vorhandene
 [read-only Laufzeit-Diagnoseskript](../../tools/addons/diagnose_mld_media_tools_runtime.sh)
-in Version 4 ausführen. Journalzugriffsfehler oder keine sichtbaren Einträge werden nicht als null Fehler ausgegeben. Direkt herunterladbar aus den
+in Version 5 ausführen. Journalzugriffsfehler oder keine sichtbaren Einträge werden nicht als null Fehler ausgegeben. Direkt herunterladbar aus den
 [GitHub-Sources](https://raw.githubusercontent.com/hotzenplotz5/vdr-suite/main/tools/addons/diagnose_mld_media_tools_runtime.sh).
 
 ```sh
@@ -103,8 +103,20 @@ sh diagnose_mld_media_tools_runtime.sh
 
 Die Ausgabe enthält Diagnosemarker im tatsächlich laufenden Agent
 (`/proc/PID/exe`), im installierten Agent und im installierten Import-Worker,
-die jüngsten passenden Diagnosezeilen sowie die vorhandenen
-Accountability-/SQLite-Fehlerzähler. Die Marker sind keine vollständige
+die jüngsten passenden Diagnosezeilen (altes und neues Fehlerformat, sieben
+Tage über sichtbare Systemstarts hinweg), vorhandene Paketversionen,
+FFmpeg-/FFprobe-Versionen und MPEG-TS-/AAC-/libx264-/H.264-BSF-Listen sowie
+die vorhandenen Accountability-/SQLite-Fehlerzähler. Optional mit Python 3
+und administrativem Zugriff: konfigurierte Quell- und Zielverzeichnisse
+im Mount-Namespace und unter der DAC-Identität des laufenden Agents,
+inklusive ACL-Metadaten, freiem Platz/Inodes, vorhandenem .update-Marker
+und Anzahl der Staging-Einträge auf der obersten Zielebene. Keine
+Medienpfade, Backend-ID, Dateinamen oder Rohjournale in der Ausgabe.
+Der Zugriffstest ist indikativ (keine echten Schreibtests, kein LSM-/Capability-
+Nachweis); FFmpeg-Listen stammen aus der Diagnoseshell. Der Staging-Zähler
+belegt weder vollständige Abwesenheit von Teilimporten noch Duplikatfreiheit.
+Ein gesperrter Core-Auftrag kann nur über den bestehenden Vorgangsstatus
+bzw. die nachfolgende Core-Diagnose aufgeklärt werden. Die Marker sind keine vollständige
 Quellstands- oder Integritätsprüfung. Bei unlesbaren Prozessdateien kann
 die Abfrage in der vorhandenen administrativen Shell wiederholt werden.
 Kein neuer Import, keine Dienstneustarts, keine ACL- oder Lock-Änderungen.
