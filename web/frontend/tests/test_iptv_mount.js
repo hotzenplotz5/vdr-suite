@@ -485,6 +485,20 @@ async function run(){
   assert.equal(savedGuide.input,'6|-60|I-1-10001-1=One.de');
   // Guide settings use a bounded, native-only channel page. Do not fetch
   // a complete playlist or infer mappings from names/weak matches.
+  const originalSources=planning.getIptvSources;
+  let previewReads=0,badPreview=false;
+  planning.getIptvSources=async o=>{
+    if(!o.query?.guidePreview)return {...await originalSources(o),guideProviderVersion:'configured:1:2:3'};
+    ++previewReads;
+    assert.equal(o.query.guideVersion,3);assert.equal(o.query.expectedRevision,1);
+    assert.equal(o.query.providerVersion,'configured:1:2:3');
+    const ids=o.query.nativeIds.split(',');
+    assert.equal(ids.length,4);assert(!ids.includes('I-1-10005-1'));
+    return {source:badPreview?'foreign':sourceId,generation,revision:1,guideVersion:3,provider:'https',
+      rows:ids.map((nativeId,i)=>({nativeId,currentId:i===0?'One.de':null,currentState:i===0?'valid':'missing',
+        currentOrigin:i===0?'manual':null,catalogId:i===3?'Strong.de':null,catalogState:i===3?'suggested':'none',conflict:false}))};
+  };
+  pick.value=sourceId;pick.emit('change');await flush();
   const originalGuideChannels=planning.getIptvChannels;
   let guideRead,releaseGuide;
   const guideRow=(n,name,catalog)=>({entryId:'iptv_'+String(n).repeat(32),name,kind:'live',
@@ -507,6 +521,17 @@ async function run(){
   assert(plan.find(e=>e.textContent.includes('WDR.de@Koeln')));
   assert(plan.find(e=>e.textContent.includes('Mehrdeutige Katalogzuordnung')));
   assert(!plan.find(e=>e.textContent==='Unbound'));
+  assert.equal(previewReads,0);
+  const verifyGuide=plan.find(e=>e.textContent==='XMLTV-Angebot prüfen');
+  assert(!verifyGuide.disabled);verifyGuide.emit('click');await flush();
+  assert.equal(previewReads,1);assert.equal(writes.length,0);
+  assert(plan.find(e=>e.textContent==='XMLTV (gespeichert): One.de – vorhanden'));
+  assert(plan.find(e=>e.textContent==='XMLTV-Katalog-ID: Strong.de – verfügbar'));
+  badPreview=true;verifyGuide.emit('click');await flush();
+  assert(!plan.find(e=>e.textContent==='XMLTV (gespeichert): One.de – vorhanden'));
+  assert(plan.find(e=>e.textContent.startsWith('XMLTV-Prüfung nicht bestätigt')));
+  badPreview=false;
+
   const currentManual=plan.find(e=>e.tagName==='textarea');
   currentManual.value='I-1-10001-1=Existing.de';
   plan.find(e=>e.textContent==='Vorschlag übernehmen').emit('click');

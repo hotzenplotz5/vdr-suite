@@ -1465,11 +1465,11 @@
     guide.appendChild(guidePanel);
     let guideRequest=null,guideProviderInput=null;
     function cancelGuideRequest(){if(guideRequest)guideRequest.abort();guideRequest=null;if(guideProviderInput)guideProviderInput.value="";guideProviderInput=null;}
-    function renderGuideMappings(source,manual,valid){
+    function renderGuideMappings(source,manual,valid,settings){
       const host=element(doc,'div'),report=element(doc,'div'),note=element(doc,'p');
       note.setAttribute('role','status');
       const search=element(doc,'input');search.type='search';search.maxLength=256;
-      let cursor=null,term='',next=null,stack=[];
+      let cursor=null,term='',next=null,stack=[],evidence=new Map();
       const xmltvKey=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
       const nativeId=/^I-1-([1-6][0-9]{4})-1$/;
       const eligible=row=>row&&row.kind==='live'&&typeof row.nativeChannelId==='string'&&nativeId.test(row.nativeChannelId)&&
@@ -1490,13 +1490,62 @@
       const more=button(doc,'Weitere Sender',()=>{if(next!==null)void load(next,term,'next');});
       const find=button(doc,'Sender suchen',()=>void load(null,search.value.trim(),'reset'));
       const refresh=button(doc,'Zuordnungen anzeigen',()=>void load(null,search.value.trim(),'reset'));
-      const updateButtons=()=>{back.disabled=!!guideRequest||!stack.length;more.disabled=!!guideRequest||next===null;find.disabled=refresh.disabled=!!guideRequest;};
+      const configured=()=>typeof settings.guideProviderVersion==='string'&&
+        /^configured:[0-9:-]+$/.test(settings.guideProviderVersion);
+      const verify=button(doc,'XMLTV-Angebot prüfen',()=>void checkGuide());
+      const updateButtons=()=>{back.disabled=!!guideRequest||!stack.length;more.disabled=!!guideRequest||next===null;
+        find.disabled=refresh.disabled=!!guideRequest;verify.disabled=!!guideRequest||!evidence.size||!configured();};
+      const clearEvidence=()=>{for(const entry of evidence.values())entry.label.replaceChildren();};
+      function invalidate(){
+        if(guideRequest)guideRequest.abort();guideRequest=null;clearEvidence();
+        note.textContent='XMLTV-Prüfung bei Bedarf erneut starten.';updateButtons();
+      }
+      async function checkGuide(){
+        if(!valid()||busy||operationId||guideRequest||!configured()||!evidence.size)return;
+        const providerVersion=settings.guideProviderVersion,guideVersion=settings.guideVersion;
+        const owner=new AbortController();guideRequest=owner;updateButtons();clearEvidence();
+        const active=()=>valid()&&guideRequest===owner&&!owner.signal.aborted&&settings.guideProviderVersion===providerVersion;
+        note.textContent='Gespeicherte Zuordnungen werden beim XMLTV-Anbieter geprüft …';
+        const ids=[...evidence.keys()];
+        try{
+          const data=await api.getIptvSources({...clientOptions(options,owner.signal),cache:'no-store',query:{
+            sourceId:source.sourceId,generation:source.generation,guidePreview:'1',expectedRevision:source.revision,
+            guideVersion,providerVersion,nativeIds:ids.join(',')}});
+          if(!active())return;
+          if(!data||data.source!==source.sourceId||data.generation!==source.generation||
+            data.revision!==source.revision||data.guideVersion!==guideVersion||data.provider!=='https'||
+            !Array.isArray(data.rows)||data.rows.length!==ids.length||
+            new Set(data.rows.map(row=>row?.nativeId)).size!==ids.length||data.rows.some(row=>!evidence.has(row?.nativeId)))
+            throw new Error('Invalid XMLTV preview scope');
+          const labels={valid:'vorhanden',none:'keine ID',missing:'nicht im Angebot',ambiguous:'mehrdeutig',
+            incomplete:'keine vollständigen Programmdaten','invalid-programme':'ungültige Programmdaten',
+            'unsupported-id':'ID-Format noch nicht unterstützt',confirmed:'bestätigt',suggested:'verfügbar'};
+          const label=state=>Object.prototype.hasOwnProperty.call(labels,state)?labels[state]:'nicht bestätigt';
+          for(const row of data.rows){
+            const entry=evidence.get(row.nativeId);
+            const current=typeof row.currentId==='string'&&xmltvKey.test(row.currentId)?row.currentId:'';
+            entry.label.appendChild(element(doc,'p','XMLTV (gespeichert): '+(current?current+' – ':'')+label(row.currentState)));
+            const catalog=typeof row.catalogId==='string'&&/^[A-Za-z0-9_.@-]{1,256}$/.test(row.catalogId)?row.catalogId:'';
+            if(catalog)entry.label.appendChild(element(doc,'p','XMLTV-Katalog-ID: '+catalog+' – '+label(row.catalogState)));
+            if(row.conflict===true)entry.label.appendChild(element(doc,'p','Abweichende Anbieter- und Katalogzuordnung.'));
+            if(row.catalogState==='suggested'&&xmltvKey.test(catalog))entry.label.appendChild(button(doc,'Geprüfte ID übernehmen',()=>{
+              if(!valid()||settings.guideProviderVersion!==providerVersion)return;
+              const existing=draft().find(s=>s.startsWith(row.nativeId+'='))?.slice(row.nativeId.length+1);
+              if(existing&&existing!==catalog){note.textContent='Vorhandene EPG-Zuordnung bleibt erhalten. Bei Bedarf die EPG-ID ausdrücklich bearbeiten.';return;}
+              if(setDraft(row.nativeId,catalog))entry.input.value=catalog;
+            }));
+          }
+          note.textContent='XMLTV-Angebot für '+ids.length+' Sender geprüft. Nur gespeicherte Zuordnungen; keine Übergabe an VDR.';
+        }catch(_){if(active())note.textContent='XMLTV-Prüfung nicht bestätigt. Anbieter und Einstellungen prüfen oder später erneut versuchen.';}
+        finally{if(active()){guideRequest=null;updateButtons();}}
+      }
+
       async function load(after,query,action){
         if(!valid()||busy||operationId||guideRequest)return;
         const owner=new AbortController();guideRequest=owner;updateButtons();
         const active=()=>valid()&&guideRequest===owner&&!owner.signal.aborted;
         note.textContent='Importierte Sender werden geladen …';
-        report.replaceChildren();
+        report.replaceChildren();evidence.clear();
         try{
           const data=await api.getIptvChannels({...clientOptions(options,owner.signal),query:{
             sourceId:source.sourceId,generation:source.generation,nativeOnly:'1',matches:'1',limit:50,
@@ -1537,6 +1586,8 @@
                 }));
               }
             } else if(match?.match==='ambiguous')line.appendChild(element(doc,'p','Mehrdeutige Katalogzuordnung – keine automatische EPG-ID.'));
+            const verified=element(doc,'div');line.appendChild(verified);
+            evidence.set(id,{label:verified,input});
             report.appendChild(line);
           }
           note.textContent=data.items.length?data.items.filter(eligible).length+' importierte Sender auf dieser Seite.':
@@ -1549,11 +1600,11 @@
       host.appendChild(element(doc,'h4','Senderzuordnungen'));
       host.appendChild(element(doc,'p','Nur bestätigte VDR-IPTV-Sender. Vorschläge stammen aus dem Senderkatalog, nicht aus Programmdaten des XMLTV-Anbieters.'));
       host.appendChild(field(doc,'Sendername',search));
-      for(const node of [refresh,find,report,back,more,note])host.appendChild(node);
+      for(const node of [refresh,find,verify,report,back,more,note])host.appendChild(node);
       updateButtons();
-      return host;
+      return {host,invalidate};
     }
-    function renderGuideProvider(data,item,valid){
+    function renderGuideProvider(data,item,valid,onProviderChanged){
       const panel=element(doc,'div'),feedback=element(doc,'p');
       feedback.setAttribute('role','status');
       let providerVersion=data.guideProviderVersion;
@@ -1575,7 +1626,7 @@
           /[#\\]/.test(value)||/^https:\/\/[^/?]+\/\//.test(value))){
           feedback.textContent='Gültige HTTPS-Adresse ohne Benutzerinfo oder Fragment eingeben.';return;
         }
-        busy=true;controls();input.value='';
+        busy=true;controls();input.value='';onProviderChanged();
         try{
           const result=await api.saveIptvSource({...clientOptions(options),headers:headers()},
             {sourceId:item.sourceId,expectedRevision:item.revision,name:item.name,kind:'guide-provider',
@@ -1583,10 +1634,10 @@
           if(!valid())return;
           if(!result||result.sourceId!==item.sourceId||result.revision!==item.revision||
              result.generation!==item.generation){providerVersion='';update();throw new Error('scope');}
-          providerVersion=result.guideProviderVersion;update();
+          providerVersion=result.guideProviderVersion;data.guideProviderVersion=providerVersion;update();onProviderChanged();
           feedback.textContent=available()?(providerVersion==='none'?'Adresse entfernt.':'Adresse gespeichert. Noch keine XMLTV-Daten abgerufen.'):
             'Aktuellen Stand bitte neu laden.';
-        }catch(_){if(valid()){providerVersion='';update();feedback.textContent='Änderung nicht bestätigt. Bitte Quelle neu laden.';}}
+        }catch(_){if(valid()){providerVersion='';data.guideProviderVersion='';update();onProviderChanged();feedback.textContent='Änderung nicht bestätigt. Bitte Quelle neu laden.';}}
         finally{busy=false;if(current())controls();}
       }
       const save=button(doc,'XMLTV-Adresse speichern',()=>change(input.value.trim()));
@@ -1633,10 +1684,11 @@
         failed:'Aktualisierung fehlgeschlagen',pending:'Übergabe unbestätigt, Extepg prüfen'};
       const last=Object.prototype.hasOwnProperty.call(labels,code)&&/^\d{10}$/.test(stamp)?
         labels[code]+' · '+new Date(Number(stamp)*1000).toLocaleString('de-DE'):'Noch kein Ergebnis vom Serverauftrag.';
-      guidePanel.replaceChildren(renderGuideProvider(data,item,valid),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
+      const mappings=renderGuideMappings(item,manual,valid,data);
+      guidePanel.replaceChildren(renderGuideProvider(data,item,valid,mappings.invalidate),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
         element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
         element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
-        renderGuideMappings(item,manual,valid),field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
+        mappings.host,field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
       guide.hidden=false;
     }
     let filterEpoch=0;

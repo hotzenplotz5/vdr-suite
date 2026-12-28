@@ -39,6 +39,16 @@ async function run(){
   const post=calls.at(-1);
   await api.getIptvSources({...options,query:{sourceId,generation}});
   assert.equal(new URL(calls.at(-1).url).searchParams.get('generation'),generation);
+  const preview={sourceId,generation,guidePreview:'1',expectedRevision:1,guideVersion:3,
+    providerVersion:'configured:1:2:3',nativeIds:'I-1-10001-1,I-1-10002-1'};
+  await api.getIptvSources({...options,query:preview});
+  const previewUrl=new URL(calls.at(-1).url);
+  for(const [key,value] of Object.entries(preview))assert.equal(previewUrl.searchParams.get(key),String(value));
+  for(const invalid of [{...preview,nativeIds:'I-1-10001-1,I-1-10001-1'},{...preview,nativeIds:'I-1-65536-1'},
+      {...preview,providerVersion:'none'},{...preview,guideVersion:-1},{...preview,guidePreview:'0'},
+      {...preview,expectedRevision:0},{...preview,url:'https://private'}])
+    assert.throws(()=>api.getIptvSources({...options,query:invalid}));
+
   const schedule={sourceId,expectedRevision:1,name:'Test',kind:'schedule',input:'12',generation,version:0};
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},schedule);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...schedule});

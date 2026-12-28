@@ -84,6 +84,23 @@ void IptvRefreshOperationRuntime::requestCatalog() {
     }
     wake_.notify_all();
 }
+bool IptvRefreshOperationRuntime::startRead(std::function<void()> task) {
+    if(!task)return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(stopping_||running_)return false;
+    if(worker_.joinable())worker_.join();
+    running_.store(true);
+    try {
+        worker_=std::thread([this,task=std::move(task)] {
+            try {task();} catch (...) {}
+            running_.store(false);
+        });
+    } catch (...) {
+        running_.store(false);
+        return false;
+    }
+    return true;
+}
 void IptvRefreshOperationRuntime::stop() {
     {
         std::lock_guard<std::mutex> lock(timerMutex_);

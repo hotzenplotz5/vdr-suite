@@ -36,6 +36,7 @@
 #include "MusicMediaSessionRuntime.h"
 #include "LiveMediaSessionController.h"
 #include "MediaPlaybackContractResponse.h"
+#include "MediaProcessRunner.h"
 #include "MediaAccessCredentialHttp.h"
 #include <fstream>
 #include <filesystem>
@@ -8203,7 +8204,7 @@ bool DaemonRuntime::initialize()
                 (q.kind=="guide-provider"?",\"guideProviderVersion\":"+quote(savedGuideProviderVersion):"")+"}");
         });
     browserHttpServer->setIptvBrowseApi(
-        [this,iptvAdmission](const RequestSecurityContext&,const std::string& uri,
+        [this,iptvAdmission,authorizeRefresh](const RequestSecurityContext& actor,const std::string& uri,
             const std::string& authorizedBackend,DeferredProviderRead* deferred)->ApiResponse {
             using namespace vdrsuite::iptv;
             BrowseRequest q;
@@ -8213,6 +8214,69 @@ bool DaemonRuntime::initialize()
                 return browse_detail::error(403,"iptv_backend_scope_denied");
             bool enabled=false; std::int64_t revision=0; IptvCatalogRepository* repository=nullptr;
             if (auto failure=iptvAdmission(q,enabled,revision,repository)) return *failure;
+            if(q.guidePreview) {
+                // Explicit administrator read, never a provider fetch during
+                // ordinary inventory browsing or on the HTTP owner.
+                auto* worker=iptvRefreshOperations_.get();
+                auto* runtime=iptvSourceRuntime_.get();
+                if(!enabled||!repository||!worker||!runtime||!deferred)
+                    return browse_detail::error(503,"iptv_guide_preview_unavailable");
+                const auto actorId=actor.actor.actorId;
+                const auto backendGeneration=authorizeRefresh(q.backendId,actorId,revision);
+                if(!backendGeneration)return browse_detail::error(403,"iptv_guide_preview_denied");
+                const auto currentScope=[q,iptvAdmission,authorizeRefresh,actorId,revision,backendGeneration,repository,runtime] {
+                    bool currentEnabled=false;std::int64_t currentRevision=0;
+                    IptvCatalogRepository* current=nullptr;
+                    if(iptvAdmission(q,currentEnabled,currentRevision,current)||!currentEnabled||
+                        current!=repository||currentRevision!=revision||
+                        authorizeRefresh(q.backendId,actorId,revision)!=backendGeneration)return false;
+                    const auto source=current->read(q.backendId,q.sourceId);
+                    if(!source||source->revision!=q.previewRevision||source->activeRevision!=source->revision||
+                        source->activeGeneration!=q.generation||runtime->guideProviderVersion(*source)!=q.providerVersion)return false;
+                    const auto settings=current->selection(*source);
+                    return settings&&settings->guideVersion==q.guideVersion;
+                };
+                if(!currentScope())return browse_detail::error(409,"iptv_guide_preview_changed");
+                const auto acquirePreview=[this,q,currentScope,worker]()->ApiResponse {
+                    if(worker->stopRequested()||!currentScope())
+                        return browse_detail::error(409,"iptv_guide_preview_changed");
+                    // Only the installed optional owner helper; never a
+                    // browser-supplied path, URL, shell or command argument.
+                    std::string helper;
+                    std::vector<std::filesystem::path> helperRoots{"/usr/share/vdr-suite","/usr/local/share/vdr-suite"};
+                    if(const char* root=std::getenv("VDR_SUITE_FRONTEND_ROOT"))
+                        if(std::filesystem::path(root).is_absolute())
+                            helperRoots.emplace_back(std::filesystem::path(root).parent_path().parent_path());
+                    for(const auto& root:helperRoots) {
+                        std::error_code error;
+                        const auto path=root/"iptv/extepg.py";
+                        if(std::filesystem::is_regular_file(path,error)){helper=path.string();break;}
+                    }
+                    if(helper.empty())return browse_detail::error(503,"iptv_guide_preview_unavailable");
+                    const auto db=std::filesystem::absolute(database_.filename());
+                    std::vector<std::string> argv{"/usr/bin/python3","-I","-B",helper,db.string(),
+                        q.backendId,q.sourceId,"--provider","--mapping-preview","--expected-revision",std::to_string(q.previewRevision),
+                        "--expected-generation",q.generation,"--expected-guide-version",std::to_string(q.guideVersion)};
+                    for(const auto& id:q.nativeIds){argv.emplace_back("--preview-native-id");argv.push_back(id);}
+                    const auto result=MediaProcessRunner().runAndCapture(argv,db.parent_path().string(),
+                        std::chrono::seconds(45),65536,{},&worker->stopRequested());
+                    if(!currentScope())return browse_detail::error(409,"iptv_guide_preview_changed");
+                    if(!result.success||!validGuidePreviewResult(q,result.output))
+                        return browse_detail::error(503,"iptv_guide_preview_failed");
+                    return browse_detail::json(200,result.output);
+                };
+                const CacheRefreshScheduler schedule=[this,worker](const std::string&,std::function<void()> read) {
+                    return worker->startRead([this,read=std::move(read)] {
+                        read();recordingCompletionWakeup_.notify();
+                    });
+                };
+                if(tryDeferProviderRead<ApiResponse>(schedule,q.backendId,acquirePreview,
+                    [currentScope](ApiResponse result){
+                        if(!currentScope())return browse_detail::error(409,"iptv_guide_preview_changed");
+                        return result;
+                    },*deferred))return {};
+                return browse_detail::error(409,"iptv_guide_preview_busy");
+            }
             if (!repository || (!enabled && !inventory)) return browseApi(q,enabled,repository);
             // Bounded local read, no provider work and no public static path.
             if (q.endpoint==BrowseEndpoint::Logo)

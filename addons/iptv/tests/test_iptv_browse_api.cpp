@@ -4,7 +4,30 @@
 #include <iostream>
 
 using namespace vdrsuite::iptv;
+void testGuidePreviewContract() {
+    const std::string source(32,'a'),gen(32,'b');
+    const auto base="/api/v1/addons/iptv/sources?backendId=local&sourceId="+source+"&generation="+gen;
+    const auto scope=base+"&guidePreview=1&expectedRevision=1&guideVersion=3&providerVersion=configured%3A1%3A2%3A3&nativeIds=";
+    BrowseRequest q;
+    assert(parseBrowseRequest(scope+"I-1-10001-1",q)&&q.guidePreview&&q.previewRevision==1&&q.guideVersion==3);
+    const auto body="{\"source\":\""+source+"\",\"generation\":\""+gen+
+        "\",\"revision\":1,\"guideVersion\":3,\"provider\":\"https\",\"rows\":[";
+    const std::string row=R"({"nativeId":"I-1-10001-1","currentId":"One.de","currentState":"valid","currentOrigin":"playlist","catalogId":null,"catalogState":"none","conflict":false})";
+    const std::string missing=R"({"nativeId":"I-1-10001-1","currentId":null,"currentState":"missing","currentOrigin":null,"catalogId":"One.de","catalogState":"suggested","conflict":false})";
+    assert(validGuidePreviewResult(q,body+row+"]}")&&validGuidePreviewResult(q,body+missing+"]}"));
+    assert(!validGuidePreviewResult(q,body+"]}")&&!validGuidePreviewResult(q,body+row+","+row+"]}"));
+    assert(!validGuidePreviewResult(q,body+row+"]}trailing"));
+    auto foreign=row;foreign.replace(foreign.find("10001"),5,"10002");
+    assert(!validGuidePreviewResult(q,body+foreign+"]}"));
+    auto secret=row;secret.replace(secret.find("One.de"),6,"https://secret");
+    assert(!validGuidePreviewResult(q,body+secret+"]}"));
+    assert(!parseBrowseRequest(base+"&guidePreview=1",q));
+    assert(!parseBrowseRequest(scope+"I-1-10001-1,I-1-10001-1",q));
+    assert(!parseBrowseRequest(scope+"I-1-65536-1",q)&&!parseBrowseRequest(scope+"I-1-10001-1,",q));
+    assert(!parseBrowseRequest(scope+"I-1-10001-1&url=https%3A%2F%2Fsecret",q));
+}
 int main() {
+    testGuidePreviewContract();
     Database db;
     assert(db.open(":memory:"));
     IptvCatalogRepository repo(db);
@@ -94,4 +117,5 @@ int main() {
     q.backendId="a";q.generation=std::string(32,'0');assert(browseApi(q,true,&repo).statusCode==409);
     assert(browseApi(q,true,nullptr).statusCode==503);
     std::cout<<"IPTV browse API: PASS\n";
+    return 0;
 }

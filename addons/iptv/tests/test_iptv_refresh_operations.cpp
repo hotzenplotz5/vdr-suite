@@ -124,8 +124,23 @@ int main() {
     assert(during.statusCode==202);
     assert(wait(during.operation.operationId).state==MutationOperationState::succeeded);
     assert(!catalog->release);
+    // Explicit read uses that same bounded worker, no durable submission.
+    std::atomic<bool> reading{false},releaseRead{false};
+    bool readStarted=false;
+    for(int i=0;i<200&&!readStarted;++i) {
+        readStarted=worker.startRead([&]{
+            reading=true;
+            while(!releaseRead&&!worker.stopRequested())std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        });
+        if(!readStarted)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(readStarted);
+    for(int i=0;i<200&&!reading;++i)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    assert(reading&&!worker.startRead([]{}));
+    assert(worker.start("backend","actor",source->sourceId,1,1,"while-preview",[]{return true;}).statusCode==409);
+    releaseRead=true;
     worker.stop();  // cancels the hanging load
-    assert(notifications>=5);
+    assert(notifications>=5&&!worker.startRead([]{}));
     assert(worker.start("backend","actor",source->sourceId,1,1,"third",[]{return true;}).statusCode==503);
     // Publication with state ready -> ready must still emit the existing
     // invalidation notification; a new in-memory content revision is enough.

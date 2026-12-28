@@ -921,13 +921,25 @@
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
     const selection=resource==='sources'&&Object.keys(query).length>0;
-    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
+    const allowed=selection?['sourceId','generation','guidePreview','expectedRevision','guideVersion','providerVersion','nativeIds']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
     if(paged||selection) {
       for(const field of ['sourceId','generation']) {
         if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
         pairs.push(field+'='+query[field]);
+      }
+      if(selection&&Object.keys(query).some(k=>!['sourceId','generation'].includes(k))){
+        if(query.guidePreview!=='1'||!Number.isSafeInteger(query.expectedRevision)||query.expectedRevision<1||
+           !Number.isSafeInteger(query.guideVersion)||query.guideVersion<0||
+           typeof query.providerVersion!=='string'||query.providerVersion.length>128||
+           !/^configured:[0-9:-]+$/.test(query.providerVersion)||typeof query.nativeIds!=='string'||
+           !/^I-1-[1-6][0-9]{4}-1(,I-1-[1-6][0-9]{4}-1){0,99}$/.test(query.nativeIds)||
+           query.nativeIds.split(',').some(id=>Number(id.split('-')[2])>65535)||
+           new Set(query.nativeIds.split(',')).size!==query.nativeIds.split(',').length)
+          throw new Error('Invalid IPTV guide preview');
+        for(const key of ['guidePreview','expectedRevision','guideVersion','providerVersion','nativeIds'])
+          pairs.push(key+'='+encodeURIComponent(query[key]));
       }
       for(const key of ['search','group','limit','after','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']) {
         if(!Object.prototype.hasOwnProperty.call(query,key)) continue;

@@ -89,3 +89,20 @@ needs its own provider definition. Saving does not contact the provider or
 publish EPG. Existing scheduled publication still checks its approved provider
 identity, and pending recovery state is never removed by configuration.
 Actual XMLTV preview dispatch from the browser remains open.
+
+**Explicit XMLTV check:** load the imported sender page and select
+"XMLTV-Angebot prüfen". The administrator selection GET accepts
+`guidePreview=1`, `expectedRevision`, `guideVersion`, the current
+`providerVersion` and 1–100 distinct comma-separated `nativeIds` together
+with the existing source and generation. Only this explicit read starts
+acquisition on the existing IPTV worker; ordinary list reads do not.
+The existing deferred response is returned after a bounded subprocess
+(`--provider --mapping-preview`, max 45 seconds, 64 KiB result), with
+source/activation/administrator/backend generation and provider scope
+rechecked. No provider URL, child diagnostic, publication or operation
+journal entry is exposed. Busy worker or changed scope requires a fresh
+explicit request. Browser evidence is for **saved** guide settings and
+accepted catalog corrections, not unsaved drafts or unverified strong
+catalog proposals. Source change/disposal discards browser evidence;
+an already running read is bounded and is cancelled on daemon stop.
+No installed browser/provider/VDR acceptance claimed.

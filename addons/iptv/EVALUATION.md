@@ -422,3 +422,24 @@ existing guide lock, symlink rejection). Real SQLite integration tests added
 to the existing source-runtime fixture; not executed because SQLite development
 headers are unavailable. Full daemon build, installed browser, true XMLTV
 worker dispatch and real VDR remain NOT_VERIFIED.
+
+## IPTV.6d explicit XMLTV provider preview — 28.12.2026
+
+PASS: 13 existing Python XMLTV tests (disposable SQLite, mocked provider,
+loopback ExtEPG and scoped read-only helper), both Node IPTV settings/API
+tests (explicit click only, exact page/request scope, no mutation and stale
+result rejection), compiled and executed C++ browse request/result contract
+from the actual fixture (rejects duplicate/invalid/foreign IDs and arbitrary
+child output), syntax of the actual IPTV worker and lifecycle test, isolated
+test linking the production single worker and existing deferred response
+helper with metadata/journal stubs (pending result, busy refusal, completion
+and stop). Existing worker lifecycle fixture extended; real SQLite fixture
+not run because SQLite development headers are unavailable. The daemon
+source wiring uses the installed helper and existing process capture, no
+shell, no provider URL in argv/response, no separate journal, publication,
+new grant or service. The read is bounded (45 seconds/64 KiB); source,
+activation, actor/backend, provider and guide settings scope are checked
+before and after acquisition and on result delivery. A disconnected
+browser discards the result; a running read is bounded and daemon shutdown
+cancels it. Full daemon build, installed browser, true HTTPS provider/real
+VDR and epgd live publication remain NOT_VERIFIED.

@@ -39,6 +39,10 @@ public:
     // Loads the optional catalog on the schedule thread, never on the refresh
     // worker. loaded is called when the catalog state changed.
     void requestCatalog();
+    // Read-only, bounded work shares the existing single worker. No journal
+    // entry or replay; the request owner receives the result via its future.
+    bool startRead(std::function<void()> task);
+    const std::atomic<bool>& stopRequested() const { return stopping_; }
 private:
     using Operation=operations::MutationOperation;
     using State=operations::MutationOperationState;

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -20,6 +21,10 @@ struct BrowseRequest {
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
     bool matches = false, catalogBrowse = false, nativeOnly = false;
+    bool guidePreview=false;
+    std::int64_t previewRevision=0,guideVersion=0;
+    std::string providerVersion;
+    std::vector<std::string> nativeIds;
     CatalogBrowseQuery catalogFilter;
     std::string catalogQuery, logoName;
 };
@@ -86,6 +91,52 @@ inline ApiResponse json(int status,std::string body) {
 }
 inline ApiResponse error(int status,const char* code) {return json(status,std::string("{\"error\":{\"code\":\"")+code+"\"}}");}
 }
+inline bool validPreviewNativeId(const std::string& id) {
+    if(id.size()!=11||id.rfind("I-1-",0)!=0||id.substr(9)!="-1")return false;
+    const auto tid=id.substr(4,5);
+    return tid.find_first_not_of("0123456789")==tid.npos&&tid>="10000"&&tid<="65535";
+}
+// Accept only the helper's exact bounded read-only result schema and scope.
+// Never relay arbitrary child stdout (or stderr) to an administrator.
+inline bool validGuidePreviewResult(const BrowseRequest& q,const std::string& body) {
+    if(!q.guidePreview||q.nativeIds.empty()||body.size()>65536)return false;
+    agent::osd_json::Cursor c(body);
+    std::string source,generation,provider;
+    std::int64_t revision=0,version=0;
+    if(!c.consume('{')||!c.key("source")||!c.string(source,32)||source!=q.sourceId||
+        !c.consume(',')||!c.key("generation")||!c.string(generation,32)||generation!=q.generation||
+        !c.consume(',')||!c.key("revision")||!c.signedInteger(revision)||revision!=q.previewRevision||
+        !c.consume(',')||!c.key("guideVersion")||!c.signedInteger(version)||version!=q.guideVersion||
+        !c.consume(',')||!c.key("provider")||!c.string(provider,8)||provider!="https"||
+        !c.consume(',')||!c.key("rows")||!c.consume('['))return false;
+    std::set<std::string> remaining(q.nativeIds.begin(),q.nativeIds.end());
+    const auto optionalKey=[&](std::string& out,bool catalog){
+        return c.consumeNullIf()||(c.string(out,catalog?256:128)&&!out.empty()&&
+            out.find_first_not_of(catalog?"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-@":
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")==out.npos);
+    };
+    const auto state=[](const std::string& value,bool catalog){
+        return value=="none"||value=="missing"||value=="ambiguous"||value=="incomplete"||
+            value=="invalid-programme"||value=="unsupported-id"||
+            (catalog?(value=="confirmed"||value=="suggested"):value=="valid");
+    };
+    if(c.consumeIf(']'))return false;
+    do {
+        std::string native,current,currentState,origin,catalog,catalogState;
+        bool conflict=false;
+        if(!c.consume('{')||!c.key("nativeId")||!c.string(native,11)||!remaining.erase(native)||
+            !c.consume(',')||!c.key("currentId")||!optionalKey(current,false)||
+            !c.consume(',')||!c.key("currentState")||!c.string(currentState,24)||!state(currentState,false)||
+            !c.consume(',')||!c.key("currentOrigin")||
+                !(c.consumeNullIf()||(c.string(origin,8)&&(origin=="manual"||origin=="playlist")))||
+            !c.consume(',')||!c.key("catalogId")||!optionalKey(catalog,true)||
+            !c.consume(',')||!c.key("catalogState")||!c.string(catalogState,24)||!state(catalogState,true)||
+            !c.consume(',')||!c.key("conflict")||!c.boolean(conflict)||!c.consume('}')||
+            (currentState=="valid")!=!current.empty()||
+            ((catalogState=="confirmed"||catalogState=="suggested")&&catalog.empty()))return false;
+    } while(c.consumeIf(','));
+    return remaining.empty()&&c.consume(']')&&c.consume('}')&&c.finished();
+}
 inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     using namespace browse_detail;
     constexpr std::string_view base="/api/v1/addons/iptv/";
@@ -124,6 +175,27 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     }
     if(!take("sourceId",q.sourceId)||!opaque(q.sourceId)||!take("generation",q.generation)||!opaque(q.generation))return false;
     if(q.endpoint==BrowseEndpoint::Sources) {
+        std::string value;
+        if(take("guidePreview",value)) {
+            if(value!="1"||!take("expectedRevision",value)||
+                !decimal(value,std::numeric_limits<std::int64_t>::max(),q.previewRevision)||q.previewRevision<=0||
+                !take("guideVersion",value)||!decimal(value,std::numeric_limits<std::int64_t>::max(),q.guideVersion)||
+                !take("providerVersion",value)||!decode(value,q.providerVersion,128)||
+                q.providerVersion.rfind("configured:",0)!=0||q.providerVersion.size()<=11||
+                q.providerVersion.find_first_not_of("0123456789:-",11)!=q.providerVersion.npos||
+                !take("nativeIds",value))return false;
+            std::string ids;
+            if(!decode(value,ids,1199)||ids.empty())return false;
+            std::set<std::string> unique;
+            for(std::size_t offset=0;;offset+=12) {
+                const auto id=ids.substr(offset,11);
+                if(!validPreviewNativeId(id)||!unique.insert(id).second)return false;
+                q.nativeIds.push_back(id);
+                if(offset+11==ids.size())break;
+                if(offset+11>=ids.size()||ids[offset+11]!=',')return false;
+            }
+            q.guidePreview=true;
+        }
         if(!args.empty())return false;
         out=std::move(q);return true;
     }
@@ -201,6 +273,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     const CatalogSuggest& suggest={},const CatalogStatus& catalogStatus={},const CatalogBrowse& catalogBrowse={},
     const std::function<std::string(const SourceMetadata&)>& guideProviderVersion={}) {
     using namespace browse_detail;
+    if(q.guidePreview)return error(503,"iptv_guide_preview_unavailable");
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
         if(q.endpoint!=BrowseEndpoint::Library)return error(404,"iptv_disabled");
