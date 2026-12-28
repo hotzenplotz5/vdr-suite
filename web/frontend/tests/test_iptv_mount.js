@@ -241,11 +241,100 @@ async function run(){
   const failure=plays.at(-1).opts.onIptvFailure;
   failure('iptv_hls_no_segments');await flush();
   assert.equal(byName('ZDF HD')['aria-current'],'false');
-  assert(!byName('Alternative starten · ZDFneo')&&!byName('Alternative starten · ZDF SD'));
-  await click('Alternative starten · ZDF');
+  assert(!byName('Ähnlichen Sender starten · ZDFneo · Test')&&!byName('Ähnlichen Sender starten · ZDF SD · Test'));
+  assert(parent.find(e=>e.textContent.includes('Senderidentität nicht bestätigt')));
+  await click('Ähnlichen Sender starten · ZDF · Test');
   assert.equal(plays.at(-1).channel.name,'ZDF');
   failure('iptv_hls_no_segments');await flush();
-  assert(!byName('Alternative starten · ZDF'));
+  assert(!byName('Ähnlichen Sender starten · ZDF · Test'));
+  browser.dispose();
+  // Real alternative choices use exact trusted channel/feed identities, even
+  // across the already authorized playlists. Names alone cannot qualify.
+  const secondSource={sourceId:'e'.repeat(32),generation:'f'.repeat(32),name:'Backup',catalogCurrent:true};
+  const staleSource={sourceId:'9'.repeat(32),generation:'8'.repeat(32),name:'Alt',catalogCurrent:false};
+  const match=(name,id,feed='',state='strong',kind='live',channelId='WDR.de')=>({...row(name,id,kind),
+    catalog:{match:state,total:1,candidates:[{channelId,feedId:feed,name:'WDR Fernsehen'}]}});
+  const anchor=match('WDR Köln HD','1','Koln');
+  const same=match('WDR Köln SD','2','Koln');
+  const wrongRegion=match('WDR Köln HD','3','Aachen');
+  const weak=match('WDR Köln','4','Koln','suggested');
+  const noFeed=match('WDR Köln','5','');
+  const backup=match('Regional TV','6','Koln','manual');
+  const closed=match('WDR Köln Film','7','Koln','strong','vod');
+  const alias=match('Unbekannter Alias','8','Koln');
+  const ambiguous={...match('WDR Köln','9','Koln'),catalog:{match:'ambiguous',total:2,
+    candidates:[{channelId:'WDR.de',feedId:'Koln'},{channelId:'WDR.de',feedId:'Aachen'}]}};
+  const altReads=[];let changeBackup=false,delayAlt=null;
+  const altApi={...api,getIptvLibrary:async()=>({backendId:'local',enabled:true,sources:[source,secondSource,staleSource]}),
+    getIptvGroups:async({query:q})=>({sourceId:q.sourceId,generation:q.generation,items:[],nextAfter:null}),
+    getIptvChannels:async({query:q})=>{
+      altReads.push(q);
+      const other=q.sourceId===secondSource.sourceId;
+      assert(q.sourceId!==staleSource.sourceId);
+      const all=other?[backup,alias]:[anchor,same,wrongRegion,weak,noFeed,closed,ambiguous];
+      let items=all,nextAfter=null;
+      if(q.entries)items=all.filter(x=>x.entryId.slice(5)===q.entries).map(x=>
+        other&&changeBackup?match(x.name,'6','Aachen','manual'):x);
+      else if(q.matches==='1'){
+        if(delayAlt)return delayAlt;
+        if(!q.search&&other&&q.after===undefined){items=[backup];nextAfter=0;}
+        else if(!q.search&&other&&q.after===0){items=[alias];}
+        else if(other)items=[backup];
+      }
+      return {sourceId:q.sourceId,generation:q.generation,items,nextAfter};
+    }};
+  browser=window.VdrSuiteIptv.mount(parent,{api:altApi,backendId:'local'});await flush();
+  await click('WDR Köln HD');
+  const playing=plays.at(-1),beforeChoices=plays.length;
+  await click('Alternative Streams');
+  assert.equal(plays.length,beforeChoices);assert.equal(playing.destroyed,0);
+  assert(byName('Alternative starten · WDR Köln SD · Test'));
+  assert(byName('Alternative starten · Regional TV · Backup'));
+  for(const name of ['WDR Köln HD','WDR Köln','WDR Köln Film'])
+    assert(!byName('Alternative starten · '+name+' · Test'));
+  assert(altReads.some(q=>q.entries==='1'.repeat(32)&&q.matches==='1'));
+  assert(altReads.some(q=>q.sourceId===secondSource.sourceId&&q.matches==='1'));
+  await click('Alle Playlist-Einträge prüfen');
+  assert(byName('Alternative starten · Unbekannter Alias · Backup'));
+  assert.equal(plays.length,beforeChoices);
+  changeBackup=true;
+  await click('Alternative starten · Regional TV · Backup');
+  assert.equal(plays.length,beforeChoices);assert.equal(playing.destroyed,0);
+  assert(parent.find(e=>e.textContent.includes('Zuordnung oder Playlist geändert')));
+  changeBackup=false;
+  await click('Alternative Streams'); // close
+  let releaseAlt;
+  delayAlt=new Promise(resolve=>{releaseAlt=resolve;});
+  await click('Alternative Streams');
+  await click('Alternative Streams'); // close while reading
+  releaseAlt({sourceId,generation,items:[same],nextAfter:null});
+  await flush();delayAlt=null;
+  assert(!byName('Alternative starten · WDR Köln SD · Test'));
+  assert.equal(plays.length,beforeChoices);
+  await click('Alternative Streams');
+  await click('Alternative starten · Regional TV · Backup');
+  assert.equal(plays.length,beforeChoices+1);assert.equal(playing.destroyed,1);
+  assert.equal(plays.at(-1).channel.channelId,'iptv:'+secondSource.sourceId+':'+secondSource.generation+':'+backup.entryId);
+  assert(!byName('Alternative starten · Regional TV · Backup'));
+  browser.dispose();
+  // Large catalogs: at most four result pages per click, with an explicit
+  // continuation. A foreign generation response cannot contribute an offer.
+  const scanReads=[];
+  const scanApi={...api,getIptvChannels:async({query:q})=>{
+    if(q.entries)return {sourceId,generation,items:[anchor],nextAfter:null};
+    if(q.matches==='1'){
+      scanReads.push(q);
+      return {sourceId,generation:q.after===2?'0'.repeat(32):generation,items:[same],nextAfter:(q.after??-1)+1};
+    }
+    return {sourceId,generation,items:[anchor],nextAfter:null};
+  }};
+  browser=window.VdrSuiteIptv.mount(parent,{api:scanApi,backendId:'local'});await flush();
+  await click('WDR Köln HD');await click('Alternative Streams');
+  assert.equal(scanReads.length,4); // two search terms, round-robin pagination
+  assert(byName('Weitere Treffer suchen'));
+  await click('Weitere Treffer suchen');
+  assert(scanReads.length>4&&scanReads.length<=8);
+  assert(byName('Alternative starten · WDR Köln SD · Test'));
   browser.dispose();
   const guideApi={...api,getChannels:async()=>({meta:{partial:false},page:{hasMore:false},
     items:[{backendId:'local',channelId:'C-1',name:'ZDF HD'}]}),
