@@ -228,6 +228,56 @@ class GuideTest(unittest.TestCase):
                                             [], previous_fragment=first[1])
         self.assertEqual(removed['map'], original)
 
+    def test_epgd_reconcile_readback(self):
+        mapping, body = extepg.plan(GUIDE, {ID: 'One.de'}, {}, 0)
+        first = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})
+        original = b'// manual notes\n'
+        old_xml = b'<tv/>'
+        plan = extepg.prepare_epgd_update('owner-A', original, old_xml, None, [first])
+
+        def reconcile(candidate, actual_map, actual_xml):
+            return extepg.reconcile_epgd_update(candidate, 'owner-A',
+                                               candidate['fingerprint'],
+                                               actual_map, actual_xml)
+
+        for actual_map, actual_xml, state, map_state, xml_state in [
+                (original, old_xml, 'not_applied', 'before', 'before'),
+                (plan['map'], old_xml, 'map_only', 'after', 'before'),
+                (original, plan['xml'], 'xml_only', 'before', 'after'),
+                (plan['map'], plan['xml'], 'applied', 'after', 'after'),
+                (plan['map'] + b'// foreign edit\n', plan['xml'], 'conflict', 'conflict', 'after'),
+                (original, old_xml + b' ', 'conflict', 'before', 'conflict'),
+                (None, plan['xml'], 'not_verified', 'not_verified', 'after'),
+                (plan['map'], None, 'not_verified', 'after', 'not_verified'),
+                (b'x' * ((4 << 20) + 1), plan['xml'], 'not_verified', 'not_verified', 'after'),
+                (b'', None, 'conflict', 'conflict', 'not_verified')]:
+            with self.subTest(state=state, map_state=map_state, xml_state=xml_state):
+                report = reconcile(plan, actual_map, actual_xml)
+                self.assertEqual((report['state'], report['map_state'], report['xml_state']),
+                                 (state, map_state, xml_state))
+                self.assertFalse(report['import_verified'])
+
+        stable = extepg.prepare_epgd_update('owner-A', plan['map'], plan['xml'],
+                                            None, [first], previous_fragment=first[1])
+        self.assertEqual(reconcile(stable, plan['map'], plan['xml'])['state'], 'unchanged')
+        second = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 2})
+        map_only = extepg.prepare_epgd_update('owner-A', plan['map'], plan['xml'],
+                                              None, [second], previous_fragment=first[1])
+        self.assertEqual(reconcile(map_only, plan['map'], plan['xml'])['state'], 'not_applied')
+        self.assertEqual(reconcile(map_only, map_only['map'], plan['xml'])['state'], 'applied')
+        xml_only = extepg.prepare_epgd_update('owner-A', plan['map'], old_xml,
+                                              None, [first], previous_fragment=first[1])
+        self.assertEqual(reconcile(xml_only, plan['map'], old_xml)['state'], 'not_applied')
+        self.assertEqual(reconcile(xml_only, plan['map'], xml_only['xml'])['state'], 'applied')
+
+        for target, fingerprint, candidate in [
+                ('owner-B', plan['fingerprint'], plan),
+                ('owner-A', stable['fingerprint'], plan),
+                ('owner-A', plan['fingerprint'], dict(plan, map=b'changed')),
+                ('owner-A', plan['fingerprint'], dict(plan, expected_xml_sha256='0' * 64))]:
+            with self.assertRaises(ValueError):
+                extepg.reconcile_epgd_update(candidate, target, fingerprint, original, old_xml)
+
     def test_epgd_update_conflicts(self):
         mapping, body = extepg.plan(GUIDE, {ID: 'One.de'}, {}, 0)
         first = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})

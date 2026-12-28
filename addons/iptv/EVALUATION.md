@@ -443,3 +443,17 @@ before and after acquisition and on result delivery. A disconnected
 browser discards the result; a running read is bounded and daemon shutdown
 cancels it. Full daemon build, installed browser, true HTTPS provider/real
 VDR and epgd live publication remain NOT_VERIFIED.
+
+## IPTV.6l owner snapshot reconciliation — 28.12.2026
+
+PASS (UNIT/CONTRACT and isolated CLI/loopback fixtures):
+`python3 -B addons/iptv/tests/test_extepg.py` (14 tests).
+The new fixture covers all combinations of original/applied map and XML,
+foreign byte edits, missing snapshots, unchanged and single-file plans,
+wrong owner/stale fingerprint and tampered plan data. The existing ExtEPG
+publication, preview, discovery and DST tests still pass. This is a pure
+readback classification function for the future actual owner adapter, not
+wired into live publication or recovery; even matching bytes report import
+as unverified. No new state, hash deletion, lock, permissions or service.
+Effective installed epgd owner, coherent snapshots, reload/import, backend
+switching and real native VDR acceptance remain NOT_VERIFIED.

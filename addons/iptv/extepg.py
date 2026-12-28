@@ -546,6 +546,11 @@ def epgd_owned_rows(fragment):
     return set(rows)
 
 
+def epgd_update_fingerprint(target, old_hashes, new_hashes):
+    return hashlib.sha256(json.dumps([target, old_hashes, new_hashes],
+                                    separators=(',', ':')).encode()).hexdigest()
+
+
 def prepare_epgd_update(target, current_map, current_xml, foreign_xml, projections,
                         previous_fragment=''):
     """Build a conditional update for the existing, authoritative epgd owner.
@@ -595,13 +600,63 @@ def prepare_epgd_update(target, current_map, current_xml, foreign_xml, projectio
     check(len(updated) <= 4 << 20)
     old_hashes = tuple(hashlib.sha256(value).hexdigest() for value in (current_map, current_xml))
     new_hashes = tuple(hashlib.sha256(value).hexdigest() for value in (updated, body))
-    fingerprint = hashlib.sha256(json.dumps([target, old_hashes, new_hashes],
-                                           separators=(',', ':')).encode()).hexdigest()
+    fingerprint = epgd_update_fingerprint(target, old_hashes, new_hashes)
     map_changed, xml_changed = (old != new for old, new in zip(old_hashes, new_hashes))
     return dict(target=target, map=updated, xml=body, fragment=fragment,
                 expected_map_sha256=old_hashes[0], expected_xml_sha256=old_hashes[1],
                 fingerprint=fingerprint, map_changed=map_changed, xml_changed=xml_changed,
                 hash_reimport_required=map_changed and not xml_changed)
+
+
+def reconcile_epgd_update(plan, target, fingerprint, actual_map, actual_xml):
+    """Classify owner-provided readback against one exact prepared update.
+
+    The caller must independently retain the reviewed target and fingerprint.
+    Inputs are coherent snapshots of the authoritative map and decompressed
+    XML, or None when a snapshot could not be obtained. No path, journal,
+    importer hash or service is accessed. Matching bytes prove neither an
+    epgd import nor ownership, authorization or safe replay.
+    """
+    check(isinstance(target, str) and target and plan['target'] == target)
+    old = (plan['expected_map_sha256'], plan['expected_xml_sha256'])
+    check(all(isinstance(value, str) and re.fullmatch('[a-f0-9]{64}', value)
+              for value in old))
+    desired = (plan['map'], plan['xml'])
+    limits = (4 << 20, LIMIT)
+    check(all(isinstance(value, bytes) and len(value) <= limit
+              for value, limit in zip(desired, limits)))
+    new = tuple(hashlib.sha256(value).hexdigest() for value in desired)
+    check(fingerprint == plan['fingerprint'] == epgd_update_fingerprint(target, old, new))
+    states = []
+    for before, after, actual, limit in zip(old, new, (actual_map, actual_xml), limits):
+        if actual is None or not isinstance(actual, bytes) or len(actual) > limit:
+            states.append('not_verified')
+            continue
+        digest = hashlib.sha256(actual).hexdigest()
+        if digest == before == after:
+            states.append('unchanged')
+        elif digest == before:
+            states.append('before')
+        elif digest == after:
+            states.append('after')
+        else:
+            states.append('conflict')
+    map_state, xml_state = states
+    if 'conflict' in states:
+        result = 'conflict'
+    elif 'not_verified' in states:
+        result = 'not_verified'
+    elif states == ['unchanged', 'unchanged']:
+        result = 'unchanged'
+    elif 'after' not in states:
+        result = 'not_applied'
+    elif 'before' not in states:
+        result = 'applied'
+    else:
+        result = 'map_only' if map_state == 'after' else 'xml_only'
+    return dict(target=target, fingerprint=fingerprint, state=result,
+                map_state=map_state, xml_state=xml_state,
+                import_verified=False)
 
 
 def settings(db, args, rev):

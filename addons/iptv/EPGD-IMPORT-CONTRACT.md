@@ -382,3 +382,34 @@ existing unscoped CLI is retained for local administration. No provider URL,
 programme payload, or publication approval is emitted by mapping preview.
 The authorized asynchronous dispatch and private provider configuration in the
 browser remain open. No epgd live write/owner contract changes.
+
+## 12. Read-only owner snapshot reconciliation (IPTV.6l)
+
+The existing conditional plan (section 8) now has a pure
+`reconcile_epgd_update` companion. The owner supplies the previously reviewed
+plan, independently retained exact target and fingerprint, and coherent
+readback snapshots of the authoritative map and **decompressed** XMLTV input.
+The helper checks the plan fingerprint, target and bounded bytes, and compares
+both snapshots independently against the before/after hashes. A missing,
+unreadable or oversized snapshot cannot be reported as a successful readback.
+
+| State | Meaning |
+| --- | --- |
+| unchanged | Both snapshots equal both sides of an unchanged plan. |
+| not_applied | All intended changes still have their original bytes. |
+| map_only / xml_only | One of two intended changes is present; the other is still original. |
+| applied | All intended changes are present, including single-file changes. |
+| conflict | At least one snapshot matches neither side; foreign changes may be present. |
+| not_verified | No conflict was observed, but at least one usable snapshot is missing. |
+
+Per-file states retain the distinction between unchanged, before, after,
+conflict and not_verified. Every result explicitly has
+`import_verified=False`. A target or plan fingerprint mismatch is rejected.
+This fingerprint is not authorization, a concurrency guarantee, a journal
+or proof of import. Byte comparisons do not infer ownership of foreign
+entries and must not be used to replay a stale plan. The caller must establish
+a coherent observation with the actual installed owner; reading two files
+independently during concurrent mutation is insufficient. No recovery write,
+automatic retry, lock, permission change, path discovery, hash invalidation,
+backend selection or epgd signal has been added. Native reload/import/readback
+and an owner-approved recovery strategy remain open.
