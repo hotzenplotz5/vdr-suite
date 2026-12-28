@@ -103,7 +103,8 @@ public:
     std::optional<std::vector<CatalogRow>> page(const SourceMetadata& source,
         const std::optional<std::string>& group, std::int64_t after = -1,
         std::int64_t limit = 50, const std::string& search = {}, bool filtered = false,
-        const std::vector<std::string>& entryIds = {}, std::int64_t* total = nullptr);
+        const std::vector<std::string>& entryIds = {}, std::int64_t* total = nullptr,
+        bool nativeOnly = false);
     // Group names use exact binary ordering for the generation-scoped cursor.
     std::optional<std::vector<CatalogGroup>> groups(const SourceMetadata& source,
         const std::optional<std::string>& after = {}, std::int64_t limit = 50,

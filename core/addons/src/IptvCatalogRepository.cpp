@@ -472,13 +472,20 @@ bool IptvCatalogRepository::saveSelection(const SourceMetadata& e,std::int64_t v
 
 std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceMetadata& e,
     const std::optional<std::string>& group, std::int64_t after, std::int64_t limit, const std::string& search, bool filtered,
-    const std::vector<std::string>& entryIds, std::int64_t* total) {
+    const std::vector<std::string>& entryIds, std::int64_t* total, bool nativeOnly) {
     auto lease = db_.acquireTransactionLease();
     const auto current = read(e.backendId,e.sourceId);
     if (!current || current->activeGeneration!=e.activeGeneration || limit<0 ||
         search.size()>256 || search.find('\0')!=search.npos) return std::nullopt;
     std::vector<CatalogRow> result;
     if (e.activeGeneration.empty()) return result;
+    if(nativeOnly) {
+        if(total)*total=0;
+        if(current->activeRevision!=current->revision)return result;
+        Statement table(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='iptv_native_binding'");
+        if(table.step()!=SQLITE_ROW)return {};
+        if(!table.integer(0))return result;
+    }
     const auto where=predicate(db_,e,filtered);
     if(!where)return {};
     if(entryIds.size()>100)return {};
@@ -486,6 +493,11 @@ std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceM
     if(group)scope+="AND group_name=?6 ";
     scope+="AND (?7='' OR instr(lower(name),lower(?7))>0 OR instr(lower(group_name),lower(?7))>0) ";
     scope+=*where;
+    const int nativeRevisionParameter=8+static_cast<int>(entryIds.size());
+    if(nativeOnly)scope+=" AND kind='live' AND EXISTS (SELECT 1 FROM iptv_native_binding b "
+        "WHERE b.backend=iptv_catalog_entries.backend_id AND b.source=iptv_catalog_entries.source_id "
+        "AND b.entry=iptv_catalog_entries.entry_id AND b.revision=?"+std::to_string(nativeRevisionParameter)+
+        " AND b.verified=1 AND b.tid BETWEEN 10000 AND 65535)";
     if(!entryIds.empty()){
         scope+=" AND entry_id IN (";
         for(std::size_t i=0;i<entryIds.size();++i)
@@ -494,7 +506,7 @@ std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceM
     }
     auto bindScope=[&](Statement& query){
         if(!key(query,e)||!query.text(3,e.activeGeneration)||(group&&!query.text(6,*group))||
-           !query.text(7,search))return false;
+           !query.text(7,search)||(nativeOnly&&!query.number(nativeRevisionParameter,current->revision)))return false;
         for(std::size_t i=0;i<entryIds.size();++i)
             if(!query.text(static_cast<int>(8+i),entryIds[i]))return false;
         return true;
@@ -513,7 +525,7 @@ std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceM
     while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.value(1),s.value(2),s.value(3),s.value(4),s.integer(5),s.value(6)});
     if (rc!=SQLITE_DONE) return std::nullopt;
     // Bindings are optional until the first import. Only enrich a visible page.
-    if (filtered && !result.empty() && current->activeRevision == current->revision) {
+    if ((filtered||nativeOnly) && !result.empty() && current->activeRevision == current->revision) {
         Statement binding(db_, "SELECT tid FROM iptv_native_binding WHERE backend=?1 AND source=?2 "
             "AND entry=?3 AND revision=?4 AND verified=1 AND tid BETWEEN 10000 AND 65535");
         for (auto& row : result) {

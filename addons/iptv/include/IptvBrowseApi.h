@@ -19,7 +19,7 @@ struct BrowseRequest {
     std::vector<std::string> entryIds;
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
-    bool matches = false, catalogBrowse = false;
+    bool matches = false, catalogBrowse = false, nativeOnly = false;
     CatalogBrowseQuery catalogFilter;
     std::string catalogQuery, logoName;
 };
@@ -154,8 +154,12 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
         if(q.endpoint!=BrowseEndpoint::Channels||value!="1")return false;
         q.matches=true;
     }
+    if(take("nativeOnly",value)) {
+        if(q.endpoint!=BrowseEndpoint::Channels||value!="1")return false;
+        q.nativeOnly=true;
+    }
     if(take("catalogBrowse",value)) {
-        if(q.endpoint!=BrowseEndpoint::Channels||value!="1"||q.matches)return false;
+        if(q.endpoint!=BrowseEndpoint::Channels||value!="1"||q.matches||q.nativeOnly)return false;
         q.catalogBrowse=true;
     }
     if(take("catalogQuery",value)) {
@@ -271,7 +275,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     } else {
         std::int64_t total=0;
         const auto rows=repository->page(*source,q.group,q.after,q.limit,q.search,true,
-            q.entryIds,q.after<0?&total:nullptr);
+            q.entryIds,q.after<0?&total:nullptr,q.nativeOnly);
         if(q.after<0)totals=",\"total\":"+std::to_string(total);
         if(!rows)return error(409,"iptv_catalog_read_failed");
         CatalogView view;

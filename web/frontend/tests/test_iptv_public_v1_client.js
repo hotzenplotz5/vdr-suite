@@ -23,6 +23,11 @@ async function run(){
   url=new URL(calls.at(-1).url);
   assert.equal(url.searchParams.get('group'),'');
   assert.equal(url.searchParams.get('after'),'0');
+  await api.getIptvChannels({...options,query:{sourceId,generation,nativeOnly:'1',matches:'1',limit:50}});
+  assert.equal(new URL(calls.at(-1).url).searchParams.get('nativeOnly'),'1');
+  assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,nativeOnly:'0'}}));
+  assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,nativeOnly:'1',catalogBrowse:'1'}}));
+  assert.throws(()=>api.getIptvGroups({...options,query:{sourceId,generation,nativeOnly:'1'}}));
   const entries=sourceId+','+generation;
   await api.getIptvChannels({...options,query:{sourceId,generation,entries}});
   assert.equal(new URL(calls.at(-1).url).searchParams.get('entries'),entries);

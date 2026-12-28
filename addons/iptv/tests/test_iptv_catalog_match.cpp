@@ -254,6 +254,9 @@ void catalogBrowseRequests() {
         "&catalogBrowse=1&catalogOffset=500001","&catalogBrowse=1&catalogCountry=AT&catalogCountry=DE"})
         CHECK(!parseBrowseRequest(uri+suffix,request));
     CHECK(parseBrowseRequest(uri+"&matches=1&catalogQuery=ZDF",request)&&!request.catalogBrowse&&request.matches);
+    CHECK(parseBrowseRequest(uri+"&nativeOnly=1&matches=1",request)&&request.nativeOnly&&request.matches);
+    CHECK(!parseBrowseRequest(uri+"&nativeOnly=0",request));
+    CHECK(!parseBrowseRequest(uri+"&nativeOnly=1&catalogBrowse=1",request));
 }
 
 void conditionalCatalog() {
@@ -880,6 +883,22 @@ void composition() {
         "revision INTEGER,tid INTEGER,verified INTEGER)"));
     CHECK(db.execute("INSERT INTO iptv_native_binding VALUES('a','" + sourceId + "','" +
         rows[0].entryId + "'," + std::to_string(source.revision) + ",10001,1)"));
+    CHECK(db.execute("INSERT INTO iptv_native_binding VALUES('a','" + sourceId + "','" +
+        rows[1].entryId + "'," + std::to_string(source.revision-1) + ",10002,1)"));
+    CHECK(db.execute("INSERT INTO iptv_native_binding VALUES('other','" + sourceId + "','" +
+        rows[1].entryId + "'," + std::to_string(source.revision) + ",10003,1)"));
+    std::int64_t nativeTotal=-1;
+    auto verified=repository.page(source,{},-1,50,{},true,{},&nativeTotal,true);
+    CHECK(verified&&verified->size()==1&&verified->front().entryId==rows[0].entryId&&nativeTotal==1);
+    CHECK(verified->front().verifiedTid==10001);
+    CHECK(repository.page(source,{},verified->front().position,50,{},true,{},nullptr,true)->empty());
+    CHECK(repository.page(source,{},-1,50,{},true,{rows[1].entryId},&nativeTotal,true)->empty()&&nativeTotal==0);
+    BrowseRequest only;
+    CHECK(parseBrowseRequest("/api/v1/addons/iptv/channels?backendId=a&sourceId="+sourceId+
+        "&generation="+source.activeGeneration+"&nativeOnly=1",only));
+    const auto nativeBody=browseApi(only,true,&repository).body;
+    CHECK(nativeBody.find("I-1-10001-1")!=std::string::npos&&nativeBody.find(rows[1].entryId)==std::string::npos);
+
     const std::string guide = "6|0|I-1-10001-1=DasErste.de";
     CHECK(repository.saveGuide(source, 0, guide));
     rows = *repository.page(source, {}, -1, 50, {}, true);

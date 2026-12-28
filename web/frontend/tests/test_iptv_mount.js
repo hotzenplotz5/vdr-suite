@@ -463,6 +463,48 @@ async function run(){
   const savedGuide=writes.pop().b;
   assert.equal(savedGuide.kind,'guide');assert.equal(savedGuide.version,3);
   assert.equal(savedGuide.input,'6|-60|I-1-10001-1=One.de');
+  // Guide settings use a bounded, native-only channel page. Do not fetch
+  // a complete playlist or infer mappings from names/weak matches.
+  const originalGuideChannels=planning.getIptvChannels;
+  let guideRead,releaseGuide;
+  const guideRow=(n,name,catalog)=>({entryId:'iptv_'+String(n).repeat(32),name,kind:'live',
+    nativeChannelId:'I-1-1000'+n+'-1',catalog});
+  const candidates=[
+    guideRow(1,'One',{match:'manual',mapped:true,candidates:[{channelId:'One.de',feedId:''}]}),
+    guideRow(2,'Regional',{match:'strong',candidates:[{channelId:'WDR.de',feedId:'Koeln'}]}),
+    guideRow(3,'Ambiguous',{match:'ambiguous',candidates:[]}),
+    guideRow(4,'Strong',{match:'strong',candidates:[{channelId:'Strong.de',feedId:''}]}),
+    {...guideRow(5,'Unbound',{}),nativeChannelId:''}];
+  planning.getIptvChannels=async o=>{
+    if(!o.query.nativeOnly)return originalGuideChannels(o);
+    guideRead=o;assert.equal(o.query.nativeOnly,'1');assert.equal(o.query.matches,'1');assert.equal(o.query.limit,50);
+    if(releaseGuide)await new Promise(r=>{releaseGuide=r;});
+    return {sourceId,generation,items:candidates,nextAfter:null,catalogState:'ready'};
+  };
+  plan.find(e=>e.textContent==='Zuordnungen anzeigen').emit('click');await flush();
+  assert(guideRead);assert.equal(writes.length,0);
+  assert(plan.find(e=>e.textContent.includes('One.de (im XMLTV-Angebot noch nicht geprüft)')));
+  assert(plan.find(e=>e.textContent.includes('WDR.de@Koeln')));
+  assert(plan.find(e=>e.textContent.includes('Mehrdeutige Katalogzuordnung')));
+  assert(!plan.find(e=>e.textContent==='Unbound'));
+  const currentManual=plan.find(e=>e.tagName==='textarea');
+  currentManual.value='I-1-10001-1=Existing.de';
+  plan.find(e=>e.textContent==='Vorschlag übernehmen').emit('click');
+  assert.equal(currentManual.value,'I-1-10001-1=Existing.de');
+  assert(plan.find(e=>e.textContent.includes('Vorhandene EPG-Zuordnung bleibt erhalten')));
+  const strong=plan.find(e=>e.children.some(c=>c.textContent==='Strong'));
+  strong.find(e=>e.textContent==='Vorschlag übernehmen').emit('click');
+  assert.equal(currentManual.value,'I-1-10001-1=Existing.de\nI-1-10004-1=Strong.de');
+  assert.equal(writes.length,0);
+  plan.find(e=>e.textContent==='EPG-Einstellungen speichern').emit('click');await flush();
+  assert.equal(writes.pop().b.input,'6|-60|I-1-10001-1=Existing.de,I-1-10004-1=Strong.de');
+  releaseGuide=true;
+  plan.find(e=>e.textContent==='Zuordnungen anzeigen').emit('click');await flush();
+  pick.value='';pick.emit('change');releaseGuide();await flush();
+  assert(guideRead.signal.aborted);
+  assert(!plan.find(e=>e.textContent.includes('One.de (im XMLTV-Angebot')));
+  releaseGuide=null;pick.value=sourceId;pick.emit('change');await flush();
+  planning.getIptvChannels=originalGuideChannels;
   const panel=plan.find(e=>e.tagName==='details'&&e.children.some(c=>c.textContent==='VDR-Import vorbereiten'));
   assert(!panel.hidden);panel.open=true;panel.emit('toggle');await flush();
   const contains=s=>panel.find(e=>e.textContent.includes(s));

@@ -35,6 +35,8 @@ int main() {
     assert(page && page->size()==1 && page->at(0).entryId=="id1");
     assert(repo.page(*active,{},0,100)->at(0).entryId=="id2");
     assert(repo.page(*active,std::string("VOD"))->at(0).name=="Film");
+    std::int64_t nativeCount=-1;
+    assert(repo.page(*active,{},-1,50,{},true,{},&nativeCount,true)->empty()&&nativeCount==0);
     assert(!repo.append(*b,*g,{{"id3","Wrong","Live","live","",0}}));
     const auto abandoned = repo.begin(*active);
     const auto next = repo.begin(*active);

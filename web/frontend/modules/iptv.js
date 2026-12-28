@@ -1463,6 +1463,96 @@
     }
     guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
     guide.appendChild(guidePanel);
+    let guideRequest=null;
+    function cancelGuideRequest(){if(guideRequest)guideRequest.abort();guideRequest=null;}
+    function renderGuideMappings(source,manual,valid){
+      const host=element(doc,'div'),report=element(doc,'div'),note=element(doc,'p');
+      note.setAttribute('role','status');
+      const search=element(doc,'input');search.type='search';search.maxLength=256;
+      let cursor=null,term='',next=null,stack=[];
+      const xmltvKey=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+      const nativeId=/^I-1-([1-6][0-9]{4})-1$/;
+      const eligible=row=>row&&row.kind==='live'&&typeof row.nativeChannelId==='string'&&nativeId.test(row.nativeChannelId)&&
+        Number(row.nativeChannelId.split('-')[2])<=65535;
+      const draft=()=>manual.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+      function setDraft(id,key){
+        if(!valid()||busy||operationId)return false;
+        const lines=draft(),index=lines.findIndex(s=>s.split('=')[0]===id);
+        if(key){
+          if(!xmltvKey.test(key)||(index<0&&lines.length>=256)){note.textContent='XMLTV-ID oder Anzahl der Zuordnungen prüfen.';return false;}
+          if(index>=0)lines[index]=id+'='+key;else lines.push(id+'='+key);
+        }else if(index>=0)lines.splice(index,1);
+        manual.value=lines.join('\n');
+        note.textContent='Entwurf geändert. Zum Übernehmen EPG-Einstellungen speichern.';
+        return true;
+      }
+      const back=button(doc,'Vorherige Sender',()=>{if(stack.length)void load(stack.at(-1),term,'back');});
+      const more=button(doc,'Weitere Sender',()=>{if(next!==null)void load(next,term,'next');});
+      const find=button(doc,'Sender suchen',()=>void load(null,search.value.trim(),'reset'));
+      const refresh=button(doc,'Zuordnungen anzeigen',()=>void load(null,search.value.trim(),'reset'));
+      const updateButtons=()=>{back.disabled=!!guideRequest||!stack.length;more.disabled=!!guideRequest||next===null;find.disabled=refresh.disabled=!!guideRequest;};
+      async function load(after,query,action){
+        if(!valid()||busy||operationId||guideRequest)return;
+        const owner=new AbortController();guideRequest=owner;updateButtons();
+        const active=()=>valid()&&guideRequest===owner&&!owner.signal.aborted;
+        note.textContent='Importierte Sender werden geladen …';
+        report.replaceChildren();
+        try{
+          const data=await api.getIptvChannels({...clientOptions(options,owner.signal),query:{
+            sourceId:source.sourceId,generation:source.generation,nativeOnly:'1',matches:'1',limit:50,
+            ...(query?{search:query}:{}),...(after===null?{}:{after})}});
+          if(!active())return;
+          if(data.sourceId!==source.sourceId||data.generation!==source.generation||
+            !Array.isArray(data.items)||data.items.length>50||
+            (data.nextAfter!==null&&(!Number.isSafeInteger(data.nextAfter)||data.nextAfter<0||
+              (after!==null&&data.nextAfter<=after))))throw new Error('Invalid EPG channel page');
+          if(action==='reset')stack=[];else if(action==='next')stack.push(cursor);else if(action==='back')stack.pop();
+          cursor=after;term=query;next=data.nextAfter;
+          for(const row of data.items){
+            if(!eligible(row))continue;
+            const id=row.nativeChannelId;
+            const line=element(doc,'div');
+            line.appendChild(element(doc,'strong',row.name));
+            const input=element(doc,'input');input.type='text';input.maxLength=128;
+            input.value=draft().find(s=>s.startsWith(id+'='))?.slice(id.length+1)||'';
+            input.placeholder='XMLTV-ID';
+            line.appendChild(field(doc,'EPG-ID',input));
+            line.appendChild(button(doc,'Zuordnung setzen',()=>{const key=input.value.trim();if(!xmltvKey.test(key)){note.textContent='Gültige XMLTV-ID eingeben.';return;}if(setDraft(id,key))input.value=key;}));
+            line.appendChild(button(doc,'Zuordnung entfernen',()=>{if(setDraft(id,''))input.value='';}));
+            const match=row.catalog, candidates=Array.isArray(match?.candidates)?match.candidates:[];
+            if(candidates.length===1&&(match.match==='strong'||(match.match==='manual'&&match.mapped===true))){
+              const candidate=candidates[0];
+              if(candidate&&typeof candidate.channelId==='string'&&candidate.feedId){
+                line.appendChild(element(doc,'p','Katalog: '+candidate.channelId+'@'+candidate.feedId+' – Feed-ID vom XMLTV-Import noch nicht unterstützt.'));
+              } else if(candidate&&typeof candidate.channelId==='string'&&xmltvKey.test(candidate.channelId)){
+                line.appendChild(element(doc,'p','Katalogvorschlag: '+candidate.channelId+' (im XMLTV-Angebot noch nicht geprüft)'));
+                line.appendChild(button(doc,'Vorschlag übernehmen',()=>{
+                  if(!valid())return;
+                  const existing=draft().find(s=>s.startsWith(id+'='))?.slice(id.length+1);
+                  if(existing&&existing!==candidate.channelId){
+                    note.textContent='Vorhandene EPG-Zuordnung bleibt erhalten. Bei Bedarf die EPG-ID ausdrücklich bearbeiten.';
+                    return;
+                  }
+                  if(setDraft(id,candidate.channelId))input.value=candidate.channelId;
+                }));
+              }
+            } else if(match?.match==='ambiguous')line.appendChild(element(doc,'p','Mehrdeutige Katalogzuordnung – keine automatische EPG-ID.'));
+            report.appendChild(line);
+          }
+          note.textContent=data.items.length?data.items.filter(eligible).length+' importierte Sender auf dieser Seite.':
+            'Keine importierten Sender gefunden.';
+          if(data.catalogState==='loading')note.textContent+=' Senderkatalog wird noch geladen.';
+          if(data.catalogState==='unavailable')note.textContent+=' Senderkatalog momentan nicht verfügbar.';
+        }catch(error){if(active()){next=null;stack=[];note.textContent='Senderzuordnungen nicht verfügbar. Bitte erneut laden.';}}
+        finally{if(active()){guideRequest=null;updateButtons();}}
+      }
+      host.appendChild(element(doc,'h4','Senderzuordnungen'));
+      host.appendChild(element(doc,'p','Nur bestätigte VDR-IPTV-Sender. Vorschläge stammen aus dem Senderkatalog, nicht aus Programmdaten des XMLTV-Anbieters.'));
+      host.appendChild(field(doc,'Sendername',search));
+      for(const node of [refresh,find,report,back,more,note])host.appendChild(node);
+      updateButtons();
+      return host;
+    }
     function showGuide(data,item,valid){
       if(!activation.desiredEnabled||typeof data.guide!=='string'||!Number.isSafeInteger(data.guideVersion))return;
       const [interval,shift,pairs]=data.guide.split('|');
@@ -1502,7 +1592,7 @@
       guidePanel.replaceChildren(element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
         element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
         element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
-        field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
+        renderGuideMappings(item,manual,valid),field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
       guide.hidden=false;
     }
     let filterEpoch=0;
@@ -1519,7 +1609,7 @@
     const headers=()=>options.mutationHeaders?options.mutationHeaders():{};
     function controls(){schedule.disabled=guidePanel.disabled=panel.disabled=busy||!!operationId;activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;picker.disabled=save.disabled=busy||!!operationId;}
     async function readSelection(item,open){
-      preview.reset(null);
+      preview.reset(null);cancelGuideRequest();
       const request=++filterEpoch;
       const valid=()=>current()&&request===filterEpoch&&selected===item;
       filters.hidden=!item||!item.generation||!item.catalogCurrent;
@@ -1591,7 +1681,7 @@
     }catch(error){if(current())opStatus.textContent=message(error);}finally{busy=false;if(current())controls();}}
     picker.addEventListener('change',()=>select(picker.value));
     switchMode();controls();void reload();
-    return {dispose(){disposed=true;++epoch;preview.cancel();clearInputs();close(operationStream);operationStream=null;}};
+    return {dispose(){disposed=true;++epoch;preview.cancel();cancelGuideRequest();clearInputs();close(operationStream);operationStream=null;}};
   }
   global.VdrSuiteIptv=Object.freeze({mount,homeFavorites,renderSettings,catalogEvents,operationEvents});
 })(window);

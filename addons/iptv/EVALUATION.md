@@ -370,3 +370,20 @@ epgd preview no state writes/HTTP POST, incomplete/invalid mappings and
 DST/midnight), 2 recording tests PASS. `git diff --check` PASS.
 PRODUCTION-INTEGRATION of installed epgd, REAL-VDR, MLD: NOT_VERIFIED.
 See [contract section 11](EPGD-IMPORT-CONTRACT.md#11-claude-iptv6hjkl-integration-review-28122026).
+
+## IPTV.6d web guide mapping slice — 28.12.2026
+
+Existing EPG settings expose a lazy, paginated mapping editor for verified
+current-revision native live channels, using the existing authenticated browse
+route and existing versioned guide save. Unique strong/manual catalog
+suggestions require explicit acceptance; ambiguous suggestions and existing
+guide overrides are not automatically applied or replaced. Catalog suggestions
+are not provider-XMLTV verified. No new mutation, service, installation or
+public provider URL exposure. The existing Python guide helper is not staged
+by the IPTV runtime payload; private provider selection and actual helper
+preview integration remain open. PASS: two focused Node tests (IPTV mount and
+API v1 client), C++ syntax of changed test translation units, isolated Python
+SQLite execution of the native-only SQL scope/count/page with stale, foreign,
+unverified, VOD and invalid TID cases. Full C++ SQLite suite not run (SQLite
+development header unavailable); installed runtime, browser and real VDR
+NOT_VERIFIED.

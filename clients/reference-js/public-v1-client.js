@@ -921,7 +921,7 @@
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
     const selection=resource==='sources'&&Object.keys(query).length>0;
-    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
+    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
     if(paged||selection) {
@@ -929,13 +929,15 @@
         if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
         pairs.push(field+'='+query[field]);
       }
-      for(const key of ['search','group','limit','after','entries','matches','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']) {
+      for(const key of ['search','group','limit','after','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']) {
         if(!Object.prototype.hasOwnProperty.call(query,key)) continue;
         const value=query[key];
         if(key==='entries'&&(typeof value!=='string'||value.length>3299||!/^[a-f0-9]{32}(,[a-f0-9]{32}){0,99}$/.test(value)))
           throw new Error('Invalid IPTV entries');
         if(key==='catalogOffset') {
           if(!Number.isSafeInteger(value)||value<0||value>500000)throw new Error('Invalid IPTV catalog page');
+        } else if(key==='nativeOnly') {
+          if(value!=='1'||query.catalogBrowse!==undefined)throw new Error('Invalid IPTV native filter');
         } else if(key==='catalogBrowse') {
           if(value!=='1')throw new Error('Invalid IPTV catalog browse');
         } else if(key==='catalogCountry'||key==='catalogLanguage'||key==='catalogCategory') {
