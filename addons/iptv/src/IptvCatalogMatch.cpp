@@ -143,7 +143,12 @@ CatalogMatch CatalogMatcher::match(const CatalogMatchInput& input) const {
         return result;
     };
     if (!input.explicitKey.empty()) {
-        const auto found = snapshot_->xmltv(input.explicitKey);
+        auto found = snapshot_->xmltv(input.explicitKey);
+        // Keep the saved key unchanged; only the read-only resolution follows
+        // a documented successor. Never infer a different feed.
+        if(found.channel&&!found.channel->replacedBy.empty()) {
+            found=snapshot_->replacement(input.explicitKey);
+        }
         std::vector<CatalogCandidate> own;
         if (found.channel) own.push_back({found.channel, found.feed, true, false});
         return finish(CatalogMatchState::manual, std::move(own));
@@ -161,6 +166,17 @@ CatalogMatch CatalogMatcher::match(const CatalogMatchInput& input) const {
             if (at != std::string::npos) canonical += input.hint.substr(at);
             found = snapshot_->xmltv(canonical);
         }
+    }
+    if (found.channel&&!found.channel->replacedBy.empty()) {
+        const auto target=snapshot_->replacement(input.hint);
+        if(!target.channel||!inCountry(*target.channel,country))
+            return finish(CatalogMatchState::ambiguous,{});
+        std::vector<CatalogCandidate> candidates{{target.channel,target.feed,true,false}};
+        for(const auto& candidate:named)
+            if(candidate.channel!=target.channel||(candidate.feed&&candidate.feed!=target.feed))
+                candidates.push_back(candidate);
+        const auto state=candidates.size()==1?CatalogMatchState::suggested:CatalogMatchState::ambiguous;
+        return finish(state,std::move(candidates));
     }
     if (found.channel) {
         CatalogCandidate byId{found.channel, found.feed, true, false};

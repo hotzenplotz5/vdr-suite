@@ -53,11 +53,13 @@ std::string json(const CatalogMatch& match) {
 constexpr const char* cacheName = "catalog-metadata-v1";
 constexpr const char* cacheTemp = "catalog-metadata-v1.tmp";
 constexpr std::uint64_t cacheMagic = 0x3154414356545049ULL;
+constexpr std::uint64_t cacheMagicV2 = 0x3254414356545049ULL;
 constexpr std::size_t cacheLimit = 32 * 1024 * 1024;
 constexpr auto refreshInterval = std::chrono::hours(24);
 using CacheHeader = std::array<unsigned char,40>;
 struct CachedDocuments {
     std::array<std::string,2> bodies;
+    std::array<OrgValidators,2> validators;
     std::chrono::seconds freshFor{};
 };
 struct CacheFd {
@@ -115,16 +117,39 @@ std::optional<CachedDocuments> readCache(const std::string& root) {
     CacheFd file(::openat(dir.value,cacheName,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
     if(!cachePrivate(file.value,false,st)||st.st_size<0)return {};
     CacheHeader h{};
-    if(!cacheRead(file.value,h.data(),h.size())||cacheDecode(h,0)!=cacheMagic)return {};
+    if(!cacheRead(file.value,h.data(),h.size()))return {};
+    const auto version=cacheDecode(h,0);
+    if(version!=cacheMagic&&version!=cacheMagicV2)return {};
     const auto a=cacheDecode(h,8),b=cacheDecode(h,16);
-    if(!a||!b||a>cacheLimit||b>cacheLimit||
-       static_cast<std::uint64_t>(st.st_size)!=h.size()+a+b)return {};
+    if(!a||!b||a>cacheLimit||b>cacheLimit)return {};
+    const auto bodySize=h.size()+a+b;
+    const auto total=static_cast<std::uint64_t>(st.st_size);
+    if(total<bodySize||total-bodySize>8+4*1025||
+       (version==cacheMagic&&total!=bodySize))return {};
     CachedDocuments result;
     result.bodies[0].resize(static_cast<std::size_t>(a));
     result.bodies[1].resize(static_cast<std::size_t>(b));
     for(std::size_t i=0;i<2;++i)
         if(!cacheRead(file.value,result.bodies[i].data(),result.bodies[i].size())||
            cacheChecksum(result.bodies[i])!=cacheDecode(h,24+i*8))return {};
+    if(version==cacheMagicV2) {
+        if(total-bodySize<12)return {};
+        CacheHeader checksum{};
+        if(!cacheRead(file.value,checksum.data(),8))return {};
+        std::string metadata(static_cast<std::size_t>(total-bodySize-8),'\0');
+        if(!cacheRead(file.value,metadata.data(),metadata.size())||
+           cacheChecksum(metadata)!=cacheDecode(checksum,0))return {};
+        std::size_t pos=0;
+        for(auto& v:result.validators)for(auto* value:{&v.etag,&v.lastModified}) {
+            const auto end=metadata.find('\n',pos);
+            if(end==std::string::npos)return {};
+            *value=metadata.substr(pos,end-pos);
+            if(!safeHttpValidator(*value))return {};
+            pos=end+1;
+        }
+        if(pos!=metadata.size())return {};
+        for(const auto& v:result.validators)if(!safeHttpETag(v.etag))return {};
+    }
     char extra;
     if(::read(file.value,&extra,1)!=0)return {};
     const auto now=std::time(nullptr);
@@ -138,12 +163,20 @@ std::optional<CachedDocuments> readCache(const std::string& root) {
 void writeCache(const std::string& root,const CachedDocuments& docs,const OrgCancellation& stopped) {
     if(root.empty()||(stopped&&stopped()))return;
     CacheHeader h{};
-    cacheEncode(h,0,cacheMagic);
+    cacheEncode(h,0,cacheMagicV2);
     for(std::size_t i=0;i<2;++i) {
         if(docs.bodies[i].empty()||docs.bodies[i].size()>cacheLimit)return;
         cacheEncode(h,8+i*8,docs.bodies[i].size());
         cacheEncode(h,24+i*8,cacheChecksum(docs.bodies[i]));
     }
+    std::string metadata;
+    for(const auto& v:docs.validators)if(!safeHttpETag(v.etag))return;
+    for(const auto& v:docs.validators)for(const auto* value:{&v.etag,&v.lastModified}) {
+        if(!safeHttpValidator(*value))return;
+        metadata+=*value+'\n';
+    }
+    CacheHeader checksum{};
+    cacheEncode(checksum,0,cacheChecksum(metadata));
     CacheFd dir(::open(root.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
     struct stat st{};
     if(!cachePrivate(dir.value,true,st))return;
@@ -153,6 +186,7 @@ void writeCache(const std::string& root,const CachedDocuments& docs,const OrgCan
     if(file.value<0)return;
     bool ok=::fchmod(file.value,0600)==0&&cacheWrite(file.value,h.data(),h.size());
     for(const auto& body:docs.bodies)ok=ok&&cacheWrite(file.value,body.data(),body.size());
+    ok=ok&&cacheWrite(file.value,checksum.data(),8)&&cacheWrite(file.value,metadata.data(),metadata.size());
     if(ok&&::fsync(file.value)==0&&!(stopped&&stopped())&&
        ::renameat(dir.value,cacheTemp,dir.value,cacheName)==0)
         (void)::fsync(dir.value);
@@ -190,18 +224,21 @@ public:
     HttpsReader(const std::string& host, const std::string& base)
         : transport_(std::make_shared<CurlExternalArtworkHttpTransport>(
               CurlExternalArtworkHttpTransportConfig{{host}, "vdr-suite/iptv-catalog"})),
-          reader_(iptvOrgHttpReader(*transport_, base)) {}
+          reader_(iptvOrgConditionalHttpReader(*transport_, base)) {}
     OrgRefreshResult operator()(OrgDocument document, std::string& body) const {
-        return reader_(document, body);
+        OrgValidators received; return reader_(document, {}, body, received);
+    }
+    OrgRefreshResult operator()(OrgDocument doc, const OrgValidators& known, std::string& body, OrgValidators& received) const {
+        return reader_(doc, known, body, received);
     }
 private:
     std::shared_ptr<CurlExternalArtworkHttpTransport> transport_;
-    OrgReader reader_;
+    OrgConditionalReader reader_;
 };
 }  // namespace
 
-CatalogSuggestions::CatalogSuggestions(OrgReader reader, Clock clock, std::string cacheRoot)
-    : reader_(std::move(reader)),
+CatalogSuggestions::CatalogSuggestions(OrgReader reader, Clock clock, std::string cacheRoot, OrgConditionalReader conditional)
+    : reader_(std::move(reader)), conditional_(std::move(conditional)),
       clock_(clock ? std::move(clock) : Clock([] { return std::chrono::steady_clock::now(); })),
       cacheRoot_(std::move(cacheRoot)) {}
 
@@ -284,10 +321,27 @@ void CatalogSuggestions::refreshIfStale(const OrgCancellation& cancellation) {
     if(stopped())return;
     OrgCatalog catalog;
     CachedDocuments downloaded;
+    // Validators and their exact bodies are inseparable. Never send a validator
+    // on a cold/corrupt cache, or use a 304 without its matching stored body.
+    std::optional<CachedDocuments> cached;
+    if(conditional_&&previous&&!cacheRoot_.empty())
+        try {cached=readCache(cacheRoot_);} catch (...) {}
     const auto result=catalog.refresh([&](OrgDocument doc,std::string& body){
-        if(!reader_)return OrgRefreshResult::readError;
-        const auto outcome=reader_(doc,body);
         const auto i=static_cast<std::size_t>(doc);
+        OrgRefreshResult outcome;
+        if(conditional_&&i<downloaded.bodies.size()) {
+            const OrgValidators known=cached?cached->validators[i]:OrgValidators{};
+            outcome=conditional_(doc,known,body,downloaded.validators[i]);
+            if(outcome==OrgRefreshResult::notModified) {
+                if(!cached||known.empty())return OrgRefreshResult::readError;
+                body=std::move(cached->bodies[i]);
+                downloaded.validators[i]=known;
+                outcome=OrgRefreshResult::published;
+            }
+        } else {
+            if(!reader_)return OrgRefreshResult::readError;
+            outcome=reader_(doc,body);
+        }
         if(outcome==OrgRefreshResult::published&&!cacheRoot_.empty()&&i<downloaded.bodies.size()&&body.size()<=cacheLimit)
             downloaded.bodies[i]=body;
         return outcome;
@@ -499,7 +553,8 @@ CatalogBrowseView CatalogSuggestions::browse(const CatalogBrowseQuery& q) const 
 }
 
 std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions(const std::string& cacheRoot) {
-    return std::make_shared<CatalogSuggestions>(HttpsReader("iptv-org.github.io", iptvOrgApiUrl),CatalogSuggestions::Clock{},cacheRoot);
+    const HttpsReader reader("iptv-org.github.io", iptvOrgApiUrl);
+    return std::make_shared<CatalogSuggestions>(reader,CatalogSuggestions::Clock{},cacheRoot,reader);
 }
 
 }  // namespace vdrsuite::iptv

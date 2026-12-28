@@ -83,7 +83,7 @@ class CatalogSuggestions final : public ICatalogSuggestions {
 public:
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
     // Starts disabled.
-    explicit CatalogSuggestions(OrgReader reader, Clock clock = {}, std::string cacheRoot = {});
+    explicit CatalogSuggestions(OrgReader reader, Clock clock = {}, std::string cacheRoot = {}, OrgConditionalReader conditional = {});
     void configure(bool enabled, const std::string& countries, bool logos = false) override;
     bool logosDue() const override;
     bool refreshDue() const override;
@@ -103,6 +103,7 @@ private:
     void loadLogos(const OrgCancellation& cancellation);
     bool logosDueLocked() const;
     OrgReader reader_;
+    OrgConditionalReader conditional_;
     Clock clock_;
     std::string cacheRoot_;
     mutable std::mutex mutex_;

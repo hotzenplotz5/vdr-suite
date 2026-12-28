@@ -216,6 +216,10 @@ std::size_t headerCallback(
 
     const std::size_t bytes = size * count;
     std::string header(data, bytes);
+    if (header.compare(0, 5, "HTTP/") == 0) {
+        state->response->etag.clear();
+        state->response->lastModified.clear();
+    }
     const std::size_t separator = header.find(':');
     if (separator == std::string::npos)
     {
@@ -236,6 +240,11 @@ std::size_t headerCallback(
         {
             state->response->location = value;
         }
+    }
+    else if (name == "etag" || name == "last-modified")
+    {
+        if (name == "etag" ? safeHttpETag(value) : safeHttpValidator(value))
+            (name == "etag" ? state->response->etag : state->response->lastModified) = value;
     }
     else if (name == "retry-after")
     {
@@ -328,7 +337,8 @@ ExternalArtworkHttpResponse CurlExternalArtworkHttpTransport::perform(
         request.totalTimeoutMs > 30000 ||
         request.maximumResponseBytes < 1U ||
         request.maximumResponseBytes > 32U * 1024U * 1024U ||
-        request.accept.size() > 128U || containsControl(request.accept))
+        request.accept.size() > 128U || containsControl(request.accept) ||
+        !safeHttpETag(request.ifNoneMatch) || !safeHttpValidator(request.ifModifiedSince))
     {
         response.transportError = true;
         return response;
@@ -367,6 +377,16 @@ ExternalArtworkHttpResponse CurlExternalArtworkHttpTransport::perform(
         headersReady = appended != nullptr;
         if (headersReady) headers = appended;
     }
+
+    const auto appendValidator = [&](const char* name, const std::string& value) {
+        if (!headersReady || value.empty()) return;
+        const auto header = std::string(name) + value;
+        auto* appended = curl_slist_append(headers, header.c_str());
+        headersReady = appended != nullptr;
+        if (headersReady) headers = appended;
+    };
+    appendValidator("If-None-Match: ", request.ifNoneMatch);
+    appendValidator("If-Modified-Since: ", request.ifModifiedSince);
 
     TransferState state;
     state.response = &response;
@@ -426,6 +446,8 @@ ExternalArtworkHttpResponse CurlExternalArtworkHttpTransport::perform(
         response.body.clear();
         response.contentType.clear();
         response.location.clear();
+        response.etag.clear();
+        response.lastModified.clear();
     }
 
     curl_slist_free_all(headers);

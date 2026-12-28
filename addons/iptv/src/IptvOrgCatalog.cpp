@@ -274,6 +274,28 @@ OrgXmltvMatch OrgSnapshot::xmltv(std::string_view id) const {
     return match;
 }
 
+OrgXmltvMatch OrgSnapshot::replacement(std::string_view id) const {
+    const auto at=id.find('@');
+    const auto* original=channel(id.substr(0,at));
+    if(!original||original->replacedBy.empty()||original->country.empty())return {};
+    const auto* current=original;
+    std::set<std::string> seen;
+    for(unsigned depth=0;depth<16;++depth) {
+        if(!seen.insert(current->id).second)return {};
+        if(at!=std::string_view::npos&&current->ambiguousFeeds.count(std::string(id.substr(at+1))))return {};
+        if(current->replacedBy.empty()) {
+            if(current->closed)return {};
+            auto key=current->id;
+            if(at!=std::string_view::npos)key+=std::string(id.substr(at));
+            auto target=xmltv(key);
+            return target.unknownFeed||target.ambiguousFeed?OrgXmltvMatch{}:target;
+        }
+        current=channel(current->replacedBy);
+        if(!current||current->country!=original->country)return {};
+    }
+    return {};
+}
+
 std::vector<const OrgChannel*> OrgSnapshot::named(std::string_view name,
                                                   std::string_view country) const {
     std::vector<const OrgChannel*> result;
@@ -378,20 +400,34 @@ std::shared_ptr<const OrgSnapshot> OrgCatalog::snapshot() const {
     return snapshot_;
 }
 
-OrgReader iptvOrgHttpReader(IExternalArtworkHttpTransport& transport, std::string baseUrl) {
+OrgConditionalReader iptvOrgConditionalHttpReader(IExternalArtworkHttpTransport& transport, std::string baseUrl) {
     while (!baseUrl.empty() && baseUrl.back() == '/') baseUrl.pop_back();
-    return [&transport, baseUrl](OrgDocument document, std::string& body) {
+    return [&transport, baseUrl](OrgDocument document, const OrgValidators& known, std::string& body, OrgValidators& received) {
+        received = {};
         ExternalArtworkHttpRequest request;
         request.url = baseUrl + '/' + orgDocumentNames[static_cast<std::size_t>(document)];
         request.accept = "application/json";
         request.connectTimeoutMs = 10000;
         request.totalTimeoutMs = 30000;
         request.maximumResponseBytes = 32U * 1024U * 1024U;
+        if (safeHttpETag(known.etag)) request.ifNoneMatch = known.etag;
+        if (safeHttpValidator(known.lastModified)) request.ifModifiedSince = known.lastModified;
         auto response = transport.perform(request);
+        if (!response.transportError && response.statusCode == 304 &&
+            (!request.ifNoneMatch.empty() || !request.ifModifiedSince.empty()))
+            return OrgRefreshResult::notModified;
         if (response.transportError || response.statusCode != 200) return OrgRefreshResult::readError;
+        if (safeHttpETag(response.etag)) received.etag = std::move(response.etag);
+        if (safeHttpValidator(response.lastModified)) received.lastModified = std::move(response.lastModified);
         body = std::move(response.body);
         return OrgRefreshResult::published;
     };
 }
 
+OrgReader iptvOrgHttpReader(IExternalArtworkHttpTransport& transport, std::string baseUrl) {
+    return [reader = iptvOrgConditionalHttpReader(transport, std::move(baseUrl))](OrgDocument document, std::string& body) {
+        OrgValidators received;
+        return reader(document, {}, body, received);
+    };
+}
 }  // namespace vdrsuite::iptv

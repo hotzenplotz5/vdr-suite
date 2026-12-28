@@ -82,6 +82,9 @@ public:
     const OrgChannel* channel(std::string_view id) const;
     // "Channel.cc" or "Channel.cc@Feed".
     OrgXmltvMatch xmltv(std::string_view id) const;
+    // Explicit, same-country replacement chain only; no guessing a feed.
+    // Empty when a chain is absent, cyclic, incomplete or ambiguous.
+    OrgXmltvMatch replacement(std::string_view id) const;
     // Exact name or alternative name (ASCII case and blank folding only).
     // Returns EVERY candidate; more than one means unresolved, never a choice.
     std::vector<const OrgChannel*> named(std::string_view name,
@@ -99,11 +102,18 @@ private:
 };
 
 enum class OrgRefreshResult {
-    published, stale, cancelled, readError, limitExceeded, invalidDocument, emptyCatalog
+    published, stale, cancelled, readError, limitExceeded, invalidDocument, emptyCatalog, notModified
 };
 using OrgCancellation = std::function<bool()>;
 // Fills one document. Returns published on success, otherwise the failure.
 using OrgReader = std::function<OrgRefreshResult(OrgDocument, std::string& body)>;
+
+struct OrgValidators {
+    std::string etag, lastModified;
+    bool empty() const { return etag.empty() && lastModified.empty(); }
+};
+using OrgConditionalReader = std::function<OrgRefreshResult(
+    OrgDocument, const OrgValidators&, std::string&, OrgValidators&)>;
 
 class OrgCatalog final {
 public:
@@ -131,6 +141,7 @@ OrgRefreshResult orgLogoIndex(const std::string& body, const OrgSnapshot& snapsh
 // private addresses, at most 32 MiB and 30 s per document. It cannot abort a
 // running transfer; cancellation takes effect between documents. There is no
 // default URL. The transport must outlive the reader.
+OrgConditionalReader iptvOrgConditionalHttpReader(IExternalArtworkHttpTransport& transport, std::string baseUrl);
 OrgReader iptvOrgHttpReader(IExternalArtworkHttpTransport& transport, std::string baseUrl);
 
 }  // namespace vdrsuite::iptv

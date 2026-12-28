@@ -72,6 +72,34 @@ struct Source {
     }
 };
 
+void replacements() {
+    Source source;
+    source.channelJson=R"([
+      {"id":"Old.de","name":"Old","country":"DE","replaced_by":"Mid.de","closed":"2020"},
+      {"id":"Mid.de","name":"Mid","country":"DE","replaced_by":"New.de","closed":"2021"},
+      {"id":"New.de","name":"New","country":"DE"},
+      {"id":"Cycle.de","name":"Cycle","country":"DE","replaced_by":"Cycle.de"},
+      {"id":"Foreign.de","name":"Foreign","country":"DE","replaced_by":"Other.at"},
+      {"id":"Other.at","name":"Other","country":"AT"},
+      {"id":"Missing.de","name":"Missing","country":"DE","replaced_by":"No.de"}])";
+    source.feedJson=R"([{"channel":"New.de","id":"HD","name":"HD"},
+      {"channel":"New.de","id":"Dup","name":"a"},{"channel":"New.de","id":"Dup","name":"b"}])";
+    OrgCatalog catalog;
+    OrgOptions options;options.logos=options.streams=false;
+    CHECK(catalog.refresh(source.reader(),options)==R::published);
+    const auto snapshot=catalog.snapshot();
+    CHECK(snapshot->replacement("Old.de@HD").feed->id=="HD");
+    for(const auto* key:{"Cycle.de","Foreign.de","Missing.de","Old.de@SD","Old.de@Dup","Unknown.de"})
+        CHECK(!snapshot->replacement(key).channel);
+    CatalogMatcher matcher(snapshot);
+    const auto manual=matcher.match({"Old","","DE","Old.de@HD"});
+    CHECK(manual.state==S::manual&&manual.candidates.size()==1&&manual.candidates[0].channel->id=="New.de");
+    const auto hint=matcher.match({"New","Old.de@HD","DE",""});
+    CHECK(hint.state==S::suggested&&hint.candidates.size()==1&&hint.candidates[0].feed->id=="HD");
+    CHECK(matcher.match({"Old","","DE","Old.de@SD"}).candidates.empty());
+    CHECK(matcher.match({"New","Cycle.de","DE",""}).state==S::ambiguous);
+}
+
 void matching() {
     Source source;
     OrgCatalog catalog;
@@ -228,6 +256,47 @@ void catalogBrowseRequests() {
     CHECK(parseBrowseRequest(uri+"&matches=1&catalogQuery=ZDF",request)&&!request.catalogBrowse&&request.matches);
 }
 
+void conditionalCatalog() {
+    auto root=(std::filesystem::temp_directory_path()/"iptv-conditional-XXXXXX").string();
+    CHECK(mkdtemp(root.data()));
+    Source upstream;
+    auto now=std::chrono::steady_clock::now();
+    const auto clock=[&]{return now;};
+    int calls=0,mode=0;
+    const OrgConditionalReader reader=[&](OrgDocument doc,const OrgValidators& known,std::string& body,OrgValidators& received){
+        ++calls;
+        const bool channel=doc==OrgDocument::channels;
+        CHECK(channel||doc==OrgDocument::feeds);
+        const std::string tag=channel?"\"channels\"":"\"feeds\"";
+        if(mode==0) CHECK(known.empty());
+        else CHECK(known.etag==tag&&known.lastModified=="Mon, 28 Dec 2026 00:00:00 GMT");
+        if(mode==3&&!channel)return R::readError;
+        if(mode!=0&&(mode!=2||!channel))return R::notModified;
+        received={tag,"Mon, 28 Dec 2026 00:00:00 GMT"};
+        body=channel?upstream.channelJson:upstream.feedJson;
+        return R::published;
+    };
+    CatalogSuggestions first(upstream.reader(),clock,root,reader);
+    first.configure(true,"DE");first.refreshIfStale({});
+    CHECK(calls==2&&first.lookup("ZDF.de")&&first.contentRevision()==1);
+    mode=1;now+=std::chrono::hours(25);first.refreshIfStale({});
+    CHECK(calls==4&&first.lookup("ZDF.de")&&first.contentRevision()==1);
+    // Persisted validators survive restart and mixed 200/304.
+    CatalogSuggestions again(upstream.reader(),clock,root,reader);
+    again.configure(true,"DE");again.refreshIfStale({});
+    CHECK(calls==4&&again.lookup("ZDF.de"));
+    mode=2;upstream.channelJson=R"([{"id":"New.de","name":"New","country":"DE"}])";
+    now+=std::chrono::hours(25);again.refreshIfStale({});
+    CHECK(calls==6&&again.lookup("New.de")&&!again.lookup("ZDF.de")&&again.contentRevision()==2);
+    mode=3;now+=std::chrono::hours(25);again.refreshIfStale({});
+    CHECK(calls==8&&again.lookup("New.de")&&again.contentRevision()==2);
+    // A cold 304 cannot yield a published catalog.
+    CatalogSuggestions cold(upstream.reader(),clock,{},[](OrgDocument,const OrgValidators&,std::string&,OrgValidators&){return R::notModified;});
+    cold.configure(true,"DE");cold.refreshIfStale({});
+    CHECK(cold.state()=="unavailable"&&cold.contentRevision()==0);
+    std::filesystem::remove_all(root);
+}
+
 void durableCatalog() {
     auto root=(std::filesystem::temp_directory_path()/"iptv-metadata-XXXXXX").string();
     CHECK(mkdtemp(root.data()));
@@ -252,6 +321,14 @@ void durableCatalog() {
         first.refreshIfStale({});
         CHECK(first.state()=="ready"&&first.contentRevision()==revision&&first.lookup("ZDF.de"));
     }
+    // Existing v1 caches have the same header/body layout, without the
+    // v2 validator trailer. Retain them across an upgrade.
+    {
+        std::fstream legacy(file,std::ios::in|std::ios::out|std::ios::binary);
+        legacy.seekp(7);legacy.put('1');CHECK(legacy.good());
+    }
+    // This fixture used the nonconditional reader: four empty validator lines.
+    CHECK(::truncate(file.c_str(),static_cast<off_t>(std::filesystem::file_size(file)-12))==0);
     const auto priorCalls=upstream.calls;
     CatalogSuggestions restored(upstream.reader(),clock,root);
     restored.refreshIfStale({});
@@ -819,6 +896,8 @@ void composition() {
 
 int main() {
     matching();
+    replacements();
+    conditionalCatalog();
     lifecycle();
     catalogBrowsing();
     catalogBrowseRequests();

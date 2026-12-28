@@ -98,6 +98,8 @@ void transportContract() {
             seen.push_back(q);
             ExternalArtworkHttpResponse r;
             r.statusCode = status;
+            r.etag = "W/\"metadata\"";
+            r.lastModified = "Mon, 28 Dec 2026 00:00:00 GMT";
             r.transportError = error;
             r.body = docs[(seen.size() - 1) % 4];
             return r;
@@ -119,6 +121,20 @@ void transportContract() {
     fake.status = 200;
     fake.error = true;
     CHECK(catalog.refresh(reader) == R::readError);
+
+    const auto conditional=iptvOrgConditionalHttpReader(fake,"https://catalog.invalid/api");
+    std::string body;
+    OrgValidators received;
+    fake.error=false;fake.status=200;
+    CHECK(conditional(OrgDocument::channels,{},body,received)==R::published);
+    CHECK(received.etag=="W/\"metadata\""&&!received.lastModified.empty());
+    fake.status=304;
+    const auto known=received;
+    CHECK(conditional(OrgDocument::channels,known,body,received)==R::notModified);
+    CHECK(fake.seen.back().ifNoneMatch==known.etag&&fake.seen.back().ifModifiedSince==known.lastModified);
+    CHECK(conditional(OrgDocument::channels,{},body,received)==R::readError);
+    CHECK(conditional(OrgDocument::channels,{"*","x\r\nInjected: y"},body,received)==R::readError);
+    CHECK(fake.seen.back().ifNoneMatch.empty()&&fake.seen.back().ifModifiedSince.empty());
 
     // The real owner refuses these before any connection is attempted.
     CurlExternalArtworkHttpTransport real({{"catalog.invalid"}, "test"});
