@@ -355,3 +355,18 @@ Replacement resolution accepts only an explicit upstream chain, same country, at
 ## IPTV.6d/6e provider-aware mapping preview — 28.12.2026
 
 **UNIT/CONTRACT PASS:** all 12 existing/extended Python guide tests, including actual disposable SQLite source/binding/catalog tables and a loopback ExtEPG handoff fixture. A read-only mapping preview consumes the same local XMLTV file or explicitly configured private HTTPS URL as the existing helper. It matches accepted catalog corrections by the C++ owner identity tuple and exact FNV-1a hint key; unrelated source/backend/changed names do not affect results. Existing manual guide settings prevail, catalog proposals require explicit acceptance through the existing guide mapping/preview. Tested missing, duplicated, conflicting, unsupported regional feed IDs, incomplete/invalid programmes, DST, no checkpoint or publish during preview, source revision/generation scope and existing publication digest compatibility. Local gzip decoding shares the existing HTTPS limits; compressed and plain inputs yield identical preview digest, oversized decompressed/truncated input is rejected. No new installer, service, permission, daemon build or publication backend. Eismann and iptv-org/epg source/documentation reviewed at pinned commits in the import contract. UI provider picker/preview integration, exact feed-ID publication support and real EPG provider/native VDR acceptance remain NOT_VERIFIED.
+
+## IPTV.6h/j/k/l candidate review — 28.12.2026
+
+Claude bundle/patch `4f901a8b519e7a3f727cf4d9a5940a96a3753bd4` verified
+against main `4441c87229bf2d261424f4116c4c32d2ba413285`; patch tree equals
+bundle tree. Original candidate tests: 12 guide, 9 owner, 2 recording PASS.
+Reproduced unintended journal replay in unchanged check and unrelated
+hash deletion. Only the read-only epgd proposal and DST regression are
+integrated; no live owner writer, state, backend switch, signal, hash
+deletion, service change or IPTV.2 mutation. Final focused tests: 13
+guide tests (real isolated CLI over disposable SQLite and loopback ExtEPG,
+epgd preview no state writes/HTTP POST, incomplete/invalid mappings and
+DST/midnight), 2 recording tests PASS. `git diff --check` PASS.
+PRODUCTION-INTEGRATION of installed epgd, REAL-VDR, MLD: NOT_VERIFIED.
+See [contract section 11](EPGD-IMPORT-CONTRACT.md#11-claude-iptv6hjkl-integration-review-28122026).

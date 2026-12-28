@@ -693,6 +693,8 @@ def main():
     action.add_argument('--publish', metavar='PREVIEW_SHA256')
     action.add_argument('--mapping-preview', action='store_true',
                         help='Read-only JSON mapping preview including saved catalog corrections')
+    action.add_argument('--epgd-preview', action='store_true',
+                        help='Read-only epgd proposal; never publishes or changes backend')
     action.add_argument('--scheduled', action='store_true',
                         help='Run one due update after an approved initial publish')
     args = parser.parse_args()
@@ -788,6 +790,21 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
     for native in channels:
         if native not in mapping:
             print(f'{native} offen, bitte --map verwenden', file=sys.stderr)
+    if args.epgd_preview:
+        # Reuse the validated source projection, but do not grant publication
+        # approval or touch any epgd owner files. The merge value is a proposal.
+        merge = dict.fromkeys(mapping, 1)
+        projected, fragment = (project_epgd(args.backend, args.source, mapping, body, merge)
+                               if mapping else (b'', ''))
+        check(snapshot(dbpath, root, args) == initial)
+        print(json.dumps(dict(source=args.source, generation=gen, revision=rev,
+                              guideVersion=version, backend='epgd',
+                              complete=bool(mapping) and len(mapping) == len(channels),
+                              proposedMerge=1, fragment=fragment,
+                              projectedXmlSha256=hashlib.sha256(projected).hexdigest(),
+                              publication='owner_integration_required'),
+                         ensure_ascii=True, separators=(',', ':')))
+        return 0 if mapping and len(mapping) == len(channels) else 2
     publication = publication_factory(args.source, mapping, body)
     digest = publication.preview_digest(gen, rev, activation, version, provider)
     if args.publish or args.scheduled:

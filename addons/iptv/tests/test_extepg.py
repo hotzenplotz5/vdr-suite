@@ -127,6 +127,22 @@ class GuideTest(unittest.TestCase):
             self.assertEqual(publication.publish(), 'Extepg hat die XMLTV-Anfrage angenommen.')
             send.assert_called_once_with(8080, 'iptv-' + SOURCE, body)
 
+    def test_epgd_daylight_saving_and_day_change(self):
+        # Claude's independent UTC conversion regression, retained from
+        # iptv6.patch without integrating its live filesystem writer.
+        for start, stop, expected in [
+                ('20260329013000 +0100', '20260329033000 +0200', ('20260329003000', '20260329013000')),
+                ('20261025023000 +0200', '20261025023000 +0100', ('20261025003000', '20261025013000')),
+                ('20261231233000 +0100', '20270101003000 +0100', ('20261231223000', '20261231233000'))]:
+            data = (f'<tv><channel id="One.de"><display-name>One</display-name></channel>'
+                    f'<programme channel="One.de" start="{start}" stop="{stop}">'
+                    '<title>News</title></programme></tv>').encode()
+            mapping, body = extepg.plan(data, {ID: 'One.de'}, {}, 0)
+            projected, _ = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})
+            event = extepg.ET.fromstring(projected).find('programme')
+            self.assertEqual((event.get('start'), event.get('stop')),
+                             tuple(value + ' +0000' for value in expected))
+
     def test_epgd_projection(self):
         mapping, body = extepg.plan(GUIDE, {ID: 'One.de'}, {}, -60)
         first = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})
@@ -394,6 +410,26 @@ class GuideTest(unittest.TestCase):
             guide.write_bytes(gzip.compress(future))
             self.assertEqual(json.loads(run(0, '--mapping-preview').stdout), preview_json)
             guide.write_bytes(future)
+            before = {p.name: p.read_bytes() for p in root.iterdir()}
+            proposal = json.loads(run(0, '--epgd-preview').stdout)
+            self.assertTrue(proposal['complete'])
+            self.assertEqual(proposal['backend'], 'epgd')
+            self.assertEqual(proposal['publication'], 'owner_integration_required')
+            self.assertEqual(proposal['fragment'],
+                             f"xmltv:{extepg.epgd_external_id('local', SOURCE, 'One.de')}:1 = {ID}")
+            mapping, body = extepg.plan(future, {ID: 'One.de'}, {}, 0)
+            projected, _ = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})
+            self.assertEqual(proposal['projectedXmlSha256'], hashlib.sha256(projected).hexdigest())
+            self.assertEqual(json.loads(run(0, '--epgd-preview').stdout), proposal)
+            guide.write_bytes(future.replace(b'<tv>', b'<tv><channel id="One.de"/>'))
+            incomplete = json.loads(run(2, '--epgd-preview').stdout)
+            guide.write_bytes(future)
+            run(1, '--epgd-preview', '--map', ID + '=Missing')
+            self.assertFalse(incomplete['complete'])
+            self.assertFalse(incomplete['fragment'])
+            run(2, '--epgd-preview', '--publish', 'invalid')
+            self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, before)
+            self.assertFalse(requests)
             provider = root / (SOURCE + '.1.guide-url')
             provider.write_text('https://example.org/xml?key=private')
             provider.chmod(0o600)

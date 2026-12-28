@@ -300,3 +300,68 @@ The existing local administrator helper supports `--mapping-preview` with the ex
 [iptv-org/epg README at ce14283](https://github.com/iptv-org/epg/blob/ce1428384a1235f6cd69861d8a7770964cf42490/README.md) describes a separate external Node.js grabber, site-specific channel lists, gzip output, scheduling, and community-contributed guides. IPTV-org channel/feed metadata is not programme data; a catalog match does not establish a provider or permission to scrape. Do not select a default third-party guide or install a second scheduler, Node runtime or Docker. The existing approved local-file or private HTTPS input can consume externally prepared XMLTV, now also bounded gzip local files. The existing scheduler and publication/coverage checkpoints remain intact. Provider credentials stay in existing private state; no playlist URL hints are followed automatically. Direct real-provider acquisition and rights are not verified; external grabber and service deployment are outside this source-only slice.
 
 The web settings still need a user-facing provider picker/preview connection to the existing administrator workflow. The old ExtEPG guide key grammar excludes `@feed`; this preview explicitly shows unsupported IDs rather than automatically dropping the feed. End-to-end support for that syntax needs a verified backend contract. Existing publication, settings, scheduling and access rules are unchanged.
+
+## 11. Claude IPTV.6h/j/k/l integration review (28.12.2026)
+
+Candidate `4f901a8b519e7a3f727cf4d9a5940a96a3753bd4` (parent
+`4441c87229bf2d261424f4116c4c32d2ba413285`) was supplied as a patch and
+incremental bundle. The bundle verified against its exact main prerequisite;
+applying the patch yielded the identical Git tree. All eight changed files
+were reviewed. Original candidate: 12 existing EPG tests, 9 new owner tests
+(not 10 as claimed by the candidate documentation), 2 recording checks PASS.
+
+**Retained safe slice:** the existing administrator helper now provides
+`--epgd-preview` using the same scoped acquisition, validated mapping, and
+existing pure epgd projection. Output is a JSON proposal with source,
+generation, revision, guide version, proposed merge value 1 (not an applied
+priority), fragment, projected XML SHA-256, completeness and
+`publication=owner_integration_required`. The current source snapshot is
+rechecked. It neither generates a publication approval nor writes an EPG
+file, checkpoint or map, signals a daemon, or switches the configured
+backend. Unresolved mappings remain visible. Explicit local XMLTV or the
+existing private HTTPS provider input works; no new state or permissions.
+The candidate's DST/midnight regression is retained and extended to the
+epgd projection. ExtEPG publication, scheduler, CLI and checkpoint are
+otherwise unchanged.
+
+**Live owner implementation not integrated:**
+
+- Reproduced: after an injected map write failure left XML published and a
+  journal pending, calling the candidate's `unchanged()` wrote the live
+  map via `locked()/recover()` and returned true. That path ran before the
+  final source snapshot recheck. Journal recovery must not be a side effect
+  of an unchanged/read check. A new approved mutation must not implicitly
+  replay another pending scope; recovery needs the actual owner and durable
+  reconciliation of source and backend state.
+- Reproduced: a mapping-only update deleted a deliberately unrelated file
+  named `unrelated.hash` when supplied as `input_hash`; suffix validation
+  does not establish that it is the active XMLTV importer's hash.
+- Atomic rename of each file is not an atomic two-file operation. The
+  candidate journal does not serialize epgd's reader/acquisition hook or
+  MLD's external map writer. Existing MLD contract section 4 documents
+  first-N removal, multi-target limitations, non-atomic shell redirection
+  and lack of a shared lock. An administrator boolean is not coordination;
+  no demand to disable that service/script or abandon its channel ownership
+  is introduced. Actual installed MLD owner/version still NOT_VERIFIED.
+- The replacement helper preserves mode but not necessarily group, ACLs,
+  xattrs or effective service access. It demands matching effective uid,
+  follows realpath and assumes the configured paths belong to the correct
+  service. No chmod/chown/ACL/sudo fix, privilege change or global restriction
+  is adopted. Verify effective owner and paths rather than force ownership.
+- Signalling a process selected only by comm does not establish its
+  installed reload contract, plugin instance or readback. SIGURG and hash
+  invalidation order need verified map application; old versions may not
+  reload. No signal or hash deletion is adopted.
+- Proposed backend switching left ExtEPG events after entering epgd,
+  required removal before switching back, and had no verified source-wide
+  reconciliation after interruption or owner-contract changes. No change
+  to existing backend behavior, service arguments or scheduling is adopted.
+
+Next: coordinate publication with the actual installed map/acquisition
+owner (including MLD, without a competing writer), prove effective
+permissions and a scoped import/reload/readback sequence, and agree any new
+persistent owner state or required restrictions before implementation.
+Do not treat proposal hashes as approval or evidence of installed epgd
+support. Same for retained DST fixture. No UI, native DVB administration,
+backend switch or real import is claimed. Real MLD/yaVDR/VDR remains
+NOT_VERIFIED.

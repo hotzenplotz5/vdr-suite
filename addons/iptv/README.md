@@ -50,3 +50,13 @@ Off by default. Enable **IPTV-org verwenden** in the IPTV add-on settings (optio
 
 
 The optional sender catalog keeps a private, bounded last-good channels/feed metadata cache across restarts. On first authorized use a fresh cache avoids a new download; older data is available while an authorized read requests the existing background refresh. Invalid cache falls back to live acquisition. Disabling the catalog stops its reads/fetches; public cached metadata may remain for later re-enable. Separate logo consent/removal is unchanged. Due checks use optional per-document ETag/Last-Modified validators; a 304 reuses only its own cached document and the complete pair must still validate. Explicit same-country replacement chains can provide a read-only successor or suggestion without rewriting saved mappings. Missing records or incompatible feeds require manual correction.
+
+### Read-only epgd proposal
+
+The guide helper accepts `--epgd-preview` alongside the existing local
+XMLTV or private HTTPS provider input. It returns a scoped, validated epgd
+channelmap proposal (merge priority 1 is only a suggestion) and projected
+XML digest. It does not publish, select a backend, edit channelmap, create
+state or signal epgd; no publication approval is emitted. Actual epgd
+owner integration and MLD/yaVDR acceptance remain open. See
+[EPGD-IMPORT-CONTRACT.md](EPGD-IMPORT-CONTRACT.md), section 11.
