@@ -352,9 +352,98 @@
       host.appendChild(results);
       return host;
     }
+    // Catalog metadata is not a playlist. It offers discovery only; the
+    // existing playlist and explicit MediaSession selection remain authoritative.
+    const catalogPanel=element(doc,'fieldset');catalogPanel.hidden=true;
+    const catalogInput=element(doc,'input');catalogInput.type='search';catalogInput.maxLength=64;
+    const catalogCountry=element(doc,'select'),catalogLanguage=element(doc,'select'),catalogCategory=element(doc,'select');
+    const catalogNotice=element(doc,'p');catalogNotice.setAttribute('role','status');
+    const catalogList=element(doc,'ul');
+    let catalogRequest=0,catalogAbort=null,catalogOffset=0,catalogNextOffset=null,catalogApplied={};
+    const catalogButton=button(doc,'Senderkatalog',()=>{
+      catalogPanel.hidden=!catalogPanel.hidden;
+      catalogButton.setAttribute('aria-expanded',String(!catalogPanel.hidden));
+      if(catalogPanel.hidden)resetCatalog();
+      else applyCatalog();
+    });
+    function catalogLabel(code,type){
+      if(type==='category')return groupLabel(code);
+      try{return new Intl.DisplayNames(['de'],{type}).of(type==='region'&&code==='UK'?'GB':code)||code;}
+      catch(_){return code;}
+    }
+    function fillCatalogSelect(select,codes,type){
+      const choices=Array.isArray(codes)?codes.filter(code=>typeof code==='string'):[];
+      const saved=select.value||'';
+      if(saved&&!choices.includes(saved))choices.push(saved);
+      const optionsList=choices.map(code=>({code,label:catalogLabel(code,type)}))
+        .sort((a,b)=>a.label.localeCompare(b.label,'de'));
+      select.replaceChildren(option(doc,'','Alle'),...optionsList.map(x=>option(doc,x.code,x.label)));
+      select.value=choices.includes(saved)?saved:'';
+    }
+    function resetCatalog(){
+      ++catalogRequest;catalogAbort?.abort();catalogAbort=null;
+      catalogList.replaceChildren();catalogNotice.textContent='';catalogNextOffset=null;
+      catalogBack.disabled=catalogNext.disabled=true;
+    }
+    function applyCatalog(){
+      catalogApplied={};
+      const term=(catalogInput.value||'').trim();
+      if(term)catalogApplied.catalogQuery=term;
+      for(const [key,input] of [['catalogCountry',catalogCountry],['catalogLanguage',catalogLanguage],['catalogCategory',catalogCategory]])
+        if(input.value)catalogApplied[key]=input.value;
+      void browseCatalog(0);
+    }
+    const catalogBack=button(doc,'Vorherige Katalogseite',()=>void browseCatalog(Math.max(0,catalogOffset-20)));
+    const catalogNext=button(doc,'Weitere Katalogsender',()=>{if(catalogNextOffset!==null)void browseCatalog(catalogNextOffset);});
+    const catalogApply=button(doc,'Katalog durchsuchen',applyCatalog);
+    async function browseCatalog(offset){
+      resetCatalog();
+      if(!current()||catalogPanel.hidden)return;
+      if(!selected||!selected.generation){catalogNotice.textContent='Noch keine importierte Playlist.';return;}
+      const selection=selected,request=catalogRequest;
+      catalogAbort=new AbortController();
+      catalogNotice.textContent='Lade Senderkatalog …';
+      try{
+        const data=await api.getIptvChannels({...clientOptions(options,catalogAbort.signal),query:{
+          sourceId:selection.sourceId,generation:selection.generation,catalogBrowse:'1',catalogOffset:offset,...catalogApplied}});
+        if(!current()||catalogPanel.hidden||request!==catalogRequest||selected!==selection)return;
+        if(data.sourceId!==selection.sourceId||data.generation!==selection.generation)return;
+        if(data.catalogState!=='ready'){
+          catalogNotice.textContent=({disabled:'Senderkatalog ist in den IPTV-Einstellungen ausgeschaltet.',
+            loading:'Senderkatalog wird im Hintergrund geladen.',unavailable:'Senderkatalog derzeit nicht erreichbar.'})[data.catalogState]||'Senderkatalog nicht verfügbar.';
+          return;
+        }
+        const facets=data.catalogFacets||{};
+        fillCatalogSelect(catalogCountry,facets.countries,'region');
+        fillCatalogSelect(catalogLanguage,facets.languages,'language');
+        fillCatalogSelect(catalogCategory,facets.categories,'category');
+        const items=Array.isArray(data.catalogResults)?data.catalogResults:[];
+        catalogList.replaceChildren(...items.map(item=>{
+          const row=element(doc,'li');row.appendChild(element(doc,'span',item.name));
+          const details=[item.country?catalogLabel(item.country,'region'):'',
+            ...(item.languages||[]).map(code=>catalogLabel(code,'language')),
+            ...(item.categories||[]).map(code=>catalogLabel(code,'category'))].filter(Boolean);
+          if(details.length)row.appendChild(element(doc,'small',' · '+details.join(' · ')));
+          return row;
+        }));
+        catalogOffset=offset;
+        catalogNextOffset=Number.isSafeInteger(data.catalogNextOffset)&&data.catalogNextOffset>offset?data.catalogNextOffset:null;
+        catalogBack.disabled=offset===0;catalogNext.disabled=catalogNextOffset===null;
+        catalogNotice.textContent=items.length?'Katalogsender '+(offset+1)+'–'+(offset+items.length)+' · nur Senderinformationen':'Keine Katalogsender gefunden.';
+      }catch(error){if(current()&&request===catalogRequest&&!catalogPanel.hidden)catalogNotice.textContent=message(error);}
+    }
+    catalogButton.setAttribute('aria-expanded','false');
+    catalogPanel.appendChild(element(doc,'legend','Senderkatalog (IPTV-org)'));
+    for(const [label,input,type] of [['Land',catalogCountry,'region'],['Sprache',catalogLanguage,'language'],['Kategorie',catalogCategory,'category']]){
+      fillCatalogSelect(input,[],type);catalogPanel.appendChild(field(doc,label,input));
+      input.addEventListener('change',applyCatalog);
+    }
+    for(const node of [field(doc,'Sendername',catalogInput),catalogApply,catalogNotice,catalogList,catalogBack,catalogNext])catalogPanel.appendChild(node);
+    catalogInput.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();applyCatalog();}});
+    catalogBack.disabled=catalogNext.disabled=true;
     matchButton.setAttribute('aria-pressed','false');
-    for(const node of [layoutButton,recentButton,clearHistory,matchButton])views.appendChild(node);
-    layout();root.appendChild(views);
+    for(const node of [layoutButton,recentButton,clearHistory,matchButton,catalogButton])views.appendChild(node);
+    layout();root.appendChild(views);root.appendChild(catalogPanel);
     root.appendChild(favoriteNotice);
     const badges=new WeakMap();
     const observer=typeof global.IntersectionObserver==='function'?new global.IntersectionObserver(entries=>{
@@ -846,7 +935,7 @@
       try {
         const data=await api.getIptvLibrary(clientOptions(options,libraryAbort.signal));
         if(!current()||epoch!==libraryEpoch||data.backendId!==options.backendId)return;
-        if(!data.enabled){histories.clear();restoreFavorites(null);void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
+        if(!data.enabled){histories.clear();restoreFavorites(null);void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;resetCatalog();status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
         const previous=selected;sources=data.sources;selected=sources.find(item=>initial&&item.sourceId===initial.sourceId)||sources.find(item=>previous&&item.sourceId===previous.sourceId)||sources[0]||null;
         restoreFavorites(selected);
         if(initial&&selected&&selected.generation===initial.generation&&selected.sourceId===initial.sourceId&&saved.has(initial.entryId))onlyFavorites=true;
@@ -857,17 +946,17 @@
         if(!selected||!selected.catalogCurrent||previous&&
           (previous.sourceId!==selected.sourceId||previous.generation!==selected.generation))void stopPlayback();
         source.replaceChildren(...sources.map(item=>option(doc,item.sourceId,item.name)));source.value=selected?selected.sourceId:'';
-        loadPages();
-      } catch(error) {if(current()&&epoch===libraryEpoch){clearPages();status.textContent=message(error);if([401,403,404].includes(error.status)){histories.clear();restoreFavorites(null);void stopPlayback();if(options.onRevoked)options.onRevoked();}}}
+        loadPages();if(!catalogPanel.hidden)void browseCatalog(0);
+      } catch(error) {if(current()&&epoch===libraryEpoch){resetCatalog();clearPages();status.textContent=message(error);if([401,403,404].includes(error.status)){histories.clear();restoreFavorites(null);void stopPlayback();if(options.onRevoked)options.onRevoked();}}}
     }
-    source.addEventListener('change',()=>{initial=null;failed.clear();void stopPlayback();selected=sources.find(item=>item.sourceId===source.value)||null;restoreFavorites(selected);filter=null;loadPages();});
+    source.addEventListener('change',()=>{initial=null;failed.clear();void stopPlayback();selected=sources.find(item=>item.sourceId===source.value)||null;restoreFavorites(selected);filter=null;loadPages();if(!catalogPanel.hidden)void browseCatalog(0);});
     group.addEventListener('change',()=>{filter=group.value==='all'?null:group.value.slice(2);resetChannels();void loadChannels(null);});
     search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();loadPages();}});
     const stream=options.createSource?options.createSource():null;
     listen(stream,'update',event=>{try{const data=JSON.parse(event.data);if(data.backendId===options.backendId&&data.changedDomains.includes('iptv'))void reload();}catch(_){}});
     listen(stream,'resync',()=>void reload());
     void reload();
-    return {dispose(){disposed=true;disposeGuide();++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
+    return {dispose(){disposed=true;resetCatalog();disposeGuide();++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
   }
   // Xtream's playlist export uses the existing private M3U source contract.
   function xtreamExport(server,user,password,output) {

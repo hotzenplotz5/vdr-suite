@@ -30,11 +30,19 @@ async function run(){
     play.video=video;video.querySelector=q=>q==='video'?video:null;
     return {element:video,start(){++play.started;},destroy(){++play.destroyed;return play.release||Promise.resolve();}};}};
   const source={sourceId,generation,name:'Test',revision:1,catalogCurrent:true};
+  let delayedCatalog=null;
   const api={getIptvLibrary:async()=>{++libraryReads;return {backendId:'local',enabled:true,sources:[source]};},
     getIptvGroups:async()=>({sourceId,generation,items:[{name:'News',count:2},{name:'',count:1}],nextAfter:null}),
     getEpgNowNext:async({query:q})=>({backendId:q.backendId,channelId:q.channelId,
       items:[{channelId:q.channelId,startTime:String(q.fromTime-30),endTime:String(q.fromTime+90),title:'<Live>'}]}),
-    getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',nativeChannelId:'I-1-10001-1',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
+    getIptvChannels:async(o)=>{reads.push(o.query);
+      if(o.query.catalogBrowse==='1'){
+        if(delayedCatalog)return delayedCatalog;
+        return {sourceId,generation,catalogState:'ready',items:[],catalogFacets:{countries:['DE','AT'],languages:['deu','eng'],categories:['news','sports']},
+          catalogResults:[{channelId:'Meta.de',name:o.query.catalogOffset===20?'Second catalog sender':'Metadata only',country:'DE',languages:['deu'],categories:['news']}],
+          catalogNextOffset:o.query.catalogOffset===20?null:20};
+      }
+      return {sourceId,generation,items:[{name:'<News>',nativeChannelId:'I-1-10001-1',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
     getIptvSources:async o=>o.query?{sourceId,generation,version:0,refreshVersion:1,refreshHours:6,refreshDue:0,guide:'6|-60|',guideStatus:'sent|1791565200',guideVersion:3,choices:'*|*|*',items:[
       {tag:'ATsp:de:en:',group:'Sport',count:2,correction:''},
       {tag:'DEne:de:',group:'News',count:1,correction:''},
@@ -72,6 +80,31 @@ async function run(){
       cards.push({event,channel,backend,valid});return doc.createElement('article');
     }});await flush();
   assert.equal(windows,0);
+  const catalogToggle=parent.find(e=>e.textContent==='Senderkatalog');
+  catalogToggle.emit('click');await flush();
+  assert.equal(reads.at(-1).catalogBrowse,'1');
+  assert(parent.find(e=>e.textContent==='Metadata only'));
+  assert.equal(plays.length,0);assert.equal(writes.length,0);
+  const catalogCountry=parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value==='DE'));
+  catalogCountry.value='DE';catalogCountry.emit('change');await flush();
+  assert.equal(reads.at(-1).catalogCountry,'DE');
+  const catalogLanguage=parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value==='deu'));
+  catalogLanguage.value='deu';catalogLanguage.emit('change');await flush();
+  const catalogCategory=parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value==='news'));
+  catalogCategory.value='news';catalogCategory.emit('change');await flush();
+  assert.equal(reads.at(-1).catalogLanguage,'deu');assert.equal(reads.at(-1).catalogCategory,'news');
+  parent.find(e=>e.textContent==='Weitere Katalogsender').emit('click');await flush();
+  assert.equal(reads.at(-1).catalogOffset,20);assert(parent.find(e=>e.textContent==='Second catalog sender'));
+  assert(parent.find(e=>e.textContent==='Weitere Katalogsender').disabled);
+  let resolveCatalog;
+  delayedCatalog=new Promise(r=>{resolveCatalog=r;});
+  parent.find(e=>e.textContent==='Vorherige Katalogseite').emit('click');await flush();
+  catalogToggle.emit('click');
+  resolveCatalog({sourceId,generation,catalogState:'ready',catalogResults:[{name:'Stale metadata'}]});
+  await flush();delayedCatalog=null;
+  assert(!parent.find(e=>e.textContent==='Stale metadata'));
+  assert.equal(plays.length,0);assert.equal(writes.length,0);
+
   const pressProgramme=async label=>{parent.find(e=>e.textContent.endsWith(label)).emit('click');await flush();};
   await pressProgramme('Aufnahme planen');
   assert(!parent.find(e=>e.textContent.endsWith('Foreign')));

@@ -226,6 +226,82 @@ std::string CatalogSuggestions::search(const std::string& query) const {
     return out + ']';
 }
 
+namespace {
+bool facetCode(const std::string& value, std::size_t min, std::size_t max,
+               bool upper, bool slug = false) {
+    return value.size() >= min && value.size() <= max &&
+        std::all_of(value.begin(), value.end(), [=](char c) {
+            return (upper ? c >= 'A' && c <= 'Z' : c >= 'a' && c <= 'z') ||
+                (slug && (c == '-' || c == '_' || (c >= '0' && c <= '9')));
+        });
+}
+void collect(std::set<std::string>& values, const std::string& code, std::size_t cap) {
+    if (values.size() < cap) values.insert(code);
+}
+std::string jsonCodes(const std::set<std::string>& values) {
+    std::string out = "[";
+    for (const auto& value : values) {
+        if (out.size() > 1) out += ',';
+        out += quote(value);
+    }
+    return out + ']';
+}
+}  // namespace
+
+CatalogBrowseView CatalogSuggestions::browse(const CatalogBrowseQuery& q) const {
+    CatalogBrowseView view;
+    std::shared_ptr<const CatalogMatcher> current;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!enabled_) return view;
+        current = matcher_;
+        view.state = current ? "ready" : failed_ ? "unavailable" : "loading";
+    }
+    if (!current) return view;
+    const auto key = catalogNameKey(q.text, true);
+    std::set<std::string> countries, languages, categories;
+    std::string items = "[";
+    std::size_t matches = 0, emitted = 0;
+    for (const auto& channel : current->snapshot().channels()) {
+        if (channel.closed) continue;
+        std::set<std::string> langs, cats;
+        if (facetCode(channel.country, 2, 2, true))
+            collect(countries, channel.country, 676);
+        for (const auto& category : channel.categories)
+            if (facetCode(category, 1, 32, false, true)) {
+                collect(categories, category, 256);
+                collect(cats, category, 256);
+            }
+        for (const auto& feed : channel.feeds)
+            for (const auto& language : feed.languages)
+                if (facetCode(language, 2, 3, false)) {
+                    collect(languages, language, 1024);
+                    collect(langs, language, 1024);
+                }
+        if ((!q.country.empty() && channel.country != q.country) ||
+            (!q.language.empty() && !langs.count(q.language)) ||
+            (!q.category.empty() && !cats.count(q.category))) continue;
+        if (!q.text.empty()) {
+            if (key.empty()) continue;
+            const auto contains = [&](const std::string& name) {
+                return catalogNameKey(name, true).find(key) != std::string::npos;
+            };
+            if (!contains(channel.name) &&
+                !std::any_of(channel.altNames.begin(), channel.altNames.end(), contains)) continue;
+        }
+        if (matches++ < q.offset) continue;
+        if (emitted == 20) { view.nextOffset = q.offset + emitted; continue; }
+        if (emitted++) items += ',';
+        items += "{\"channelId\":" + quote(channel.id) + ",\"name\":" + quote(channel.name) +
+            ",\"country\":" + quote(channel.country) + ",\"languages\":" + jsonCodes(langs) +
+            ",\"categories\":" + jsonCodes(cats) + '}';
+    }
+    view.results = items + ']';
+    view.facets = "{\"countries\":" + jsonCodes(countries) + ",\"languages\":" +
+        jsonCodes(languages) + ",\"categories\":" + jsonCodes(categories) + '}';
+    return view;
+}
+
 std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions() {
     return std::make_shared<CatalogSuggestions>(HttpsReader("iptv-org.github.io", iptvOrgApiUrl));
 }

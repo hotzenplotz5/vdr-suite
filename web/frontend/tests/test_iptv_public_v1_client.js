@@ -92,6 +92,13 @@ async function run(){
   assert.throws(()=>api.saveIptvSource(options,{...catalog,input:'https://x.invalid'}));
   assert.throws(()=>api.saveIptvSource(options,{...catalog,input:'off+logos'}));
   await api.getIptvChannels({...options,query:{sourceId,generation,matches:'1',catalogQuery:'WDR Köln'}});
+  await api.getIptvChannels({...options,query:{sourceId,generation,catalogBrowse:'1',
+    catalogCountry:'DE',catalogLanguage:'deu',catalogCategory:'news',catalogOffset:20,catalogQuery:'Köln'}});
+  url=new URL(calls.at(-1).url);
+  for(const [key,value] of Object.entries({catalogBrowse:'1',catalogCountry:'DE',catalogLanguage:'deu',
+    catalogCategory:'news',catalogOffset:'20',catalogQuery:'Köln'}))assert.equal(url.searchParams.get(key),value);
+  assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,catalogBrowse:'1',catalogOffset:-1}}));
+  assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,catalogBrowse:'1',catalogCountry:'../'}}));
   console.log('IPTV public v1 client: PASS');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

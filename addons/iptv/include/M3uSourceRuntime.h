@@ -35,6 +35,7 @@ public:
     // Applies the stored configuration of the backend to the catalog.
     void syncCatalog(const std::string& backend);
     std::optional<std::string> catalogLogo(const std::string& backend,const std::string& name);
+    CatalogBrowseView browseCatalog(const std::string& backend,const CatalogBrowseQuery& query);
     // Stored mappings first, then suggestions. Hints and manual keys stay here.
     CatalogView suggest(const SourceMetadata& source,const std::vector<CatalogRow>& rows,
         const std::string& query={},bool details=true);

@@ -199,6 +199,11 @@ std::optional<std::string> M3uSourceRuntime::catalogLogo(
     syncCatalog(backend);
     return logos_?logos_->read(name):std::nullopt;
 }
+CatalogBrowseView M3uSourceRuntime::browseCatalog(
+    const std::string& backend,const CatalogBrowseQuery& query) {
+    syncCatalog(backend);
+    return suggestions_?suggestions_->browse(query):CatalogBrowseView{};
+}
 std::string M3uSourceRuntime::catalogStatus(const std::string& backend) {
     syncCatalog(backend);
     const auto config=repository_.catalogConfig(backend);

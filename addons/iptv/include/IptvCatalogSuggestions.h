@@ -31,6 +31,18 @@ public:
     // Network, background thread only. True while more work is queued.
     virtual bool fetch(const OrgCancellation& cancellation) = 0;
 };
+// Read-only metadata discovery, independent of correction or playback.
+// The offset counts matching channels in upstream ID order.
+struct CatalogBrowseQuery {
+    std::string text, country, language, category;
+    std::size_t offset = 0;
+};
+struct CatalogBrowseView {
+    std::string state = "disabled", results = "[]";
+    std::string facets = R"({"countries":[],"languages":[],"categories":[]})";
+    std::optional<std::size_t> nextOffset;
+};
+
 struct CatalogName {
     std::string channel, feed;
 };
@@ -58,6 +70,9 @@ public:
     virtual std::optional<std::string> logo(const CatalogMatchInput& input) const = 0;
     // JSON array of at most 20 channels for a manual correction.
     virtual std::string search(const std::string& query) const = 0;
+    virtual CatalogBrowseView browse(const CatalogBrowseQuery&) const {
+        CatalogBrowseView view; view.state = state(); return view;
+    }
 };
 
 class CatalogSuggestions final : public ICatalogSuggestions {
@@ -75,6 +90,7 @@ public:
     std::optional<CatalogName> lookup(const std::string& id) const override;
     std::optional<std::string> logo(const CatalogMatchInput& input) const override;
     std::string search(const std::string& query) const override;
+    CatalogBrowseView browse(const CatalogBrowseQuery& query) const override;
 
 private:
     std::shared_ptr<const CatalogMatcher> matcher() const;

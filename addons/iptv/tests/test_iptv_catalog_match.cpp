@@ -157,6 +157,74 @@ void matching() {
     CHECK(CatalogMatcher(nullptr).match({"ZDF", "", "DE", ""}).state == S::none);
 }
 
+void catalogBrowsing() {
+    Source source;
+    source.channelJson=R"([{"id":"A.de","name":"First","alt_names":["Ein Sender"],"country":"DE","categories":["news"]},
+        {"id":"B.at","name":"Second","country":"AT","categories":["news","sports"]},
+        {"id":"C.de","name":"Closed","country":"DE","closed":"2025-01-01","categories":["movies"]},
+        {"id":"D.de","name":"No language","country":"DE","categories":["news"]},
+        {"id":"E.de","name":"Duplicate feeds","country":"DE","categories":["news"]}])";
+    source.feedJson=R"([{"channel":"A.de","id":"HD","name":"HD","languages":["deu","eng"]},
+        {"channel":"B.at","id":"AT","name":"AT","languages":["deu"]},
+        {"channel":"E.de","id":"Duplicate","name":"a","languages":["deu"]},
+        {"channel":"E.de","id":"Duplicate","name":"b","languages":["eng"]}])";
+    CatalogSuggestions catalog(source.reader());
+    CHECK(catalog.browse({}).state=="disabled"&&source.calls==0);
+    catalog.configure(true,"");
+    CHECK(catalog.browse({}).state=="loading"&&source.calls==0);
+    catalog.refreshIfStale({});
+    const auto all=catalog.browse({});
+    CHECK(all.state=="ready"&&all.results.find("Closed")==std::string::npos);
+    CHECK(all.facets==R"({"countries":["AT","DE"],"languages":["deu","eng"],"categories":["news","sports"]})");
+    const auto filtered=catalog.browse({"","DE","deu","news",0});
+    CHECK(filtered.results.find("A.de")!=std::string::npos&&filtered.results.find("B.at")==std::string::npos);
+    CHECK(filtered.results.find("D.de")==std::string::npos&&filtered.results.find("E.de")==std::string::npos);
+    CHECK(filtered.results.find("url")==std::string::npos&&filtered.results.find("feedId")==std::string::npos);
+    CHECK(catalog.browse({"Ein Sender","","","",0}).results.find("A.de")!=std::string::npos);
+    CHECK(catalog.browse({"","AT","eng","sports",0}).results=="[]");
+    CHECK(source.calls==2&&source.logoCalls==0);
+    // Configuration country limits apply to the browsing snapshot too.
+    catalog.configure(true,"AT");
+    catalog.refreshIfStale({});
+    CHECK(catalog.browse({}).facets.find("DE")==std::string::npos);
+    CHECK(catalog.browse({}).results.find("B.at")!=std::string::npos);
+    // A later catalog page does not repeat the preceding page.
+    source.channelJson="[";
+    for(int i=10;i<35;++i) {
+        if(i>10)source.channelJson+=',';
+        source.channelJson+="{\"id\":\"Test"+std::to_string(i)+".de\",\"name\":\"Test "+std::to_string(i)+"\",\"country\":\"DE\"}";
+    }
+    source.channelJson+=']';
+    source.feedJson=R"([{"channel":"Test10.de","id":"hd","name":"HD"}])";
+    catalog.configure(true,"DE");
+    catalog.refreshIfStale({});
+    const auto first=catalog.browse({});
+    CHECK(first.nextOffset&&*first.nextOffset==20&&first.results.find("Test29.de")!=std::string::npos);
+    CHECK(first.results.find("Test30.de")==std::string::npos);
+    const auto second=catalog.browse({"","","","",*first.nextOffset});
+    CHECK(!second.nextOffset&&second.results.find("Test30.de")!=std::string::npos);
+    CHECK(second.results.find("Test29.de")==std::string::npos);
+    CHECK(catalog.browse({"","","","",25}).results=="[]");
+    catalog.configure(false,"DE");
+    CHECK(catalog.browse({}).results=="[]"&&catalog.browse({}).state=="disabled");
+}
+
+void catalogBrowseRequests() {
+    const auto uri="/api/v1/addons/iptv/channels?backendId=a&sourceId="+std::string(32,'a')+
+        "&generation="+std::string(32,'b');
+    BrowseRequest request;
+    CHECK(parseBrowseRequest(uri+"&catalogBrowse=1",request)&&request.catalogBrowse);
+    CHECK(parseBrowseRequest(uri+"&catalogBrowse=1&catalogCountry=DE&catalogLanguage=deu&catalogCategory=news&catalogOffset=20&catalogQuery=K%C3%B6ln",request));
+    CHECK(request.catalogFilter.country=="DE"&&request.catalogFilter.language=="deu"&&
+          request.catalogFilter.category=="news"&&request.catalogFilter.offset==20&&request.catalogFilter.text=="Köln");
+    for(const auto* suffix:{"&catalogCountry=DE","&catalogBrowse=0","&catalogBrowse=1&matches=1",
+        "&catalogBrowse=1&catalogLanguage=DE","&catalogBrowse=1&catalogCountry=DEU",
+        "&catalogBrowse=1&catalogCategory=../x","&catalogBrowse=1&catalogOffset=-1",
+        "&catalogBrowse=1&catalogOffset=500001","&catalogBrowse=1&catalogCountry=AT&catalogCountry=DE"})
+        CHECK(!parseBrowseRequest(uri+suffix,request));
+    CHECK(parseBrowseRequest(uri+"&matches=1&catalogQuery=ZDF",request)&&!request.catalogBrowse&&request.matches);
+}
+
 void lifecycle() {
     Source source;
     auto now = std::chrono::steady_clock::now();
@@ -522,6 +590,14 @@ void composition() {
         CHECK(owner.catalogStatus("a") ==
             "{\"enabled\":true,\"logos\":false,\"countries\":\"DE\",\"version\":1,\"state\":\"loading\"}");
         catalog->refreshIfStale({});
+        BrowseRequest discovery;
+        CHECK(parseBrowseRequest(uri+"&catalogBrowse=1&catalogCountry=DE",discovery));
+        const auto discovered=browseApi(discovery,true,&repository,nullptr,{}, {}, {},
+            [&](const std::string& backend,const CatalogBrowseQuery& filter){return owner.browseCatalog(backend,filter);});
+        CHECK(discovered.statusCode==200&&discovered.body.find("\"catalogState\":\"ready\"")!=std::string::npos);
+        CHECK(discovered.body.find("\"items\":[]")!=std::string::npos&&discovered.body.find("ZDF.de")!=std::string::npos);
+        CHECK(discovered.body.find("example.invalid")==std::string::npos&&!cache->pending());
+        CHECK(browseApi(discovery,false,&repository).statusCode==404);
         const auto ready = body();
         CHECK(ready.find("\"catalogState\":\"ready\"") != std::string::npos);
         CHECK(ready.find("\"match\":\"strong\"") != std::string::npos);
@@ -633,6 +709,8 @@ void composition() {
 int main() {
     matching();
     lifecycle();
+    catalogBrowsing();
+    catalogBrowseRequests();
     requests();
     logos();
     logoData();

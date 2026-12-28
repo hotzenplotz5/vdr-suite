@@ -19,11 +19,13 @@ struct BrowseRequest {
     std::vector<std::string> entryIds;
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
-    bool matches = false;
+    bool matches = false, catalogBrowse = false;
+    CatalogBrowseQuery catalogFilter;
     std::string catalogQuery, logoName;
 };
 using CatalogSuggest = std::function<CatalogView(
     const SourceMetadata&, const std::vector<CatalogRow>&, const std::string&, bool details)>;
+using CatalogBrowse = std::function<CatalogBrowseView(const std::string&,const CatalogBrowseQuery&)>;
 using CatalogStatus = std::function<std::string(const std::string& backend)>;
 namespace browse_detail {
 inline bool token(const std::string& value, std::size_t maximum) {
@@ -152,8 +154,31 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
         if(q.endpoint!=BrowseEndpoint::Channels||value!="1")return false;
         q.matches=true;
     }
+    if(take("catalogBrowse",value)) {
+        if(q.endpoint!=BrowseEndpoint::Channels||value!="1"||q.matches)return false;
+        q.catalogBrowse=true;
+    }
     if(take("catalogQuery",value)) {
-        if(!q.matches||!decode(value,q.catalogQuery,128)||q.catalogQuery.empty())return false;
+        if((!q.matches&&!q.catalogBrowse)||!decode(value,q.catalogQuery,128)||q.catalogQuery.empty())return false;
+        q.catalogFilter.text=q.catalogQuery;
+    }
+    if(q.catalogBrowse) {
+        const auto facet=[&](const char* name,std::string& field,std::size_t min,std::size_t max,
+                             bool upper,bool slug=false) {
+            std::string wire;
+            if(!take(name,wire))return true;
+            if(!decode(wire,field,max)||field.size()<min)return false;
+            return std::all_of(field.begin(),field.end(),[=](char c){
+                return (upper?c>='A'&&c<='Z':c>='a'&&c<='z')||
+                    (slug&&(c=='-'||c=='_'||(c>='0'&&c<='9')));
+            });
+        };
+        if(!facet("catalogCountry",q.catalogFilter.country,2,2,true)||
+           !facet("catalogLanguage",q.catalogFilter.language,2,3,false)||
+           !facet("catalogCategory",q.catalogFilter.category,1,32,false,true))return false;
+        std::int64_t offset=0;
+        if(take("catalogOffset",value)&&!decimal(value,500000,offset))return false;
+        q.catalogFilter.offset=static_cast<std::size_t>(offset);
     }
     if(!args.empty())return false;
     out=std::move(q);return true;
@@ -169,7 +194,7 @@ inline ApiResponse catalogLogoApi(bool enabled,const std::optional<std::string>&
 inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
     const XtreamStatus* accounts=nullptr,
     const std::function<std::string(const std::string&,std::int64_t)>& guideStatus={},
-    const CatalogSuggest& suggest={},const CatalogStatus& catalogStatus={}) {
+    const CatalogSuggest& suggest={},const CatalogStatus& catalogStatus={},const CatalogBrowse& catalogBrowse={}) {
     using namespace browse_detail;
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
@@ -221,6 +246,13 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     const auto source=repository->read(q.backendId,q.sourceId);
     if(!source)return error(404,"iptv_source_unavailable");
     if(source->activeGeneration!=q.generation)return error(409,"iptv_catalog_changed");
+    if(q.catalogBrowse) {
+        const auto view=catalogBrowse?catalogBrowse(q.backendId,q.catalogFilter):CatalogBrowseView{};
+        return json(200,"{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+
+            ",\"items\":[],\"nextAfter\":null,\"catalogState\":"+quote(view.state)+
+            ",\"catalogResults\":"+view.results+",\"catalogFacets\":"+view.facets+
+            ",\"catalogNextOffset\":"+(view.nextOffset?std::to_string(*view.nextOffset):"null")+"}");
+    }
     std::string body="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+",\"items\":[";
     bool first=true;
     std::string next="null", totals;

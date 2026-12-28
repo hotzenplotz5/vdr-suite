@@ -8220,9 +8220,17 @@ bool DaemonRuntime::initialize()
                 CatalogStatus status;
                 if (runtime && runtime->catalog() && enabled)
                     status=[runtime](const std::string& backend){return runtime->catalogStatus(backend);};
+                CatalogBrowse browse;
+                if (runtime && runtime->catalog())
+                    browse=[runtime,worker](const std::string& backend,const CatalogBrowseQuery& query){
+                        auto view=runtime->browseCatalog(backend,query);
+                        if (worker && view.state!="ready" && view.state!="disabled")
+                            worker->requestCatalog();
+                        return view;
+                    };
                 return browseApi(q,enabled,repository,accounts,[runtime](const std::string& id,std::int64_t rev){
                     return runtime?runtime->guideStatus(id,rev):std::string{};
-                },suggest,status);
+                },suggest,status,browse);
             };
             // Reuse the existing foreground backend read lane for potentially
             // large group/search queries, rather than doing provider work on HTTP.
