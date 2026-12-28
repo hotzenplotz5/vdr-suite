@@ -43,7 +43,7 @@ async function run(){
           catalogNextOffset:o.query.catalogOffset===20?null:20};
       }
       return {sourceId,generation,items:[{name:'<News>',nativeChannelId:'I-1-10001-1',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
-    getIptvSources:async o=>o.query?{sourceId,generation,version:0,refreshVersion:1,refreshHours:6,refreshDue:0,guide:'6|-60|',guideStatus:'sent|1791565200',guideVersion:3,choices:'*|*|*',items:[
+    getIptvSources:async o=>o.query?{sourceId,generation,version:0,refreshVersion:1,refreshHours:6,refreshDue:0,guide:'6|-60|',guideStatus:'sent|1791565200',guideVersion:3,guideProviderVersion:'none',choices:'*|*|*',items:[
       {tag:'ATsp:de:en:',group:'Sport',count:2,correction:''},
       {tag:'DEne:de:',group:'News',count:1,correction:''},
       {tag:'ZZot:xx:',group:'Other',count:1,correction:''}]}:({backendId:'local',sources:[source]}),
@@ -453,6 +453,26 @@ async function run(){
   await flush();
   const pick=plan.find(e=>e.tagName==='select');pick.value=sourceId;pick.emit('change');await flush();
   assert(plan.find(e=>e.textContent.startsWith('An Extepg übergeben')));
+  const providerInput=plan.find(e=>e.placeholder==='https://anbieter.example/guide.xml.gz');
+  const providerSave=plan.find(e=>e.textContent==='XMLTV-Adresse speichern');
+  const providerRemove=plan.find(e=>e.textContent==='XMLTV-Adresse entfernen');
+  assert(providerInput&&providerInput.type==='password'&&providerInput.value==='');
+  assert(providerRemove.disabled);
+  const oldSave=planning.saveIptvSource;
+  planning.saveIptvSource=async(o,b)=>{writes.push({o,b});return {sourceId,generation,revision:1,
+    guideProviderVersion:b.input==='off'?'none':'configured:1:2:3'};};
+  providerInput.value='off';providerSave.emit('click');await flush();assert.equal(writes.length,0);
+  providerInput.value='http://private';providerSave.emit('click');await flush();assert.equal(writes.length,0);
+  const providerDraft=plan.find(e=>e.tagName==='textarea');providerDraft.value='I-1-10001-1=Draft.de';
+  providerInput.value='https://guide.example/a?key=private';providerSave.emit('click');await flush();
+  assert.equal(writes.pop().b.kind,'guide-provider');
+  assert.equal(providerInput.value,'');assert.equal(providerDraft.value,'I-1-10001-1=Draft.de');
+  assert(!providerRemove.disabled);assert(plan.find(e=>e.textContent==='Private XMLTV-Adresse gespeichert.'));
+  providerRemove.emit('click');await flush();
+  const removed=writes.pop().b;assert.equal(removed.input,'off');assert.equal(removed.providerVersion,'configured:1:2:3');
+  assert(providerRemove.disabled);
+  planning.saveIptvSource=oldSave;
+
   plan.find(e=>e.textContent==='Zeitplan speichern').emit('click');await flush();
   const scheduled=writes.pop().b;
   assert.equal(scheduled.kind,'schedule');assert.equal(scheduled.version,1);assert.equal(scheduled.input,'6');

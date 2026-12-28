@@ -198,7 +198,8 @@ inline ApiResponse catalogLogoApi(bool enabled,const std::optional<std::string>&
 inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
     const XtreamStatus* accounts=nullptr,
     const std::function<std::string(const std::string&,std::int64_t)>& guideStatus={},
-    const CatalogSuggest& suggest={},const CatalogStatus& catalogStatus={},const CatalogBrowse& catalogBrowse={}) {
+    const CatalogSuggest& suggest={},const CatalogStatus& catalogStatus={},const CatalogBrowse& catalogBrowse={},
+    const std::function<std::string(const SourceMetadata&)>& guideProviderVersion={}) {
     using namespace browse_detail;
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
@@ -216,6 +217,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             ",\"refreshHours\":"+std::to_string(view->schedule.hours)+",\"refreshDue\":"+std::to_string(view->schedule.due)+
             ",\"refreshVersion\":"+std::to_string(view->schedule.version)+
             ",\"guideStatus\":"+quote(enabled&&guideStatus?guideStatus(q.sourceId,source->revision):"")+
+            ",\"guideProviderVersion\":"+quote(enabled&&guideProviderVersion?guideProviderVersion(*source):"")+
             ",\"guide\":"+quote(view->guide)+",\"guideVersion\":"+std::to_string(view->guideVersion)+
             ",\"version\":"+std::to_string(view->version)+",\"choices\":"+quote(view->choices)+",\"items\":[";
         bool first=true;

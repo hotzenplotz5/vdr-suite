@@ -402,3 +402,23 @@ Python, not activated or run automatically; existing daemon Python dependency
 is reused. Browser provider configuration and authorized asynchronous
 preview dispatch are not implemented in this slice. No installed daemon, real
 HTTPS provider, browser or VDR acceptance.
+
+## IPTV.6d private provider configuration — 28.12.2026
+
+Existing administrator source POST and selection read use the same backend,
+activation, revision and generation admission as existing IPTV configuration.
+The private HTTPS URL is stored using the source owner's existing atomic
+write/rename, mode 0600, following the Python helper's existing revision file
+name. Only a non-content file-version token is returned. The existing guide
+publication lock and source directory lock are reused without waiting; no
+new lock scheme, endpoint, privilege, provider access on save or checkpoint
+deletion. A different provider remains subject to existing explicit initial
+publication approval. Existing guide state and manual draft are preserved.
+PASS: two Node tests (IPTV mount and shared API), compiled standalone C++
+source mutation parser, C++ syntax of the runtime and related test translation
+units, isolated test of production filesystem functions with a stub for
+repository metadata (private mode, content, replace/remove, stale scope/token,
+existing guide lock, symlink rejection). Real SQLite integration tests added
+to the existing source-runtime fixture; not executed because SQLite development
+headers are unavailable. Full daemon build, installed browser, true XMLTV
+worker dispatch and real VDR remain NOT_VERIFIED.

@@ -47,6 +47,18 @@ async function run(){
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},guide);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...guide});
   assert.throws(()=>api.saveIptvSource(options,{...guide,input:'http://private'}));
+  const provider={sourceId,expectedRevision:1,name:'Test',kind:'guide-provider',
+    input:'https://guide.example/xml.gz?key=private',generation,providerVersion:'none'};
+  await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},provider);
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...provider});
+  assert(!calls.at(-1).url.includes('private'));
+  await api.saveIptvSource(options,{...provider,input:'off',providerVersion:'configured:1:2:3'});
+  for(const input of ['http://guide.example','https://user@guide.example/a','https://guide.example:444/a',
+      'https://guide.example//a','https://guide.example/a#fragment','https://guide.example/a b'])
+    assert.throws(()=>api.saveIptvSource(options,{...provider,input}));
+  assert.throws(()=>api.saveIptvSource(options,{...provider,providerVersion:''}));
+  assert.throws(()=>api.saveIptvSource(options,{...provider,providerVersion:'https://private'}));
+
   const selection={sourceId,expectedRevision:1,name:'Test',kind:'selection',input:'de|*|*',generation,version:0,corrections:[['Sport','de']]};
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},selection);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...selection});

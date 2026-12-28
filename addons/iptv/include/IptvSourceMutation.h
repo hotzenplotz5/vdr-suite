@@ -54,11 +54,15 @@ struct SourceMutationRequest {
     std::int64_t version=0;
     std::vector<std::pair<std::string,std::string>> corrections;
     std::int64_t expectedRevision = 0;
-    std::string entryId;
+    std::string entryId, providerVersion;
 };
 // Only configuration; no provider network request on the HTTP thread.
 // First public slice accepts URL definitions. File upload needs the existing
 // bounded upload/worker ownership, not a 64 MiB JSON body on this route.
+inline bool validGuideProviderVersion(const std::string& value) {
+    return value=="none" || (value.rfind("configured:",0)==0 && value.size()>11 &&
+        value.size()<=128 && value.find_first_not_of("0123456789:-",11)==value.npos);
+}
 inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& out) {
     if (body.size() > 128*1024) return false;
     agent::osd_json::Cursor c(body);
@@ -69,6 +73,13 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
         !c.consume(',') || !c.key("name") || !c.string(q.name,256) ||
         !c.consume(',') || !c.key("kind") || !c.string(q.kind,16) ||
         !c.consume(',') || !c.key("input") || !c.string(q.input,64*1024)) return false;
+    if(q.kind=="guide-provider") {
+        if(q.sourceId.empty()||q.input.size()>8192||
+            !c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||
+            q.generation.size()!=32||q.generation.find_first_not_of("0123456789abcdef")!=q.generation.npos||
+            !c.consume(',')||!c.key("providerVersion")||!c.string(q.providerVersion,128)||
+            !validGuideProviderVersion(q.providerVersion))return false;
+    }
     if(q.kind=="guide"||q.kind=="schedule") {
         if(q.sourceId.empty()||!c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||q.generation.size()!=32||
             !c.consume(',')||!c.key("version")||!c.signedInteger(q.version)||q.version<0)return false;
@@ -110,7 +121,7 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
         if(q.expectedRevision!=0) return false;
     } else if (q.expectedRevision<=0 || q.sourceId.size()!=32 ||
         !std::all_of(q.sourceId.begin(),q.sourceId.end(),[](char ch){return (ch>='0'&&ch<='9')||(ch>='a'&&ch<='f');})) return false;
-    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="xtream-live" && q.kind!="selection" && q.kind!="guide" && q.kind!="schedule" && q.kind!="mapping" && q.kind!="catalog") || q.name.empty() || q.input.empty() ||
+    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="xtream-live" && q.kind!="selection" && q.kind!="guide" && q.kind!="guide-provider" && q.kind!="schedule" && q.kind!="mapping" && q.kind!="catalog") || q.name.empty() || q.input.empty() ||
         std::any_of(q.name.begin(),q.name.end(),[](unsigned char ch){return ch<0x20||ch==0x7f;}) ||
         std::any_of(q.input.begin(),q.input.end(),[](unsigned char ch){return ch<=0x20||ch==0x7f;})) return false;
     if(q.kind=="schedule"&&q.input!="0"&&q.input!="6"&&q.input!="12"&&q.input!="24")return false;

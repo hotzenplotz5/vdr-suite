@@ -19,6 +19,11 @@ public:
     M3uSourceRuntime& operator=(const M3uSourceRuntime&) = delete;
     bool initialize();
     std::string guideStatus(const std::string& source, std::int64_t revision) const;
+    // Opaque file-version indicator only; never returns the provider URL.
+    std::string guideProviderVersion(const SourceMetadata&) const;
+    enum class GuideProviderResult { saved, invalid, conflict, unavailable };
+    GuideProviderResult saveGuideProvider(const SourceMetadata&,const std::string& expectedVersion,
+        std::string_view input,std::string* savedVersion=nullptr);
     const XtreamStatus& accounts() const { return accounts_; }
     std::optional<SourceMetadata> create(const std::string& backend, const std::string& name,
         const std::string& kind, std::string_view input);

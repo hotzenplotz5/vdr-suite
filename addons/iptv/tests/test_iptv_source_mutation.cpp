@@ -22,6 +22,19 @@ int main() {
     guide.pop_back();
     guide+=",\"generation\":\""+id+"\",\"version\":3}";
     assert(parseSourceMutation(guide,q)&&q.kind=="guide"&&q.version==3);
+    const auto guideProvider=[&](const std::string& version,const std::string& input,const std::string& generation,
+            const std::string& source){
+        auto request=body("backend-a",source,"2","guide-provider",input);
+        request.pop_back();
+        request+=",\"generation\":\""+generation+"\",\"providerVersion\":\""+version+"\"}";
+        return parseSourceMutation(request,q);
+    };
+    assert(!parseSourceMutation(body("backend-a",id,"2","guide-provider",url),q));
+    assert(guideProvider("none",url,id,id)&&q.kind=="guide-provider"&&q.providerVersion=="none");
+    assert(guideProvider("configured:1:2:3","off",id,id));
+    assert(!guideProvider("","off",id,id)&&!guideProvider("https://private","off",id,id));
+    assert(!guideProvider("none","off",id,"")&&!guideProvider("none","off","wrong",id));
+    assert(!guideProvider("none",std::string(8193,'a'),id,id));
     auto selection=body("backend-a",id,"2","selection","de,en|DE,AT|sp");
     assert(!parseSourceMutation(selection,q));
     selection.pop_back();

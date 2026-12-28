@@ -74,3 +74,18 @@ before acquisition; output contains only requested rows when IDs are supplied.
 This is read-only and does not publish or schedule updates. The browser
 provider configuration and dispatch remain open; the helper does not expose
 private provider URLs to the browser.
+
+**Private provider configuration:** in Settings → Add-ons → IPTV →
+Fernsehprogramm (XMLTV), an administrator can save or remove an explicit HTTPS
+provider address. Existing playlist guide hints are not followed automatically.
+The existing source mutation accepts kind `guide-provider` with the usual
+source identity and expected revision, current `generation`, and the opaque
+`providerVersion` from the selection response's `guideProviderVersion` field.
+The input is a private HTTPS address (maximum 8192 ASCII bytes, default port
+443, no userinfo, fragment or double-slash path) or `off` for explicit removal.
+Only the resulting non-content version is returned, never the address. It uses
+the existing revision-specific private file; a new playlist source revision
+needs its own provider definition. Saving does not contact the provider or
+publish EPG. Existing scheduled publication still checks its approved provider
+identity, and pending recovery state is never removed by configuration.
+Actual XMLTV preview dispatch from the browser remains open.

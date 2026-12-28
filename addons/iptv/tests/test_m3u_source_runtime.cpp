@@ -5,6 +5,8 @@
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 using namespace vdrsuite::iptv;
@@ -46,6 +48,43 @@ int main(int argc,char** argv) {
     const auto active=repo.read("a",a->sourceId);
     const auto rows=repo.page(*active,{});
     assert(rows&&rows->size()==1&&reopened.resolve(*active,rows->at(0).entryId)=="https://example.test/a?token=fixture");
+    using G=M3uSourceRuntime::GuideProviderResult;
+    const auto providerPath=std::filesystem::path(privateDir)/(a->sourceId+".1.guide-url");
+    assert(reopened.guideProviderVersion(*active)=="none");
+    const auto beforeGuide=repo.selection(*active);
+    for(const std::string bad:{"http://example.test/guide","https://u@example.test/guide",
+        "https://example.test:444/guide","https://example.test//guide","https://example.test/a#fragment",
+        "https://example.test/a b","https://example.test/a\\b","file:///etc/passwd"})
+        assert(reopened.saveGuideProvider(*active,"none",bad)==G::invalid);
+    assert(!std::filesystem::exists(providerPath));
+    const std::string guideUrl="https://example.test/guide.xml.gz?token=fixture";
+    assert(reopened.saveGuideProvider(*active,"none",guideUrl)==G::saved);
+    assert(stat(providerPath.c_str(),&st)==0&&(st.st_mode&07777)==0600&&st.st_nlink==1);
+    std::ifstream provider(providerPath);std::string stored;std::getline(provider,stored);
+    assert(stored==guideUrl);
+    const auto token=reopened.guideProviderVersion(*active);
+    assert(token.rfind("configured:",0)==0&&token.find("fixture")==token.npos);
+    assert(reopened.saveGuideProvider(*active,"none","off")==G::conflict);
+    auto wrong=*active;wrong.backendId="foreign";
+    assert(reopened.saveGuideProvider(wrong,token,"off")==G::conflict);
+    wrong=*active;wrong.activeGeneration=std::string(32,'d');
+    assert(reopened.saveGuideProvider(wrong,token,"off")==G::conflict);
+    const int locked=::open((privateDir+"/"+a->sourceId+".guide-lock").c_str(),O_RDWR);
+    assert(locked>=0&&::flock(locked,LOCK_EX|LOCK_NB)==0);
+    assert(reopened.saveGuideProvider(*active,token,"off")==G::conflict);
+    ::close(locked);
+    assert(reopened.saveGuideProvider(*active,token,"https://other.example/guide")==G::saved);
+    const auto newToken=reopened.guideProviderVersion(*active);
+    assert(newToken!=token);
+    assert(reopened.saveGuideProvider(*active,token,"off")==G::conflict);
+    assert(reopened.saveGuideProvider(*active,newToken,"off")==G::saved);
+    assert(reopened.guideProviderVersion(*active)=="none"&&!std::filesystem::exists(providerPath));
+    assert(repo.selection(*active)->guide==beforeGuide->guide&&repo.selection(*active)->guideVersion==beforeGuide->guideVersion);
+    std::filesystem::create_symlink(file,providerPath);
+    assert(reopened.guideProviderVersion(*active).empty());
+    assert(reopened.saveGuideProvider(*active,"none",guideUrl)==G::unavailable);
+    assert(std::filesystem::is_symlink(providerPath));
+    std::filesystem::remove(providerPath);
     auto foreign=*active;foreign.backendId="b";
     assert(reopened.refresh(foreign).state==PersistentRefreshState::stale);
     assert(!reopened.update(foreign,"Other","m3u-file",m3u));

@@ -8141,6 +8141,7 @@ bool DaemonRuntime::initialize()
             // Only persist the private definition. Acquisition is a distinct
             // worker operation, never implicit in an administrative save.
             std::optional<SourceMetadata> saved;
+            std::string savedGuideProviderVersion;
             if (q.sourceId.empty()) {
                 saved=iptvSourceRuntime_->create(q.backendId,q.name,q.kind,q.input);
             } else {
@@ -8169,6 +8170,15 @@ bool DaemonRuntime::initialize()
                     if(!enabled||existing->activeGeneration!=q.generation||!repository->saveSchedule(*existing,plan))
                         return browse_detail::error(409,"iptv_schedule_conflict");
                     saved=existing;
+                } else if(q.kind=="guide-provider") {
+                    if(!enabled||existing->activeGeneration!=q.generation)
+                        return browse_detail::error(409,"iptv_guide_provider_conflict");
+                    using R=M3uSourceRuntime::GuideProviderResult;
+                    const auto result=iptvSourceRuntime_->saveGuideProvider(*existing,q.providerVersion,q.input,&savedGuideProviderVersion);
+                    if(result==R::invalid)return browse_detail::error(422,"invalid_iptv_guide_provider");
+                    if(result==R::unavailable)return browse_detail::error(503,"iptv_guide_provider_unavailable");
+                    if(result!=R::saved)return browse_detail::error(409,"iptv_guide_provider_conflict");
+                    saved=existing;
                 } else if(q.kind=="guide") {
                     if(!enabled||existing->activeGeneration!=q.generation||
                         !repository->saveGuide(*existing,q.version,q.input))
@@ -8189,7 +8199,8 @@ bool DaemonRuntime::initialize()
                 "{\"backendId\":"+quote(saved->backendId)+",\"sourceId\":"+quote(saved->sourceId)+
                 ",\"revision\":"+std::to_string(saved->revision)+",\"name\":"+quote(saved->name)+
                 ",\"kind\":"+quote(saved->kind)+",\"generation\":"+quote(saved->activeGeneration)+
-                ",\"catalogCurrent\":"+(!saved->activeGeneration.empty()&&saved->revision==saved->activeRevision?"true":"false")+"}");
+                ",\"catalogCurrent\":"+(!saved->activeGeneration.empty()&&saved->revision==saved->activeRevision?"true":"false")+
+                (q.kind=="guide-provider"?",\"guideProviderVersion\":"+quote(savedGuideProviderVersion):"")+"}");
         });
     browserHttpServer->setIptvBrowseApi(
         [this,iptvAdmission](const RequestSecurityContext&,const std::string& uri,
@@ -8233,7 +8244,9 @@ bool DaemonRuntime::initialize()
                     };
                 return browseApi(q,enabled,repository,accounts,[runtime](const std::string& id,std::int64_t rev){
                     return runtime?runtime->guideStatus(id,rev):std::string{};
-                },suggest,status,browse);
+                },suggest,status,browse,[runtime](const SourceMetadata& source){
+                    return runtime?runtime->guideProviderVersion(source):std::string{};
+                });
             };
             // Reuse the existing foreground backend read lane for potentially
             // large group/search queries, rather than doing provider work on HTTP.

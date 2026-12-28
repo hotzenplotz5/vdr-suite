@@ -44,6 +44,39 @@ bool validUrl(std::string_view input) {
         curl_url_get(parsed,CURLUPART_HOST,&host,0)==CURLUE_OK&&host&&*host;
     curl_free(scheme);curl_free(host);curl_url_cleanup(parsed);return valid;
 }
+// Match the existing Python provider policy, without resolving or fetching.
+bool validGuideUrl(std::string_view input) {
+    if(input.size()>8192||input.rfind("https://",0)!=0||
+        input.find_first_of("#\\")!=input.npos||
+        std::any_of(input.begin(),input.end(),[](unsigned char c){return c<=32||c>=127;}))return false;
+    const auto rest=input.substr(8);
+    const auto split=rest.find_first_of("/?");
+    auto authority=rest.substr(0,split);
+    if(split!=rest.npos && rest.substr(split).rfind("//",0)==0)return false;
+    const auto port=authority.find(':');
+    if(port!=authority.npos) {
+        if(authority.substr(port+1)!="443")return false;
+        authority=authority.substr(0,port);
+    }
+    return !authority.empty() && authority.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")==authority.npos;
+}
+std::string guideUrlName(const SourceMetadata& source) {
+    return safeId(source.sourceId)&&source.revision>0?
+        source.sourceId+"."+std::to_string(source.revision)+".guide-url":std::string{};
+}
+std::string guideVersionAt(int dir,const std::string& name) {
+    if(name.empty())return {};
+    Fd file(::openat(dir,name.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+    if(file.value<0)return errno==ENOENT?"none":std::string{};
+    struct stat st{};
+    if(!privateType(file.value,false,st)||st.st_size>8192)return {};
+    // File identity and timestamps, not a credential hash. Replacements use
+    // atomic rename so the old version cannot authorize a different file.
+    return "configured:"+std::to_string(st.st_dev)+":"+std::to_string(st.st_ino)+":"+
+        std::to_string(st.st_mtim.tv_sec)+":"+std::to_string(st.st_mtim.tv_nsec)+":"+
+        std::to_string(st.st_ctim.tv_sec)+":"+std::to_string(st.st_ctim.tv_nsec);
+}
 bool validInput(const std::string& kind,std::string_view input) {
     if(kind=="xtream"||kind=="xtream-live")return validUrl(input)&&validXtreamExport(std::string(input));
     if(kind=="m3u-url")return validUrl(input);
@@ -61,11 +94,12 @@ bool writeAll(int fd,std::string_view input) {
     }
     return true;
 }
-// Caller holds the directory's exclusive flock and has checked that the next
-// revision is unpublished. Recover only the well-known incomplete temp file.
-// A crash after rename and before SQL leaves an unpublished candidate, which
-// a later edit of that same next revision may replace. Never edit active bytes.
-bool prepare(int dir,const std::string& name,std::string_view input,bool replaceUnpublished) {
+// Caller holds the directory's exclusive flock. For playlist definitions,
+// source revisions are immutable and only an unpublished next revision may
+// be replaced. The separate guide URL may be atomically replaced under its
+// existing publication lock after the file-version check. Recover only the
+// well-known incomplete temp file; never edit a published file in place.
+bool prepare(int dir,const std::string& name,std::string_view input,bool replaceExisting) {
     if(name.empty())return false;
     const auto temp=name+".tmp";
     if(::unlinkat(dir,temp.c_str(),0)!=0&&errno!=ENOENT)return false;
@@ -73,7 +107,7 @@ bool prepare(int dir,const std::string& name,std::string_view input,bool replace
     if(file.value<0)return false;
     bool ok=::fchmod(file.value,0600)==0&&writeAll(file.value,input)&&::fsync(file.value)==0;
     if(ok) {
-        if(replaceUnpublished)ok=::renameat(dir,temp.c_str(),dir,name.c_str())==0;
+        if(replaceExisting)ok=::renameat(dir,temp.c_str(),dir,name.c_str())==0;
         else ok=::linkat(dir,temp.c_str(),dir,name.c_str(),0)==0;
     }
     const bool removed=::unlinkat(dir,temp.c_str(),0)==0||errno==ENOENT;
@@ -115,6 +149,48 @@ std::string M3uSourceRuntime::guideStatus(const std::string& source,std::int64_t
     if(code!="sent"&&code!="unchanged"&&code!="failed"&&code!="pending")return {};
     if(split==value.npos||value.size()!=split+11||value.find_first_not_of("0123456789",split+1)!=value.npos)return {};
     return value;
+}
+std::string M3uSourceRuntime::guideProviderVersion(const SourceMetadata& source) const {
+    Fd dir(openDirectory(directory_));
+    if(!privateDirectory(dir.value)||source.activeRevision!=source.revision||source.activeGeneration.empty())return {};
+    return guideVersionAt(dir.value,guideUrlName(source));
+}
+M3uSourceRuntime::GuideProviderResult M3uSourceRuntime::saveGuideProvider(const SourceMetadata& expected,
+    const std::string& expectedVersion,std::string_view input,std::string* savedVersion) {
+    using R=GuideProviderResult;
+    if(input!="off"&&!validGuideUrl(input))return R::invalid;
+    Fd dir(openDirectory(directory_));
+    if(!privateDirectory(dir.value))return R::unavailable;
+    // Reuse the source owner's existing directory lock and existing per-source
+    // guide publication lock. Never race an in-flight publish or wait on HTTP.
+    if(::flock(dir.value,LOCK_EX|LOCK_NB)!=0)return R::conflict;
+    const auto current=repository_.read(expected.backendId,expected.sourceId);
+    if(!current||current->revision!=expected.revision||current->activeRevision!=current->revision||
+        current->activeGeneration.empty()||current->activeGeneration!=expected.activeGeneration)return R::conflict;
+    const auto name=guideUrlName(*current);
+    if(name.empty())return R::invalid;
+    Fd guideLock(::openat(dir.value,(current->sourceId+".guide-lock").c_str(),
+        O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0600));
+    struct stat st{};
+    if(!privateType(guideLock.value,false,st))return R::unavailable;
+    if(::flock(guideLock.value,LOCK_EX|LOCK_NB)!=0)return R::conflict;
+    const auto version=guideVersionAt(dir.value,name);
+    if(version.empty())return R::unavailable;
+    if(version!=expectedVersion)return R::conflict;
+    if(input=="off") {
+        if(version!="none" && (::unlinkat(dir.value,name.c_str(),0)!=0||::fsync(dir.value)!=0))
+            return R::unavailable;
+        if(savedVersion)*savedVersion="none";
+        return R::saved;
+    }
+    // Same private storage contract as the helper; no URL in SQL or response.
+    // Keep publication checkpoints (including pending) untouched. The helper
+    // detects a changed provider and requires explicit initial approval.
+    if(!prepare(dir.value,name,input,true))return R::unavailable;
+    const auto next=guideVersionAt(dir.value,name);
+    if(next.empty()||next=="none")return R::unavailable;
+    if(savedVersion)*savedVersion=next;
+    return R::saved;
 }
 bool M3uSourceRuntime::initialize() {
     Fd dir(openDirectory(directory_));

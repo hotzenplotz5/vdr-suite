@@ -1463,8 +1463,8 @@
     }
     guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
     guide.appendChild(guidePanel);
-    let guideRequest=null;
-    function cancelGuideRequest(){if(guideRequest)guideRequest.abort();guideRequest=null;}
+    let guideRequest=null,guideProviderInput=null;
+    function cancelGuideRequest(){if(guideRequest)guideRequest.abort();guideRequest=null;if(guideProviderInput)guideProviderInput.value="";guideProviderInput=null;}
     function renderGuideMappings(source,manual,valid){
       const host=element(doc,'div'),report=element(doc,'div'),note=element(doc,'p');
       note.setAttribute('role','status');
@@ -1553,6 +1553,50 @@
       updateButtons();
       return host;
     }
+    function renderGuideProvider(data,item,valid){
+      const panel=element(doc,'div'),feedback=element(doc,'p');
+      feedback.setAttribute('role','status');
+      let providerVersion=data.guideProviderVersion;
+      const available=()=>typeof providerVersion==='string'&&providerVersion.length<=128&&
+        /^(none|configured:[0-9:-]+)$/.test(providerVersion);
+      const status=element(doc,'p'),input=element(doc,'input');
+      input.type='password';input.autocomplete='new-password';input.maxLength=8192;guideProviderInput=input;
+      input.placeholder='https://anbieter.example/guide.xml.gz';
+      const update=()=>{
+        status.textContent=!available()?'XMLTV-Anbieter-Konfiguration derzeit nicht verfügbar.':
+          providerVersion==='none'?'Kein XMLTV-Anbieter gespeichert.':'Private XMLTV-Adresse gespeichert.';
+        save.disabled=!available();remove.disabled=!available()||providerVersion==='none';
+        input.disabled=!available();
+      };
+      async function change(value,removing=false){
+        if(!valid()||busy||operationId||!available())return;
+        if(!removing&&(!value||value.length>8192||
+          !/^https:\/\/[A-Za-z0-9.-]+(?::443)?(?:[/?][!-~]*)?$/.test(value)||
+          /[#\\]/.test(value)||/^https:\/\/[^/?]+\/\//.test(value))){
+          feedback.textContent='Gültige HTTPS-Adresse ohne Benutzerinfo oder Fragment eingeben.';return;
+        }
+        busy=true;controls();input.value='';
+        try{
+          const result=await api.saveIptvSource({...clientOptions(options),headers:headers()},
+            {sourceId:item.sourceId,expectedRevision:item.revision,name:item.name,kind:'guide-provider',
+              input:value,generation:item.generation,providerVersion});
+          if(!valid())return;
+          if(!result||result.sourceId!==item.sourceId||result.revision!==item.revision||
+             result.generation!==item.generation){providerVersion='';update();throw new Error('scope');}
+          providerVersion=result.guideProviderVersion;update();
+          feedback.textContent=available()?(providerVersion==='none'?'Adresse entfernt.':'Adresse gespeichert. Noch keine XMLTV-Daten abgerufen.'):
+            'Aktuellen Stand bitte neu laden.';
+        }catch(_){if(valid()){providerVersion='';update();feedback.textContent='Änderung nicht bestätigt. Bitte Quelle neu laden.';}}
+        finally{busy=false;if(current())controls();}
+      }
+      const save=button(doc,'XMLTV-Adresse speichern',()=>change(input.value.trim()));
+      const remove=button(doc,'XMLTV-Adresse entfernen',()=>change('off',true));
+      panel.appendChild(status);
+      panel.appendChild(field(doc,'XMLTV-HTTPS-Adresse',input));
+      panel.appendChild(save);panel.appendChild(remove);
+      panel.appendChild(element(doc,'small','Die Adresse bleibt auf dem Server. Nach einer Änderung muss das EPG-Angebot erneut geprüft und die Übergabe bestätigt werden.'));
+      panel.appendChild(feedback);update();return panel;
+    }
     function showGuide(data,item,valid){
       if(!activation.desiredEnabled||typeof data.guide!=='string'||!Number.isSafeInteger(data.guideVersion))return;
       const [interval,shift,pairs]=data.guide.split('|');
@@ -1589,7 +1633,7 @@
         failed:'Aktualisierung fehlgeschlagen',pending:'Übergabe unbestätigt, Extepg prüfen'};
       const last=Object.prototype.hasOwnProperty.call(labels,code)&&/^\d{10}$/.test(stamp)?
         labels[code]+' · '+new Date(Number(stamp)*1000).toLocaleString('de-DE'):'Noch kein Ergebnis vom Serverauftrag.';
-      guidePanel.replaceChildren(element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
+      guidePanel.replaceChildren(renderGuideProvider(data,item,valid),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
         element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
         element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
         renderGuideMappings(item,manual,valid),field(doc,'Manuelle Zuordnungen',manual),apply,feedback);

@@ -979,6 +979,17 @@
       const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
       return {...base,kind:'schedule',generation,version};
     }
+    if(body&&body.kind==='guide-provider'){
+      const {generation,providerVersion,...fields}=body;
+      if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
+         typeof providerVersion!=='string'||providerVersion.length>128||
+         !/^(none|configured:[0-9:-]+)$/.test(providerVersion)||typeof fields.input!=='string'||
+         fields.input.length>8192||!(fields.input==='off'||/^https:\/\/[A-Za-z0-9.-]+(?::443)?(?:[/?][!-~]*)?$/.test(fields.input))||
+         /[#\\]/.test(fields.input)||/^https:\/\/[^/?]+\/\//.test(fields.input))
+        throw new Error('Invalid IPTV guide provider');
+      const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
+      return {...base,kind:'guide-provider',generation,providerVersion};
+    }
     if(body&&body.kind==='guide'){
       const {generation,version,...fields}=body;
       if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
