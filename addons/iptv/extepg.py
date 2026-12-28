@@ -58,7 +58,15 @@ def hints(data):
     check(offset == len(data))
 
 
-def bindings(db, root, backend, source):
+def catalog_hint_key(hint):
+    # Match M3uSourceRuntime::hintKey (FNV-1a, repository identity only).
+    value = 1469598103934665603
+    for byte in hint.encode('utf-8'):
+        value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    return str(value)
+
+
+def bindings(db, root, backend, source, catalog=None):
     check(re.fullmatch('[a-f0-9]{32}', source))
     info = root.lstat()
     check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
@@ -69,17 +77,35 @@ def bindings(db, root, backend, source):
     check(row and re.fullmatch('[a-f0-9]{32}', row[0]))
     gen, rev, kind = row
     values = list(hints(private(root / f'{source}.{gen}.locators', 72 << 20)))
-    rows = db.execute('''SELECT b.tid,c.position FROM iptv_native_binding b
+    use_catalog = catalog is not None and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='iptv_catalog_mapping'").fetchone()
+    accepted = {}
+    if use_catalog:
+        accepted = {(name, group, kind, hint): (channel, feed)
+                    for name, group, kind, hint, channel, feed in db.execute(
+                        """SELECT name,grp,kind,hint_key,channel_id,feed_id
+                        FROM iptv_catalog_mapping WHERE backend_id=? AND source_id=?""",
+                        (backend, source))}
+    columns = ',c.name,c.group_name,c.kind' if use_catalog else ''
+    rows = db.execute('SELECT b.tid,c.position' + columns + ''' FROM iptv_native_binding b
         JOIN iptv_catalog_entries c ON c.backend_id=b.backend AND c.source_id=b.source
         AND c.entry_id=b.entry WHERE b.backend=? AND b.source=? AND b.revision=?
         AND b.verified=1 AND c.generation=? AND c.kind='live' ORDER BY b.tid''',
                       (backend, source, rev, gen)).fetchall()
     result = {}
     counts = Counter(values)
-    for tid, pos in rows:
+    for tid, pos, *identity in rows:
         check(10000 <= tid <= 65535 and 0 <= pos < len(values))
         key = values[pos]
-        result[f'I-1-{tid}-1'] = key if counts[key] == 1 and kind != 'xtream-live' else ''
+        native = f'I-1-{tid}-1'
+        result[native] = key if counts[key] == 1 and kind != 'xtream-live' else ''
+        # A saved catalog correction is a proposal for this provider, not an
+        # EPG override. It must match the same identity tuple as the C++ owner.
+        if use_catalog and '\ufffd' not in key:
+            selected = accepted.get((*identity, catalog_hint_key(key)))
+            if selected and selected[0]:
+                channel, feed = selected
+                catalog[native] = channel + ('@' + feed if feed else '')
     expected = db.execute("""SELECT count(*) FROM iptv_native_binding
         WHERE backend=? AND source=? AND revision=? AND verified=1""",
                           (backend, source, rev)).fetchone()[0]
@@ -97,11 +123,17 @@ def stamp(value):
     return datetime.strptime(value, '%Y%m%d%H%M%S %z').astimezone(timezone.utc)
 
 
-def plan(data, bindings, overrides, shift):
+def xmltv_root(data):
     # Accept plain UTF-8 only. Do not process DTDs or provider entities.
     check(len(data) <= 64 << 20 and b'\0' not in data and b'<!DOCTYPE' not in data)
     root = ET.fromstring(data.decode('utf-8-sig'))
-    check(root.tag == 'tv' and abs(shift) <= 1440)
+    check(root.tag == 'tv')
+    return root
+
+
+def plan(data, bindings, overrides, shift):
+    root = xmltv_root(data)
+    check(abs(shift) <= 1440)
     ids = Counter(c.get('id') for c in root.findall('channel'))
     mapping = {}
     check(overrides.keys() <= bindings.keys())
@@ -130,6 +162,62 @@ def plan(data, bindings, overrides, shift):
         seen.add(key)
     check(seen == selected)
     return mapping, ET.tostring(output, encoding='utf-8')
+
+
+def mapping_preview(data, channels, overrides, shift, catalog):
+    """Read-only provider-scoped mapping evidence, never automatic mapping."""
+    root = xmltv_root(data)
+    check(abs(shift) <= 1440 and overrides.keys() <= channels.keys())
+    ids = Counter(c.get('id') for c in root.findall('channel'))
+    named = {c.get('id') for c in root.findall('channel')
+             if (c.findtext('display-name') or '').strip()}
+    wanted = {overrides.get(native, hint) for native, hint in channels.items()} | set(catalog.values())
+    programmes, invalid = set(), set()
+    for event in root.findall('programme'):
+        key = event.get('channel')
+        if key not in wanted:
+            continue
+        programmes.add(key)
+        try:
+            start, end = (stamp(event.get(k, '')) for k in ('start', 'stop'))
+            check(start < end and (event.findtext('title') or '').strip())
+            for value in (start, end):
+                value + timedelta(minutes=shift)
+        except (ValueError, OverflowError):
+            invalid.add(key)
+
+    def state(key):
+        if not key:
+            return 'none'
+        # Existing publication/key grammar does not admit @feed. Do not
+        # silently drop it and accidentally suggest another region.
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', key):
+            return 'unsupported-id'
+        if ids[key] > 1:
+            return 'ambiguous'
+        if ids[key] != 1:
+            return 'missing'
+        if key not in named or key not in programmes:
+            return 'incomplete'
+        if key in invalid:
+            return 'invalid-programme'
+        return 'valid'
+
+    rows = []
+    for native, hint in channels.items():
+        key = overrides.get(native, hint)
+        current_state = state(key)
+        current = key if current_state == 'valid' else None
+        suggested = catalog.get(native)
+        catalog_state = state(suggested)
+        if catalog_state == 'valid':
+            catalog_state = 'confirmed' if current == suggested else 'suggested'
+        # Never disclose an unmatched playlist hint or provider URL.
+        rows.append(dict(nativeId=native, currentId=current, currentState=current_state,
+                         currentOrigin='manual' if native in overrides else 'playlist' if hint else None,
+                         catalogId=suggested, catalogState=catalog_state,
+                         conflict=bool(current and current != suggested and catalog_state == 'suggested')))
+    return rows
 
 
 LIMIT = 64 << 20
@@ -164,6 +252,16 @@ class ProviderConnection(http.client.HTTPSConnection):
             self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
 
 
+def decode_guide(data, compressed=False):
+    # Shared 64 MiB bound for local grabber output and HTTPS acquisition.
+    check(0 < len(data) <= LIMIT)
+    if compressed or data.startswith(b'\x1f\x8b'):
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+            data = stream.read(LIMIT + 1)
+        check(0 < len(data) <= LIMIT)
+    return data
+
+
 def download(url):
     host, target = provider_request(url)
     conn = ProviderConnection(host, timeout=20)
@@ -177,11 +275,7 @@ def download(url):
             check(0 < int(size) <= LIMIT)
         data = response.read(LIMIT + 1)
         check(0 < len(data) <= LIMIT and (size is None or len(data) == int(size)))
-        if data.startswith(b'\x1f\x8b') or response.getheader('Content-Encoding', '').lower() == 'gzip':
-            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
-                data = stream.read(LIMIT + 1)
-            check(0 < len(data) <= LIMIT)
-        return data
+        return decode_guide(data, response.getheader('Content-Encoding', '').lower() == 'gzip')
     finally:
         conn.close()
 
@@ -515,11 +609,11 @@ def settings(db, args, rev):
     return tuple(row or ('0|0|', 0))
 
 
-def snapshot(dbpath, root, args):
+def snapshot(dbpath, root, args, catalog=None):
     db = sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True)
     try:
         db.execute('BEGIN')
-        channels, gen, rev = bindings(db, root, args.backend, args.source)
+        channels, gen, rev = bindings(db, root, args.backend, args.source, catalog)
         config, version = settings(db, args, rev)
         activation = None
         if args.scheduled or not config.startswith('0|'):
@@ -597,6 +691,8 @@ def main():
     parser.add_argument('--port', type=int, default=8080)
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--publish', metavar='PREVIEW_SHA256')
+    action.add_argument('--mapping-preview', action='store_true',
+                        help='Read-only JSON mapping preview including saved catalog corrections')
     action.add_argument('--scheduled', action='store_true',
                         help='Run one due update after an approved initial publish')
     args = parser.parse_args()
@@ -648,7 +744,8 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
         check(interval in (6, 12, 24))
         if now < previous['checked'] + interval * 3600:
             return 0
-    initial = snapshot(dbpath, root, args)
+    catalog = {} if args.mapping_preview else None
+    initial = snapshot(dbpath, root, args, catalog)
     channels, gen, rev, config, version, activation = initial
     args.revision = rev
     hours, minutes, pairs = config.split('|')
@@ -676,7 +773,16 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
         data = download(url)
     else:
         with args.xmltv.open('rb') as guide:
-            data = guide.read(LIMIT + 1)
+            data = decode_guide(guide.read(LIMIT + 1))
+    if args.mapping_preview:
+        rows = mapping_preview(data, channels, overrides, offset, catalog)
+        latest_catalog = {}
+        # Do not present a stale provider result as current after concurrent edits.
+        check(snapshot(dbpath, root, args, latest_catalog) == initial and latest_catalog == catalog)
+        print(json.dumps(dict(source=args.source, generation=gen, revision=rev,
+                              guideVersion=version, provider='https' if args.provider else 'file',
+                              rows=rows), ensure_ascii=True, separators=(',', ':')))
+        return 0
     mapping, body = plan(data, channels, overrides, offset)
     # Keep unresolved native IDs visible regardless of the publication backend.
     for native in channels:

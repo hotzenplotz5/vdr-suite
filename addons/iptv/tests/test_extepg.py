@@ -68,6 +68,42 @@ class GuideTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extepg.plan(bad, mapping, {}, 0)
 
+    def test_catalog_mapping_preview(self):
+        other = 'I-1-10002-1'
+        different = GUIDE.replace(b'</tv>', b'<programme channel="Other" start="20261025024500 +0200" stop="20261025021500 +0100"><title>Two</title></programme></tv>')
+        rows = extepg.mapping_preview(different, {ID:'One.de', other:''}, {}, 0,
+                                     {ID:'Other', other:'One.de'})
+        self.assertEqual(rows[0]['currentId'], 'One.de')
+        self.assertEqual(rows[0]['catalogState'], 'suggested')
+        self.assertTrue(rows[0]['conflict'])
+        self.assertEqual(rows[1]['currentId'], None)
+        self.assertEqual(rows[1]['catalogState'], 'suggested')
+        rows = extepg.mapping_preview(different, {ID:'One.de'}, {ID:'Other'}, 0, {ID:'One.de'})
+        self.assertEqual(rows[0]['currentOrigin'], 'manual')
+        self.assertEqual(rows[0]['currentId'], 'Other')
+        self.assertTrue(rows[0]['conflict'])
+        for key, data, expected in [
+            ('Missing.de', GUIDE, 'missing'),
+            ('One.de@HD', GUIDE, 'unsupported-id'),
+            ('Other', GUIDE, 'incomplete'),
+            ('One.de', GUIDE.replace(b'+0200', b'-0300'), 'invalid-programme'),
+            ('One.de', GUIDE.replace(b'<tv>', b'<tv><channel id="One.de"/>'), 'ambiguous'),
+        ]:
+            row = extepg.mapping_preview(data, {ID:''}, {}, 0, {ID:key})[0]
+            self.assertEqual(row['catalogState'], expected)
+            self.assertIsNone(row['currentId'])
+        self.assertEqual(extepg.mapping_preview(GUIDE, {ID:'One.de'}, {}, 0,
+                                                {ID:'One.de'})[0]['catalogState'], 'confirmed')
+
+    def test_local_gzip_bounds(self):
+        self.assertEqual(extepg.decode_guide(gzip.compress(GUIDE)), GUIDE)
+        self.assertEqual(extepg.decode_guide(GUIDE), GUIDE)
+        with patch.object(extepg, 'LIMIT', len(GUIDE)-1):
+            with self.assertRaises(ValueError):
+                extepg.decode_guide(gzip.compress(GUIDE))
+        with self.assertRaises(EOFError):
+            extepg.decode_guide(gzip.compress(GUIDE)[:-5])
+
     def test_publication_compatibility(self):
         # The old inline serialization is a wire/checkpoint contract, not
         # merely an implementation detail of the new adapter.
@@ -312,7 +348,8 @@ class GuideTest(unittest.TestCase):
                 CREATE TABLE iptv_sources AS SELECT 'local' backend_id,'{SOURCE}' source_id,
                     '{GEN}' active_generation,1 revision,1 active_revision,'m3u-file' kind;
                 CREATE TABLE iptv_catalog_entries AS SELECT 'local' backend_id,'{SOURCE}' source_id,
-                    '{GEN}' generation,'e' entry_id,0 position,'live' kind;
+                    '{GEN}' generation,'e' entry_id,0 position,'live' kind,'One' name,'News' group_name;
+                CREATE TABLE iptv_catalog_mapping (backend_id TEXT, source_id TEXT, name TEXT, grp TEXT, kind TEXT, hint_key TEXT, channel_id TEXT, feed_id TEXT, channel_name TEXT);
                 CREATE TABLE iptv_native_binding AS SELECT 'local' backend,'{SOURCE}' source,
                     'e' entry,1 revision,1 verified,10001 tid;
             """)
@@ -337,6 +374,26 @@ class GuideTest(unittest.TestCase):
                 self.assertNotIn('private', result.stdout + result.stderr)
                 return result
 
+            # Scope the accepted catalog identity to source, backend and exact
+            # current entry tuple. Foreign/stale corrections cannot leak in.
+            key = extepg.catalog_hint_key('One.de')
+            self.assertEqual(key, str(12435268846907065722))
+            db.executemany('INSERT INTO iptv_catalog_mapping VALUES (?,?,?,?,?,?,?,?,?)', [
+                ('local', SOURCE, 'One', 'News', 'live', key, 'One.de', '', 'One'),
+                ('remote', SOURCE, 'One', 'News', 'live', key, 'Foreign', '', 'Foreign'),
+                ('local', SOURCE, 'Changed', 'News', 'live', key, 'Stale', '', 'Stale'),
+                ('local', 'c'*32, 'One', 'News', 'live', key, 'CrossSource', '', 'CrossSource')])
+            db.commit()
+            raw = run(0, '--mapping-preview')
+            preview_json = json.loads(raw.stdout)
+            self.assertEqual(preview_json['provider'], 'file')
+            self.assertEqual(preview_json['rows'][0]['catalogId'], 'One.de')
+            self.assertEqual(preview_json['rows'][0]['catalogState'], 'confirmed')
+            self.assertFalse(requests)
+            self.assertFalse((root / (SOURCE + '.guide-state')).exists())
+            guide.write_bytes(gzip.compress(future))
+            self.assertEqual(json.loads(run(0, '--mapping-preview').stdout), preview_json)
+            guide.write_bytes(future)
             provider = root / (SOURCE + '.1.guide-url')
             provider.write_text('https://example.org/xml?key=private')
             provider.chmod(0o600)
@@ -345,6 +402,16 @@ class GuideTest(unittest.TestCase):
                     patch.object(sys, 'stdout', io.StringIO()) as out, \
                     patch.object(extepg, 'download', return_value=future) as fetch, \
                     patch.object(extepg, 'send') as send:
+                argv.append('--mapping-preview')
+                self.assertEqual(extepg.main(), 0)
+                provider_preview = json.loads(out.getvalue())
+                self.assertEqual(provider_preview['provider'], 'https')
+                self.assertEqual(provider_preview['rows'], preview_json['rows'])
+                self.assertFalse(send.called)
+                self.assertFalse((root / (SOURCE + '.guide-state')).exists())
+                argv.pop()
+                out.seek(0)
+                out.truncate(0)
                 self.assertEqual(extepg.main(), 0)
                 approval = log.getvalue().split()[-1]
                 argv.extend(['--publish', approval])
@@ -362,6 +429,9 @@ class GuideTest(unittest.TestCase):
             self.assertIn('XMLTV-Verweis', preview.stderr)
             self.assertIn(f'iptv-{SOURCE}:One.de:1 = {ID}', preview.stdout)
             digest = preview.stderr.split()[-1]
+            guide.write_bytes(gzip.compress(future))
+            self.assertEqual(run(0).stderr.split()[-1], digest)
+            guide.write_bytes(future)
             run(1, '--publish', digest, '--minutes', '5')
             self.assertFalse(requests)
             run(0, '--publish', digest)
