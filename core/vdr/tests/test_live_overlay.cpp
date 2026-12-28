@@ -158,5 +158,26 @@ int main()
     assert(result.present.eventId == "90001");
     assert(result.following.available);
     assert(result.following.eventId == "90002");
+
+    // The cache can lack the current channel but already contain its EPG.
+    // Use the exact native channel details, never a similarly named channel.
+    LiveChannelState nativeState{true, "C-3", "available"};
+    VdrChannel native{};
+    native.id = "C-3";
+    native.number = 12;
+    native.name = "Native HD";
+    nativeState.nativeChannel = native;
+    VdrEvent nativePresent = present;
+    nativePresent.channelId = "C-3";
+    snapshot.events.push_back(nativePresent);
+    cacheService.updateSnapshotForBackend("default", snapshot);
+    result = service.completeSnapshot(service.prepareSnapshot("default", 150), nativeState);
+    assert(result.channel.available && result.channel.id == "C-3");
+    assert(result.channel.number == 12 && result.channel.name == "Native HD");
+    assert(result.present.available && result.present.eventId == nativePresent.id);
+    assert(!readService.getChannelForBackend("default", "C-3"));
+    nativeState.nativeChannel->id = "C-1";
+    result = service.completeSnapshot(service.prepareSnapshot("default", 150), nativeState);
+    assert(!result.channel.available);
     return 0;
 }

@@ -129,6 +129,7 @@ test-live-remote-api-runtime:
 		core/vdr/src/VdrSnapshotReadService.cpp \
 		core/vdr/src/LiveOverlay.cpp \
 		core/vdr/src/RestfulApiLiveChannelStateProvider.cpp \
+		core/vdr/src/RestfulApiChannelMapper.cpp \
 		api/rest/src/RemoteActionRequestParser.cpp \
 		api/rest/src/RemoteActionController.cpp \
 		api/rest/src/LiveOverlayController.cpp \

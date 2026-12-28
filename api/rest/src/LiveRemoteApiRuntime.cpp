@@ -241,8 +241,13 @@ bool LiveRemoteApiRuntime::tryHandleGet(
             response = controller.renderSnapshot(prepared);
             return true;
         }
+        // Capture the channel inventory on the owner, not in the provider
+        // worker. The network read may resolve an absent exact native ID.
+        auto channels = snapshotReadService_->getChannelsForBackend(backendId);
         if (tryDeferProviderRead<LiveChannelState>(scheduler, backendId,
-                [provider] { return provider->getState(); },
+                [provider, channels = std::move(channels)] {
+                    return provider->getStateForSnapshot(channels);
+                },
                 [this, service, provider, backendId, now = prepared.generatedAt](LiveChannelState state) {
                     // Registry and current snapshot belong to the serial owner;
                     // a native result never carries a borrowed domain pointer.

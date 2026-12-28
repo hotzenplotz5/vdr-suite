@@ -3,6 +3,9 @@
 #include "HttpRequest.h"
 #include "HttpResponse.h"
 #include "JsonStringDecoder.h"
+#include "RestfulApiChannelMapper.h"
+
+#include <algorithm>
 
 #include <cctype>
 #include <exception>
@@ -13,61 +16,76 @@ RestfulApiLiveChannelStateProvider::RestfulApiLiveChannelStateProvider(
 {
 }
 
+namespace
+{
+std::size_t skipSpace(const std::string& json, std::size_t pos)
+{
+    while (pos < json.size() &&
+           std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
+    return pos;
+}
+
+std::size_t stringEnd(const std::string& json, std::size_t quote)
+{
+    for (std::size_t i = quote + 1; i < json.size(); ++i)
+    {
+        if (json[i] == '\\') ++i;
+        else if (json[i] == '"') return i;
+    }
+    return std::string::npos;
+}
+
+std::string pathSegment(const std::string& value)
+{
+    const char* digits = "0123456789ABCDEF";
+    std::string encoded;
+    for (unsigned char c : value)
+    {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~')
+            encoded += static_cast<char>(c);
+        else
+        {
+            encoded += '%';
+            encoded += digits[c >> 4];
+            encoded += digits[c & 15];
+        }
+    }
+    return encoded;
+}
+}
+
 std::string RestfulApiLiveChannelStateProvider::parseChannelId(
     const std::string& json)
 {
-    const std::string key = "\"channel\"";
-    const std::size_t keyPosition = json.find(key);
-
-    if (keyPosition == std::string::npos)
+    // RESTfulAPI /info.json has a top-level "channel" only for live
+    // viewing. Nested device/event fields must never identify the live TV.
+    const auto root = skipSpace(json, 0);
+    if (root == json.size() || json[root] != '{') return "";
+    int depth = 1;
+    for (std::size_t i = root + 1; i < json.size() && depth > 0; ++i)
     {
-        return "";
-    }
-
-    const std::size_t colon = json.find(':', keyPosition + key.size());
-
-    if (colon == std::string::npos)
-    {
-        return "";
-    }
-
-    std::size_t quote = colon + 1;
-
-    while (quote < json.size() && std::isspace(static_cast<unsigned char>(json[quote])))
-    {
-        ++quote;
-    }
-
-    if (quote >= json.size() || json[quote] != '"')
-    {
-        return "";
-    }
-
-    bool escaped = false;
-
-    for (std::size_t end = quote + 1; end < json.size(); ++end)
-    {
-        const char character = json[end];
-
-        if (escaped)
+        if (json[i] == '"')
         {
-            escaped = false;
-            continue;
+            const auto end = stringEnd(json, i);
+            if (end == std::string::npos) return "";
+            const auto colon = skipSpace(json, end + 1);
+            if (depth == 1 && json.compare(i + 1, end - i - 1, "channel") == 0 &&
+                colon < json.size() && json[colon] == ':')
+            {
+                const auto start = skipSpace(json, colon + 1);
+                if (start == json.size() || json[start] != '"') return "";
+                const auto last = stringEnd(json, start);
+                if (last == std::string::npos) return "";
+                return vdrsuite::decodeJsonStringEscapes(
+                    json.substr(start + 1, last - start - 1));
+            }
+            i = end;
         }
-
-        if (character == '\\')
-        {
-            escaped = true;
-            continue;
-        }
-
-        if (character == '"')
-        {
-            return vdrsuite::decodeJsonStringEscapes(
-                json.substr(quote + 1, end - quote - 1));
-        }
+        else if (json[i] == '{' || json[i] == '[') ++depth;
+        else if (json[i] == '}' || json[i] == ']') --depth;
     }
-
     return "";
 }
 
@@ -107,4 +125,37 @@ LiveChannelState RestfulApiLiveChannelStateProvider::getState() const
         state.message = "RESTfulAPI live channel transport failed";
         return state;
     }
+}
+
+LiveChannelState RestfulApiLiveChannelStateProvider::getStateForSnapshot(
+    const std::vector<VdrChannel>& channels) const
+{
+    auto state = getState();
+    if (!state.available || std::any_of(channels.begin(), channels.end(),
+        [&state](const VdrChannel& channel) { return channel.id == state.channelId; }))
+        return state;
+
+    // The native channel can be valid before the Suite inventory catches up.
+    // RESTfulAPI supports the exact channel-ID lookup; never enumerate all
+    // channels again or match a different channel by number or display name.
+    HttpRequest request;
+    request.method = "GET";
+    request.url = "/channels/" + pathSegment(state.channelId) + ".json";
+    request.headers["Accept"] = "application/json";
+    try
+    {
+        const auto response = httpClient_.execute(request);
+        if (response.statusCode == 200)
+        {
+            const auto details = RestfulApiChannelMapper::parseChannels(response.body);
+            if (details.size() == 1 && details.front().id == state.channelId)
+                state.nativeChannel = details.front();
+        }
+    }
+    catch (...)
+    {
+        // Preserve the actual native ID even if its optional detail read
+        // fails; projection may still find it in the latest owner snapshot.
+    }
+    return state;
 }

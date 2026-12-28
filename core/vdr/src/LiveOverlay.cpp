@@ -92,7 +92,8 @@ LiveOverlaySnapshot LiveOverlayService::getSnapshot(
         snapshot.message = "live channel source is unavailable";
         return snapshot;
     }
-    return completeSnapshot(std::move(snapshot), provider->getState());
+    return completeSnapshot(std::move(snapshot), provider->getStateForSnapshot(
+        snapshotReadService_.getChannelsForBackend(backendId)));
 }
 
 LiveOverlaySnapshot LiveOverlayService::prepareSnapshot(
@@ -159,8 +160,15 @@ LiveOverlaySnapshot LiveOverlayService::completeSnapshot(
         return snapshot;
     }
 
-    const auto channel = snapshotReadService_.getChannelForBackend(
+    auto channel = snapshotReadService_.getChannelForBackend(
         backendId, state.channelId);
+    // A native detail response is a read-only overlay observation, not an
+    // update of the cached inventory. Never substitute by name or number.
+    if (!channel && state.nativeChannel &&
+        state.nativeChannel->id == state.channelId)
+    {
+        channel = state.nativeChannel;
+    }
 
     if (!channel)
     {

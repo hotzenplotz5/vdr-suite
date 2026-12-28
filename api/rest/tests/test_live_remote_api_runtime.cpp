@@ -1,11 +1,40 @@
 #include "BackendRegistry.h"
 #include "LiveRemoteApiRuntime.h"
 #include "MockHttpClient.h"
+#include "RestfulApiLiveChannelStateProvider.h"
 #include "SnapshotAccessService.h"
 #include "SnapshotCache.h"
 
 #include <cassert>
 #include <iostream>
+
+class LiveChannelHttpClient : public IHttpClient
+{
+public:
+    std::string info = R"({"devices":[{"channel":"not-live"}],"channel":"C-2"})";
+    std::string details = R"({"channels":[{"channel_id":"C-2","number":7,"name":"WDR HD"}]})";
+    int detailsStatus = 200;
+    mutable std::vector<std::string> urls;
+
+    HttpResponse execute(const HttpRequest& request) const override
+    {
+        assert(request.method == "GET");
+        urls.push_back(request.url);
+        HttpResponse result;
+        if (request.url == "/info.json")
+        {
+            result.statusCode = 200;
+            result.body = info;
+        }
+        else
+        {
+            assert(request.url == "/channels/C-2.json");
+            result.statusCode = detailsStatus;
+            result.body = details;
+        }
+        return result;
+    }
+};
 
 int main()
 {
@@ -101,6 +130,53 @@ int main()
     assert(changed->body.find("\"id\":\"C-1\"") == std::string::npos);
     assert(registryService.updateBackendCapabilities("default", node.capabilities));
     std::cout << "LIVE_OVERLAY_DEFERRED_PROVIDER_OWNER_PROJECTION=PASS" << std::endl;
+
+    // The native ID may be ahead of the Suite channel inventory.
+    LiveChannelHttpClient liveHttp;
+    runtime.registerRestfulApiBackend("default", liveHttp);
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default", apiResponse));
+    assert(apiResponse.statusCode == 200);
+    assert(apiResponse.body.find("\"id\":\"C-2\"") != std::string::npos);
+    assert(apiResponse.body.find("WDR HD") != std::string::npos);
+    assert((liveHttp.urls == std::vector<std::string>{"/info.json", "/channels/C-2.json"}));
+    assert(!readService.getChannelForBackend("default", "C-2"));
+
+    // The same lookup runs in the deferred provider worker. Neither HTTP
+    // request runs while the serial owner is preparing the projection.
+    liveHttp.urls.clear();
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default",
+        apiResponse, schedule, &deferred));
+    assert(liveHttp.urls.empty());
+    acquisition();
+    const auto nativeCompleted = deferred(false);
+    assert(nativeCompleted && nativeCompleted->body.find("WDR HD") != std::string::npos);
+    assert(liveHttp.urls.size() == 2);
+
+    // Normal channel switches continue to use a single info request.
+    liveHttp.urls.clear();
+    liveHttp.info = R"({"channel":"C-1"})";
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default", apiResponse));
+    assert(apiResponse.body.find("Das Erste HD") != std::string::npos);
+    assert((liveHttp.urls == std::vector<std::string>{"/info.json"}));
+
+    // A replay/nested channel is not a live-channel observation.
+    liveHttp.urls.clear();
+    liveHttp.info = R"({"video":{"channel":"C-1"},"devices":[{"channel":"C-2"}]})";
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default", apiResponse));
+    assert(apiResponse.body.find("contains no live channel") != std::string::npos);
+    assert((liveHttp.urls == std::vector<std::string>{"/info.json"}));
+
+    // A wrong detail ID or an unavailable detail must never invent a channel.
+    liveHttp.info = R"({"channel":"C-2"})";
+    liveHttp.details = R"({"channels":[{"channel_id":"C-1","number":7,"name":"Wrong channel"}]})";
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default", apiResponse));
+    assert(apiResponse.body.find("live channel is not present") != std::string::npos);
+    assert(apiResponse.body.find("Wrong channel") == std::string::npos);
+    liveHttp.detailsStatus = 403;
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default", apiResponse));
+    assert(apiResponse.body.find("live channel is not present") != std::string::npos);
+    assert(RestfulApiLiveChannelStateProvider::parseChannelId(
+        R"({"title":"escaped \"channel\" text","channel":42})").empty());
 
     handled = runtime.tryHandleGet("/api/vdr/channels", apiResponse);
     assert(!handled);

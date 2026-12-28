@@ -3,11 +3,13 @@
 #include "BackendRegistryService.h"
 #include "SnapshotCacheService.h"
 #include "VdrEvent.h"
+#include "VdrChannel.h"
 #include "VdrSnapshotReadService.h"
 
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,7 @@ struct LiveChannelState
     bool available = false;
     std::string channelId;
     std::string message;
+    std::optional<VdrChannel> nativeChannel = std::nullopt;
 };
 
 class ILiveChannelStateProvider
@@ -23,6 +26,10 @@ class ILiveChannelStateProvider
 public:
     virtual ~ILiveChannelStateProvider() = default;
     virtual LiveChannelState getState() const = 0;
+    // The caller supplies an immutable, backend-scoped channel inventory.
+    // Providers may resolve missing native details off the serial owner.
+    virtual LiveChannelState getStateForSnapshot(
+        const std::vector<VdrChannel>&) const { return getState(); }
 };
 
 class LiveChannelStateProviderRegistry
