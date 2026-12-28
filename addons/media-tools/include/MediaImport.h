@@ -110,7 +110,11 @@ inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
     {134, "ffmpeg_audio_channel_layout", "ffmpeg_audio_channel_layout"},
     {135, "ffmpeg_encoder_open_failed", "ffmpeg_encoder_open_failed"},
     {136, "ffmpeg_mux_header_failed", "ffmpeg_mux_header_failed"},
-    {137, "ffmpeg_invalid_data", "ffmpeg_invalid_data"}
+    {137, "ffmpeg_invalid_data", "ffmpeg_invalid_data"},
+    {138, "backend import lock permission denied", "import_lock_permission_denied"},
+    {139, "backend import lock read-only filesystem", "import_lock_read_only"},
+    {140, "cannot open backend import lock", "import_lock_open_failed"},
+    {141, "cannot acquire backend import lock", "import_lock_acquire_failed"}
 };
 inline bool historicalImportPreflightExitCode(int code) {
     return code >= 121 && code <= 126;

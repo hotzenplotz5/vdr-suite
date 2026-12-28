@@ -76,7 +76,46 @@ verwertbares neues Journal.
 erfasst jetzt beide Worker-Journalformate, sichtbare frühere Systemstarts,
 Komponentenversionen, FFmpeg-Fähigkeiten und die lesenden Agent-/ACL-/Marker-
 Prüfungen. Kein Testimport, keine Rechteänderung oder automatische Freigabe.
-REAL-MLD-Ausgabe steht aus; Core-Zustand bleibt separat zu prüfen.
+**REAL-MLD (Emma53, 28.12., V5 und Paketdiagnose V3):** Paketstand
+`d1195cb0b9` (31 Commits nach skippys bestätigtem Stand `341c6d7b7`),
+laufender und installierter Agent bytegleich; sieben Media-Tools-Payloads,
+Handlerhash und Manifestpaar MATCH, Paket-Lock-Metadaten OK. Das ist
+Paketkonsistenz, keine unabhängige Build-Provenienz. Laufender VDR fsuid/fsgid
+0:0, Agent 990:987, drei Quell-/Zielpaare mit DAC rwx, Modus 0777 und
+fehlender POSIX-ACL-Unterstützung; .update root:root 0644 nicht beschreibbar.
+Keine Stages auf der obersten Zielebene, keine sichtbaren Worker-Fehler im
+begrenzten Journal. FFmpeg/FFprobe 8.0.1 in der Diagnoseshell, MPEG-TS,
+AAC, libx264 und H.264-BSF gelistet. Kein Nachweis der konkreten
+Abbruchphase, des Agent-FFmpeg-Aufrufs oder der Abwesenheit aller Dubletten.
+Der jüngere UI-Fix `2c8a107` war noch nicht in diesem Paketstand.
+
+**Gezielte Regression (28.12.):** Die echten Worker-Pfade mit 0777-Zielen,
+restriktiver Umask, unprivilegiertem Zugriff, simuliertem EOPNOTSUPP für
+ACL/renameat2 und tatsächlich verweigertem Schreibzugriff auf .update
+veröffentlichen vollständig; Marker und Quelle unverändert, keine Stages.
+Der Root-Owner/UID-Wechsel wird zusätzlich von derselben Fixture auf einem
+geeigneten Root-Testhost abgedeckt; lokal nur die nicht-root-eigene,
+schreibgeschützte Marker-Variante ausgeführt. C++-Importer 69 Prüffälle PASS
+(Default-ACL-Test auf lokalem FS übersprungen). Echter FFmpeg 7.1.6:
+Remux, Codec-Fallback, Untertitel, Shrink PASS, Index simuliert.
+FFmpeg 8.0.1 / echter MLD-VDR-Index bleiben NOT_VERIFIED.
+Der Agent nutzt bereits unabhängiges natives UPDR (wenn SVDRP konfiguriert)
+und Core verlangt Recording-Readback; keine Änderung an .update nötig.
+
+Konkrete Diagnosefehler korrigiert: Ein nicht zu öffnender per-Aufnahmewurzel-
+Lock (.vdr-suite-media-import.lock, nicht der Paket-Lock) wurde fälschlich
+als konkurrierender Auftrag gemeldet; jetzt getrennte feste Gründe für
+Zugriff, read-only, open und flock, ohne Sperren zu verändern. Test weist
+echten verweigerten open vor FFmpeg/Index, tatsächlichen flock-Konflikt
+und anschließende Veröffentlichung bei freiem Lock nach. Der normale
+historische Retry-Vorbehalt bleibt unverändert. V5 zeigt zusätzlich diesen
+Lock lesend im Agent-Kontext, ohne ihn zu öffnen oder zu erwerben.
+Optimierter Worker (-O2): exakte Literal-Suche MEDIA_IMPORT_STAGE= NOT_FOUND,
+trotz nachgewiesener Ausgabe MEDIA_IMPORT_STAGE=start und Exit 138 beim
+Testimport mit absichtlich nicht beschreibbarem Fixture-Lock. Somit ist
+Helmuts fehlender Binary-Marker kein Nachweis eines alten Workers.
+Web-Komposition und V5-Fixture PASS; tatsächlicher Stargate-Abbruch bleibt
+ungeklärt, keine pauschale Neuinstallation oder Rechteänderung.
 
 REAL-MLD/yaVDR für diese Änderungen: **NOT_VERIFIED**. Kodi/Plex bieten
 Bibliotheksimport, aber deren spezifische VDR-Import-/Recovery-Fehleranzeige

@@ -266,6 +266,17 @@ for i, (src, dst) in enumerate(pairs[:32], 1):
               f"gid={info.st_gid} writable={os.access(marker, os.W_OK)} symlink={stat.S_ISLNK(info.st_mode)}")
     except OSError as e:
         print(f"UPDATE_MARKER_{i}: ERRNO_{e.errno}")
+    # Distinct from the agent's package-global rectools.import-running.lock.
+    # Do not open or acquire it: the actual worker owns that operation.
+    lock = os.path.join(dst, ".vdr-suite-media-import.lock")
+    try:
+        info = os.lstat(lock)
+        regular = stat.S_ISREG(info.st_mode)
+        access = os.access(lock, os.R_OK | os.W_OK) if regular else False
+        print(f"RECORDING_IMPORT_LOCK_{i}: mode={stat.S_IMODE(info.st_mode):04o} "
+              f"uid={info.st_uid} gid={info.st_gid} regular={regular} rw_access={access}")
+    except OSError as e:
+        print(f"RECORDING_IMPORT_LOCK_{i}: ERRNO_{e.errno}")
     try:
         with os.scandir(dst) as entries:
             count = 0
@@ -375,5 +386,6 @@ else
   echo 'DAEMON_LOGS: NOT_AVAILABLE'
 fi
 
+echo 'Binary marker absence is not proof of missing code (compiler optimization may split literals).'
 echo 'Journal counts cover only visible bounded entries; no entries does not establish no failures.'
 printf '%s\n' '=== END OF READ-ONLY DIAG ==='

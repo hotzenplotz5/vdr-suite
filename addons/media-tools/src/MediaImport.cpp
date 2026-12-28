@@ -1817,8 +1817,22 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     // backend worker; no stale-PID guessing or global /tmp 0777 job directory.
     const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
     FdGuard lock(::open(lockName.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600));
-    require(lock.fd >= 0 && ::flock(lock.fd, LOCK_EX | LOCK_NB) == 0,
-            historical ? "historical retry lock unavailable" : "another import owns the backend lock");
+    if (lock.fd < 0) {
+        const int error = errno;
+        if (historical) throw std::runtime_error("historical retry lock unavailable");
+        if (error == EACCES || error == EPERM)
+            throw std::runtime_error("backend import lock permission denied");
+        if (error == EROFS)
+            throw std::runtime_error("backend import lock read-only filesystem");
+        throw std::runtime_error("cannot open backend import lock");
+    }
+    if (::flock(lock.fd, LOCK_EX | LOCK_NB) != 0) {
+        const int error = errno;
+        if (historical) throw std::runtime_error("historical retry lock unavailable");
+        if (error == EWOULDBLOCK || error == EAGAIN)
+            throw std::runtime_error("another import owns the backend lock");
+        throw std::runtime_error("cannot acquire backend import lock");
+    }
     // A changed archive does not prevent an otherwise authorized import;
     // it invalidates only the optional proof about this execution.
     if (archiveIdentity &&

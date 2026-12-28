@@ -637,7 +637,7 @@ void testPrePublicationArchiveEvidence()
     const BackendAgentCommandClientContext context{
         "agt_client", "secret-material-at-least-thirty-two-bytes",
         "default", "agi_current", 8};
-    for (const std::string failure : {"worker_failed", "ffmpeg_failed", "index_missing_or_empty", "ffmpeg_permission_denied"}) {
+    for (const std::string failure : {"worker_failed", "ffmpeg_failed", "index_missing_or_empty", "ffmpeg_permission_denied", "import_lock_permission_denied", "import_lock_read_only", "import_lock_open_failed", "import_lock_acquire_failed"}) {
         const bool proven = failure != "worker_failed";
         std::remove(path.c_str());
         DeleteOutcomeExecutor executor;

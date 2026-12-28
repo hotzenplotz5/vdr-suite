@@ -13,6 +13,8 @@
 #include <cstdlib>
 #include <ctime>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <grp.h>
 #include <sys/xattr.h>
 #include <linux/posix_acl_xattr.h>
 #include <linux/posix_acl.h>
@@ -282,8 +284,115 @@ void exercisePromotionFallback(int nativeError) {
         assert(entry.path().filename().string().find(".vdr-suite-import-") != 0);
 }
 
+// Emma53: writable native roots, ACL unsupported, marker not writable.
+// Use real DAC for the marker; on a root runner also use a different worker
+// UID/GID. On an unprivileged runner a 0444 marker models the same denied
+// open, without claiming that the root-owned 0644 case was executed.
+void exerciseMldPublicationAndLock() {
+    Fixture f;
+    const auto marker = f.video / ".update";
+    const auto lock = f.video / ".vdr-suite-media-import.lock";
+    std::ofstream(marker) << "native marker";
+    std::ofstream(lock) << "";
+    const bool root = ::geteuid() == 0;
+    assert(::chmod(f.base.c_str(), 0755) == 0);
+    assert(::chmod(f.input.c_str(), 0777) == 0);
+    assert(::chmod(f.video.c_str(), 0777) == 0);
+    assert(::chmod(f.source.c_str(), 0644) == 0);
+    assert(::chmod(marker.c_str(), root ? 0644 : 0444) == 0);
+    assert(::chmod(lock.c_str(), root ? 0600 : 0400) == 0);
+    const auto markerTime = fs::last_write_time(marker);
+
+    auto childTest = [&](bool deniedLock) {
+        const pid_t child = ::fork();
+        assert(child >= 0);
+        if (child == 0) {
+            if (root && (::setgroups(0, nullptr) != 0 ||
+                         ::setgid(65534) != 0 || ::setuid(65534) != 0))
+                ::_exit(77);
+            assert(::access(f.video.c_str(), W_OK | X_OK) == 0);
+            assert(::access(marker.c_str(), W_OK) != 0);
+            assert(::geteuid() != 0);
+            // Force real production ACL and rename fallback paths; all
+            // other filesystem operations run on the disposable fixture.
+            struct sock_filter filter[] = {
+                BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+                BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_fgetxattr, 3, 0),
+                BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_fremovexattr, 2, 0),
+                BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_renameat2, 1, 0),
+                BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+                BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EOPNOTSUPP)
+            };
+            struct sock_fprog prog = {
+                static_cast<unsigned short>(sizeof(filter) / sizeof(filter[0])), filter};
+            assert(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0);
+            assert(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) == 0);
+            ::umask(0077);
+            FakeProcess runner;
+            const auto plan = inspectImport(f.request());
+            assert(inspectImportCapacity(plan).writable); // green preview
+            if (deniedLock) {
+                bool diagnosed = false;
+                try {
+                    (void)executeRemuxImport(plan, runner, [](const ImportPlan&) {});
+                } catch (const std::runtime_error& error) {
+                    const int code = importWorkerDiagnosticExitCode(error.what());
+                    diagnosed = code == 138 && std::string(importWorkerDiagnosticReason(code)) ==
+                        "import_lock_permission_denied";
+                }
+                assert(diagnosed && runner.remuxes == 0 && runner.indices == 0);
+            } else {
+                // Actually hold a competing lock with the worker's own UID.
+                const int fd = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+                assert(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0);
+                bool busy = false;
+                try {
+                    (void)executeRemuxImport(plan, runner, [](const ImportPlan&) {});
+                } catch (const std::runtime_error& error) {
+                    busy = importWorkerDiagnosticExitCode(error.what()) == 114;
+                }
+                assert(busy && runner.remuxes == 0);
+                assert(::close(fd) == 0);
+                const auto result = executeRemuxImport(plan, runner, [](const ImportPlan&) {});
+                assertPublishedPermissions(result, 0775, 0664);
+                assert(runner.remuxes == 1 && runner.indices == 1);
+                mustFail([&] { (void)inspectImport(f.request()); });
+            }
+            ::_exit(0);
+        }
+        int status = 0;
+        assert(::waitpid(child, &status, 0) == child && WIFEXITED(status));
+        return WEXITSTATUS(status);
+    };
+
+    const int first = childTest(true);
+    if (first == 77) {
+        std::cout << "MLD_ROOT_DAC_FIXTURE=SKIPPED_UID_SWITCH_UNAVAILABLE\n";
+        return;
+    }
+    assert(first == 0);
+    assert(!fs::exists(f.video / "Sample"));
+    assert(modeOf(lock) == (root ? 0600 : 0400));
+    // Fixture-only removal; never advise removal of the host's actual lock.
+    assert(fs::remove(lock));
+    assert(childTest(false) == 0);
+    assert(modeOf(marker) == (root ? 0644 : 0444));
+    assert(fs::last_write_time(marker) == markerTime);
+    std::string markerBytes;
+    std::ifstream(marker) >> markerBytes;
+    assert(markerBytes == "native");
+    assert(fs::is_regular_file(f.source));
+    assert(modeOf(f.video) == 0777);
+    for (const auto& entry : fs::directory_iterator(f.video))
+        assert(entry.path().filename().string().find(".vdr-suite-import-") != 0);
+    std::cout << "MLD_NO_ACL_MARKER_DENIED_AND_LOCK_DIAGNOSTICS=PASS "
+              << (root ? "ROOT_OWNED_MARKER" : "DENIED_OPEN_SURROGATE") << "\n";
+}
+
 int main() {
     int checks = 0;
+    exerciseMldPublicationAndLock();
+    ++checks;
     for (const mode_t mode : {0700, 0750, 0755, 0770, 0777}) {
         exercisePublicationPermissions(mode);
         ++checks;

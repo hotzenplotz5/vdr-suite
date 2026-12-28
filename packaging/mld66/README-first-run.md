@@ -110,14 +110,17 @@ die vorhandenen Accountability-/SQLite-Fehlerzähler. Optional mit Python 3
 und administrativem Zugriff: konfigurierte Quell- und Zielverzeichnisse
 im Mount-Namespace und unter der DAC-Identität des laufenden Agents,
 inklusive ACL-Metadaten, freiem Platz/Inodes, vorhandenem .update-Marker
-und Anzahl der Staging-Einträge auf der obersten Zielebene. Keine
+und Anzahl der Staging-Einträge auf der obersten Zielebene sowie Metadaten
+des separaten Aufnahme-Import-Locks im Ziel (kein Öffnen oder flock). Keine
 Medienpfade, Backend-ID, Dateinamen oder Rohjournale in der Ausgabe.
 Der Zugriffstest ist indikativ (keine echten Schreibtests, kein LSM-/Capability-
 Nachweis); FFmpeg-Listen stammen aus der Diagnoseshell. Der Staging-Zähler
 belegt weder vollständige Abwesenheit von Teilimporten noch Duplikatfreiheit.
 Ein gesperrter Core-Auftrag kann nur über den bestehenden Vorgangsstatus
 bzw. die nachfolgende Core-Diagnose aufgeklärt werden. Die Marker sind keine vollständige
-Quellstands- oder Integritätsprüfung. Bei unlesbaren Prozessdateien kann
+Quellstands- oder Integritätsprüfung; optimierte Builds können das
+Stage-Literal aufteilen, obwohl die Phasenmeldung korrekt ausgegeben wird
+(lokal mit -O2 und echter Worker-Ausgabe nachgewiesen). Bei unlesbaren Prozessdateien kann
 die Abfrage in der vorhandenen administrativen Shell wiederholt werden.
 Kein neuer Import, keine Dienstneustarts, keine ACL- oder Lock-Änderungen.
 Die Lock-Datei im Aufnahmeverzeichnis nicht manuell löschen.

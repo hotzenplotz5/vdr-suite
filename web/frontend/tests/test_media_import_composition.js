@@ -5226,6 +5226,11 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(findClass(mount, 'media-import-unresolved-technical-text').textContent.includes('FFmpeg meldet fehlende Zugriffsrechte'));
   assert(findClass(mount, 'media-import-unresolved-diagnostic').textContent.includes('FFmpeg meldet fehlende Zugriffsrechte'));
+  operationFailureCode = 'import_lock_permission_denied';
+  await findClass(mount, 'media-import-unresolved-check').listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-unresolved-diagnostic').textContent.includes('Import-Lock im Aufnahmeverzeichnis'));
+  assert.strictEqual(submits, beforeHistorical);
   operationFailureCode = undefined;
   const historicalPick = findClass(mount, 'media-import-source');
   historicalPick.value = SOURCE;

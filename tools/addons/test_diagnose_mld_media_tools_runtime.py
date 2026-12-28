@@ -21,6 +21,7 @@ class RuntimeDiagnosisTest(unittest.TestCase):
             marker = dst / ".update"
             marker.write_bytes(b"untouched")
             (dst / ".vdr-suite-import-test").mkdir()
+            (dst / ".vdr-suite-media-import.lock").write_bytes(b"")
             ledger = root / "ledger"
             ledger.write_text(f"private-backend\tprivate-profile\t{src}\t{dst}\t1\n")
 
@@ -73,7 +74,7 @@ EOF
                          "FFMPEG_H264_MP4TOANNEXB: LISTED",
                          "ACCESS_CONTEXT: AGENT_MOUNT_AND_DAC",
                          "CONFIGURED_SOURCE_TARGET_PAIRS: 1",
-                         "UPDATE_MARKER_1:", "ROOT_STAGING_1: 1"):
+                         "UPDATE_MARKER_1:", "RECORDING_IMPORT_LOCK_1:", "ROOT_STAGING_1: 1"):
                 self.assertIn(line, out)
             for private in ("private-backend", "private-profile", str(src), str(dst),
                             "private raw diagnostic", "op_bad", "private/raw-log"):
@@ -81,7 +82,7 @@ EOF
             self.assertEqual(marker.read_bytes(), b"untouched")
             self.assertEqual(marker.stat().st_mtime_ns, before.st_mtime_ns)
             self.assertEqual(sorted(x.name for x in dst.iterdir()),
-                             [".update", ".vdr-suite-import-test"])
+                             [".update", ".vdr-suite-import-test", ".vdr-suite-media-import.lock"])
             self.assertEqual(list(src.iterdir()), [])
 
 
