@@ -1696,8 +1696,10 @@
     }
     function showGuide(data,item,valid){
       if(!activation.desiredEnabled||typeof data.guide!=='string'||!Number.isSafeInteger(data.guideVersion))return;
-      const [interval,shift,pairs]=data.guide.split('|');
-      const hours=element(doc,'select'),minutes=element(doc,'input'),manual=element(doc,'textarea');
+      const [interval,shift,pairs,selectedBackend='server']=data.guide.split('|');
+      const hours=element(doc,'select'),minutes=element(doc,'input'),manual=element(doc,'textarea'),backend=element(doc,'select');
+      for(const [id,title] of [['server','Servervorgabe beibehalten'],['extepg','ExtEPG'],['epgd','epgd']])backend.appendChild(option(doc,id,title));
+      backend.value=selectedBackend;
       for(const h of ['0','6','12','24'])hours.appendChild(option(doc,h,h==='0'?'Aus':'Alle '+h+' Stunden'));
       hours.value=interval;
       minutes.type='number';minutes.min='-1440';minutes.max='1440';minutes.value=shift;
@@ -1714,13 +1716,15 @@
           new Set(lines.map(s=>s.split('=')[0])).size!==lines.length){
           feedback.textContent='Pro Zeile einen VDR-Sender genau einmal angeben, z. B. I-1-10001-1=One.de';return;
         }
-        const input=[hours.value,Number(minutes.value),lines.join(',')].join('|');
+        const values=[hours.value,Number(minutes.value),lines.join(',')];
+        if(backend.value!=='server'||selectedBackend!=='server')values.push(backend.value);
+        const input=values.join('|');
         busy=true;controls();
         try{
           await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:item.sourceId,
             expectedRevision:item.revision,name:item.name,kind:'guide',input,generation:item.generation,version:data.guideVersion});
           if(!valid())return;
-          opStatus.textContent='EPG-Einstellungen gespeichert. Der Server prüft sie beim nächsten geplanten Lauf.';
+          opStatus.textContent='EPG-Einstellungen gespeichert. Ein Backend-Wechsel wird erst bei ausdrücklich bestätigter Übergabe wirksam.';
           await readSelection(item,filters.open);
         }catch(_){if(valid())feedback.textContent='Speichern fehlgeschlagen. Zuordnung prüfen und Quelle neu laden.';}
         finally{busy=false;if(current())controls();}
@@ -1732,7 +1736,9 @@
         labels[code]+' · '+new Date(Number(stamp)*1000).toLocaleString('de-DE'):'Noch kein Ergebnis vom Serverauftrag.';
       const mappings=renderGuideMappings(item,manual,valid,data);
       guidePanel.replaceChildren(renderGuideBackend(item,valid),renderGuideProvider(data,item,valid,mappings.invalidate),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
-        element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
+        element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'EPG-Server für die nächste bestätigte Übergabe',backend),
+        element(doc,'p','Der bisher bestätigte Serverauftrag bleibt bis zur Freigabe erhalten. epgd benötigt die vom Administrator eingerichteten Zieldateien.'),
+        field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
         element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
         mappings.host,field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
       guide.hidden=false;

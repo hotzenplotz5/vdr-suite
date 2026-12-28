@@ -64,6 +64,12 @@ async function run(){
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},guide);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...guide});
   assert.throws(()=>api.saveIptvSource(options,{...guide,input:'http://private'}));
+  for(const backend of ['server','extepg','epgd']){
+    await api.saveIptvSource(options,{...guide,input:'6|0||'+backend});
+    assert.equal(JSON.parse(calls.at(-1).init.body).input,'6|0||'+backend);
+  }
+  assert.throws(()=>api.saveIptvSource(options,{...guide,input:'6|0||unknown'}));
+  assert.throws(()=>api.saveIptvSource(options,{...guide,input:'6|0||epgd|extepg'}));
   const provider={sourceId,expectedRevision:1,name:'Test',kind:'guide-provider',
     input:'https://guide.example/xml.gz?key=private',generation,providerVersion:'none'};
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},provider);

@@ -530,3 +530,30 @@ verified integration. MLD maintainers must decide the fragment path, the call si
 writing and the reload trigger. Without this hook MLD does not apply the rows and
 the Suite publishes no XML there; nothing in MLD has to be disabled. On other
 systems the map's administrator adds the fragment rows.
+
+
+## 15. Explicit desired backend versus approved publication (IPTV.6k)
+
+The existing revision/version-scoped `iptv_guide.settings` string accepts
+`hours|minutes|mappings|extepg` or `hours|minutes|mappings|epgd`. The
+existing three-field representation is the server default; an explicit
+`|server` resets to it. A three-field write from an older client retains a
+previous explicit choice for the same source revision. No table is added.
+
+An explicit desired backend selects the corresponding adapter for the next
+normal preview and `--publish`. The existing digest binds guide version and
+target parameters; choosing epgd does not supply or create files. The
+administrator must still give the configured `--epgd-xml`, `--epgd-map`
+and `--epgd-fragment` arguments. The ExtEPG port remains the existing
+operator-provided setting. Read-only mapping and epgd proposal modes stay
+independent of this choice; `--epgd-remove` remains scoped to its explicit
+target even if the desired backend has changed.
+
+Scheduled runs use the last approved checkpoint backend when an explicit
+choice is saved; they never switch simply because an administrator selected
+a different backend. The legacy server-default configuration retains its
+original CLI routing. Existing approval/scope/coverage and target membership
+checks still apply. The actual handoff remains an explicit preview/publish
+operation; changing preference does not itself write EPG, restart a service,
+or confirm import. MLD integration, configured service permissions and native
+import are NOT_VERIFIED.

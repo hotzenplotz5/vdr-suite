@@ -1244,6 +1244,31 @@ def main():
     return process(args, root, dbpath, state_path, now, publication_factory=publication_factory)
 
 
+def guide_configuration(config):
+    parts = config.split('|')
+    check(len(parts) in (3, 4))
+    hours, minutes, pairs = parts[:3]
+    preferred = parts[3] if len(parts) == 4 else 'server'
+    check(hours in ('0', '6', '12', '24') and preferred in ('server', 'extepg', 'epgd'))
+    return hours, minutes, pairs, preferred
+
+
+def guide_publication_factory(args, root, preferred, previous, server_factory):
+    # The stored choice selects the next explicit preview/publication, not an
+    # implicit migration of an already approved scheduled publication.
+    if preferred == 'server' or args.mapping_preview or args.epgd_preview:
+        return server_factory
+    target = previous.get('backend', 'extepg') if args.scheduled else preferred
+    check(target in ('extepg', 'epgd'))
+    if target == 'extepg':
+        return partial(ExtEpgPublication, args.port)
+    paths = (args.epgd_xml, args.epgd_map, args.epgd_fragment, args.epgd_foreign)
+    if not all(paths[:3]):
+        print('epgd gewählt: Bitte XMLTV-Ziel, Fragment und Channelmap durch den Server-Administrator einrichten.', file=sys.stderr)
+        raise ValueError('epgd target not configured')
+    return partial(EpgdPublication, paths, root, args.backend)
+
+
 def process(args, root, dbpath, state_path, now, interval=0, *, publication_factory):
     if args.scheduled:
         check(not args.map and args.minutes is None and not args.playlist)
@@ -1260,10 +1285,10 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
         check((rev, gen, version) == (args.expected_revision, args.expected_generation,
                                      args.expected_guide_version)
               and set(args.preview_native_id) <= channels.keys())
-    hours, minutes, pairs = config.split('|')
-    check(hours in ('0', '6', '12', '24'))
+    hours, minutes, pairs, preferred = guide_configuration(config)
     if args.scheduled and (hours == '0' or now < previous['checked'] + int(hours) * 3600):
         return 0
+    publication_factory = guide_publication_factory(args, root, preferred, previous if args.scheduled else {}, publication_factory)
     if not args.scheduled and not args.playlist and (root / f'{args.source}.{rev}.source').is_file():
         if guide_hint(private(root / f'{args.source}.{rev}.source', 64 << 20)[:65536]):
             print('XMLTV-Verweis in der Playlist erkannt.', file=sys.stderr)

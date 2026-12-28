@@ -115,5 +115,8 @@ No installed browser/provider/VDR acceptance claimed.
 The IPTV web settings show local ExtEPG/epgd discovery and the selected source's
 last private publication checkpoint when the EPG section opens. Detection,
 handoff and native import are separate; an observed service does not switch
-the existing server job. The explicit recheck is read-only. Actual backend
-selection still requires the owner-configured target and an approved handoff.
+the existing server job. The explicit recheck is read-only. The desired backend can be saved per source for the next approved handoff.
+The scheduler retains the last explicitly approved backend while the change
+is pending. For epgd the owner must still supply the target paths; switching
+requires the existing explicit CLI publication approval and, when leaving epgd,
+withdrawal. Server default restores the original CLI routing.

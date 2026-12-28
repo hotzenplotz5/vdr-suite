@@ -714,6 +714,17 @@ class GuideTest(unittest.TestCase):
             run(0, '--scheduled')
             self.assertIn('|unchanged|', status.read_text())
             self.assertEqual(len(requests), 1)
+            # A saved epgd choice is for the next explicit handoff. The already
+            # approved ExtEPG scheduled update stays valid without new paths.
+            db.executescript("UPDATE iptv_guide SET settings='6|0||epgd',version=2;")
+            due()
+            run(0, '--scheduled')
+            self.assertIn('|unchanged|', status.read_text())
+            self.assertEqual(len(requests), 1)
+            run(1)  # explicit preview needs configured epgd targets
+            db.executescript("UPDATE iptv_guide SET settings='6|0||extepg',version=3;")
+            self.assertIn('iptv-' + SOURCE,run(0).stdout)
+            db.executescript("UPDATE iptv_guide SET settings='6|0|',version=1;")
             guide.write_bytes(future.replace(b'News', b'Sport'))
             run(0, '--scheduled')
             self.assertEqual(len(requests), 1)

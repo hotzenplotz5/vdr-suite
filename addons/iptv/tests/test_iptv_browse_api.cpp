@@ -119,6 +119,16 @@ int main() {
     assert(!repo.saveGuide(active,1,"6|1441|"));
     assert(read("sources"+scope).body.find("6|-60|I-1-10001-1=One.de")!=std::string::npos);
     assert(repo.saveGuide(active,1,"0|0|"));
+    assert(!repo.saveGuide(active,2,"6|0||unknown"));
+    assert(!repo.saveGuide(active,2,"6|0||epgd|extepg"));
+    assert(!repo.saveGuide(active,2,"6|0|I-1-10001-1=One.de,|epgd"));
+    assert(repo.saveGuide(active,2,"6|0|I-1-10001-1=One.de|epgd"));
+    assert(repo.selection(active)->guide=="6|0|I-1-10001-1=One.de|epgd");
+    assert(!repo.saveGuide(active,2,"6|0||extepg")); // stale revision
+    assert(repo.saveGuide(active,3,"12|0|")); // legacy client preserves choice
+    assert(repo.selection(active)->guide=="12|0||epgd");
+    assert(repo.saveGuide(active,4,"12|0||server"));
+    assert(repo.selection(active)->guide=="12|0|");
     result=read("channels"+scope);
     assert(result.body.find("I-1-10001-1")!=std::string::npos);
     assert(result.body.find("nativeChannelId")==result.body.rfind("nativeChannelId"));

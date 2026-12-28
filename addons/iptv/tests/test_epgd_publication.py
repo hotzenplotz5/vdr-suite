@@ -472,9 +472,32 @@ class CliTest(unittest.TestCase):
             due()
             run(0, '--scheduled')
             self.assertIn('|unchanged|', (root / (ONE + '.guide-status')).read_text())
+            # Explicitly selecting ExtEPG prepares the next handoff but does not
+            # abandon the previously approved epgd update or bypass withdrawal.
+            db = sqlite3.connect(base / 'suite.db')
+            db.execute("UPDATE iptv_guide SET settings='6|0||extepg',version=2")
+            db.commit()
+            db.close()
+            due()
+            run(0, '--scheduled')
+            self.assertIn('|unchanged|', (root / (ONE + '.guide-status')).read_text())
+            ext = run(0)
+            self.assertIn('iptv-' + ONE + ':One.de', ext.stdout)
+            self.assertEqual(ext.stderr.split()[-1], run(0, files=False).stderr.split()[-1])
+            run(1, '--publish', ext.stderr.split()[-1])
+            self.assertEqual(json.loads(state.read_bytes())['backend'], 'epgd')
+            # Selecting epgd again consumes only explicit owner paths.
+            db = sqlite3.connect(base / 'suite.db')
+            db.execute("UPDATE iptv_guide SET settings='6|0||epgd',version=3")
+            db.commit()
+            db.close()
+            no_target = run(1, files=False)
+            self.assertIn('epgd gewählt', no_target.stderr)
+            self.assertEqual(json.loads(run(0, '--epgd-preview', files=False).stdout)['backend'], 'epgd')
+            run(1, '--publish', digest)  # old approval revoked by changed settings version
             # A changed guide offset changes the approved order.
             db = sqlite3.connect(base / 'suite.db')
-            db.execute("UPDATE iptv_guide SET settings='6|5|',version=2")
+            db.execute("UPDATE iptv_guide SET settings='6|5|',version=4")
             db.commit()
             db.close()
             run(1, '--publish', digest)

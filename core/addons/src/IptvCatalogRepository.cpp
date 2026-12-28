@@ -404,13 +404,17 @@ bool IptvCatalogRepository::saveGuide(const SourceMetadata& e,std::int64_t versi
     const auto first=settings.find('|'),second=settings.find('|',first+1);
     if(first==settings.npos||second==settings.npos)return false;
     const auto hours=settings.substr(0,first),minutes=settings.substr(first+1,second-first-1);
+    const auto third=settings.find('|',second+1);
+    const auto mapping=settings.substr(second+1,third==settings.npos?settings.npos:third-second-1);
+    const auto backend=third==settings.npos?std::string{}:settings.substr(third+1);
+    if(third!=settings.npos&&backend!="server"&&backend!="extepg"&&backend!="epgd")return false;
     if(minutes.empty())return false;
     if(hours!="0"&&hours!="6"&&hours!="12"&&hours!="24")return false;
     const auto digits=minutes.substr(minutes.front()=='-'?1:0);
     if(digits.empty()||digits.size()>4||digits.find_first_not_of("0123456789")!=digits.npos||
        (digits.size()==4&&digits>"1440"))return false;
     std::vector<std::string> ids;
-    std::istringstream pairs(settings.substr(second+1));
+    std::istringstream pairs(mapping);
     std::string pair;
     while(std::getline(pairs,pair,',')) {
         const auto id=pair.substr(0,11);
@@ -420,7 +424,7 @@ bool IptvCatalogRepository::saveGuide(const SourceMetadata& e,std::int64_t versi
            pair[12]=='.'||pair[12]=='-'||ids.size()>=256||std::find(ids.begin(),ids.end(),id)!=ids.end())return false;
         ids.push_back(id);
     }
-    if(settings.back()==',')return false;
+    if(!mapping.empty()&&mapping.back()==',')return false;
     auto lease=db_.acquireTransactionLease();
     Transaction tx(db_);
     if(!tx.active())return false;
@@ -435,11 +439,29 @@ bool IptvCatalogRepository::saveGuide(const SourceMetadata& e,std::int64_t versi
                bound.step()!=SQLITE_ROW||!bound.reset())return false;
         }
     }
+    // Older clients sending the three-field guide format keep the explicitly
+    // selected backend. Only a new client sending |server resets the choice.
+    std::string stored=backend=="server"?settings.substr(0,third):settings;
+    if(third==settings.npos) {
+        Statement existing(db_,"SELECT settings FROM iptv_guide WHERE backend_id=?1 AND source_id=?2 AND revision=?3");
+        if(!key(existing,e)||!existing.number(3,e.revision))return false;
+        const int row=existing.step();
+        if(row==SQLITE_ROW) {
+            const auto prior=existing.value(0);
+            const auto a=prior.find('|'),b=prior.find('|',a+1),c=prior.find('|',b+1);
+            if(a!=prior.npos&&b!=prior.npos&&c!=prior.npos) {
+                const auto old=prior.substr(c+1);
+                if(old!="server"&&old!="extepg"&&old!="epgd")return false;
+                if(old!="server")stored+='|'+old;
+            }
+        } else if(row!=SQLITE_DONE)return false;
+    }
+    if(stored.size()>32768)return false;
     Statement save(db_,"INSERT INTO iptv_guide(backend_id,source_id,revision,version,settings) "
         "SELECT ?1,?2,?3,?4+1,?5 WHERE ?4=COALESCE((SELECT version FROM iptv_guide "
         "WHERE backend_id=?1 AND source_id=?2 AND revision=?3),0) "
         "ON CONFLICT(backend_id,source_id) DO UPDATE SET revision=?3,version=?4+1,settings=?5");
-    return key(save,e)&&save.number(3,e.revision)&&save.number(4,version)&&save.text(5,settings)&&
+    return key(save,e)&&save.number(3,e.revision)&&save.number(4,version)&&save.text(5,stored)&&
            changed(db_,save)&&tx.commit();
 }
 bool IptvCatalogRepository::saveSelection(const SourceMetadata& e,std::int64_t version,
