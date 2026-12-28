@@ -387,3 +387,18 @@ SQLite execution of the native-only SQL scope/count/page with stale, foreign,
 unverified, VOD and invalid TID cases. Full C++ SQLite suite not run (SQLite
 development header unavailable); installed runtime, browser and real VDR
 NOT_VERIFIED.
+
+## IPTV.6d runtime guide helper staging and scoped preview — 28.12.2026
+
+PASS: 13 Python guide tests with actual disposable SQLite and loopback ExtEPG,
+including scoped mapping preview, unknown/duplicate native IDs, stale revision,
+generation and guide version, rejection before provider acquisition, and
+provider URL replacement during a simulated download (no output, publication
+or checkpoint). Two focused packaging profile tests PASS in an isolated reduced
+source tree using the actual staging recipes and all module metadata: exact
+optional package file inventory, helper mode/CLI help, optional package owner.
+The helper is staged as data at `share/vdr-suite/iptv/extepg.py`, invoked via
+Python, not activated or run automatically; existing daemon Python dependency
+is reused. Browser provider configuration and authorized asynchronous
+preview dispatch are not implemented in this slice. No installed daemon, real
+HTTPS provider, browser or VDR acceptance.

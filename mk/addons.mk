@@ -53,11 +53,12 @@ stage-weather-runtime:
 	$(MAKE) stage-addon MODULE=weather DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/weather.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/weather.js"
 
-# IPTV UI payload is optional. No provider install or automatic activation.
+# IPTV UI and local guide helper are optional. No provider install or automatic activation.
 .PHONY: stage-iptv-runtime
 stage-iptv-runtime:
 	$(MAKE) stage-addon MODULE=iptv DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/iptv.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/iptv.js"
+	$(INSTALL) -D -m 0644 addons/iptv/extepg.py "$(DESTDIR)$(PREFIX)/share/vdr-suite/iptv/extepg.py"
 
 # Build a standalone, explicitly nonfunctional Debian metadata scaffold package.
 # No install, dependency changes or daemon access; caller owns output directory.

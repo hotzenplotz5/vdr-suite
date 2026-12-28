@@ -2,6 +2,7 @@
 """No-root contracts for independent SuiteBridge packaging and build-artifact ignores."""
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -325,6 +326,13 @@ class PackagingProfileTests(unittest.TestCase):
             }
             expected["usr/share/vdr-suite/web/frontend/modules/iptv.js"] = (
                 ROOT / "web/frontend/modules/iptv.js")
+            helper = "usr/share/vdr-suite/iptv/extepg.py"
+            expected[helper] = ROOT / "addons/iptv/extepg.py"
+            self.assertEqual(files[helper].stat().st_mode & 0o777, 0o644)
+            help_result = subprocess.run(
+                [sys.executable, "-I", "-B", str(files[helper]), "--help"],
+                check=True, capture_output=True, text=True)
+            self.assertIn("--mapping-preview", help_result.stdout)
             self.assertEqual(set(files), set(expected))
             for rel, source in expected.items():
                 self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)

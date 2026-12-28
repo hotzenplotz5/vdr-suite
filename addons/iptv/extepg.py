@@ -223,6 +223,10 @@ def mapping_preview(data, channels, overrides, shift, catalog):
 LIMIT = 64 << 20
 
 
+def provider_url(root, source, revision):
+    return private(root / f'{source}.{revision}.guide-url', 8192).decode('ascii').rstrip('\r\n')
+
+
 def provider_request(url):
     check(url.isascii() and all(32 < ord(c) < 127 for c in url))
     parsed = urllib.parse.urlsplit(url)
@@ -697,7 +701,20 @@ def main():
                         help='Read-only epgd proposal; never publishes or changes backend')
     action.add_argument('--scheduled', action='store_true',
                         help='Run one due update after an approved initial publish')
+    parser.add_argument('--expected-revision', type=int)
+    parser.add_argument('--expected-generation')
+    parser.add_argument('--expected-guide-version', type=int)
+    parser.add_argument('--preview-native-id', action='append', default=[],
+                        help='Limit mapping preview to requested current native IDs (max 100)')
     args = parser.parse_args()
+    expected = (args.expected_revision, args.expected_generation, args.expected_guide_version)
+    if any(v is not None for v in expected) or args.preview_native_id:
+        check(args.mapping_preview and all(v is not None for v in expected)
+              and args.expected_revision > 0 and args.expected_guide_version >= 0
+              and re.fullmatch('[a-f0-9]{32}', args.expected_generation)
+              and len(args.preview_native_id) <= 100
+              and len(set(args.preview_native_id)) == len(args.preview_native_id)
+              and all(re.fullmatch('I-1-[0-9]{5}-1', native) for native in args.preview_native_id))
     check(1 <= args.port <= 65535 and args.provider == (args.xmltv is None))
     publication_factory = partial(ExtEpgPublication, args.port)
     dbpath = args.database.resolve(strict=True)
@@ -750,6 +767,10 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
     initial = snapshot(dbpath, root, args, catalog)
     channels, gen, rev, config, version, activation = initial
     args.revision = rev
+    if args.expected_revision is not None:
+        check((rev, gen, version) == (args.expected_revision, args.expected_generation,
+                                     args.expected_guide_version)
+              and set(args.preview_native_id) <= channels.keys())
     hours, minutes, pairs = config.split('|')
     check(hours in ('0', '6', '12', '24'))
     if args.scheduled and (hours == '0' or now < previous['checked'] + int(hours) * 3600):
@@ -768,7 +789,7 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
     offset = int(minutes) if args.minutes is None else args.minutes
     provider = ''
     if args.provider:
-        url = private(root / f'{args.source}.{rev}.guide-url', 8192).decode('ascii').rstrip('\r\n')
+        url = provider_url(root, args.source, rev)
         provider = hashlib.sha256(url.encode()).hexdigest()
         if args.scheduled:
             check(previous.get('provider') == provider)
@@ -776,11 +797,21 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
     else:
         with args.xmltv.open('rb') as guide:
             data = decode_guide(guide.read(LIMIT + 1))
+    def check_provider():
+        # A revision-scoped provider definition may be replaced during acquisition.
+        # Never label old-provider evidence as current. Keep the URL out of output.
+        if args.provider:
+            check(provider_url(root, args.source, rev) == url)
+
     if args.mapping_preview:
         rows = mapping_preview(data, channels, overrides, offset, catalog)
+        if args.preview_native_id:
+            requested = set(args.preview_native_id)
+            rows = [row for row in rows if row['nativeId'] in requested]
         latest_catalog = {}
         # Do not present a stale provider result as current after concurrent edits.
         check(snapshot(dbpath, root, args, latest_catalog) == initial and latest_catalog == catalog)
+        check_provider()
         print(json.dumps(dict(source=args.source, generation=gen, revision=rev,
                               guideVersion=version, provider='https' if args.provider else 'file',
                               rows=rows), ensure_ascii=True, separators=(',', ':')))
@@ -797,6 +828,7 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
         projected, fragment = (project_epgd(args.backend, args.source, mapping, body, merge)
                                if mapping else (b'', ''))
         check(snapshot(dbpath, root, args) == initial)
+        check_provider()
         print(json.dumps(dict(source=args.source, generation=gen, revision=rev,
                               guideVersion=version, backend='epgd',
                               complete=bool(mapping) and len(mapping) == len(channels),
@@ -817,12 +849,14 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
             check(preserves(previous['coverage'], state['coverage'], now))
             if previous['content'] == state['content']:
                 check(snapshot(dbpath, root, args) == initial)
+                check_provider()
                 save_state(state_path, state)
                 args.status = 'unchanged'
                 return 0
         else:
             check(args.publish == digest)
         check(snapshot(dbpath, root, args) == initial)
+        check_provider()
         save_state(state_path, {'pending': True})
         args.status = 'pending'
         save_state(root / (args.source + '.guide-status'), f'{rev}|pending|{now}')

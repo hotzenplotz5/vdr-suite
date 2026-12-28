@@ -365,3 +365,20 @@ Do not treat proposal hashes as approval or evidence of installed epgd
 support. Same for retained DST fixture. No UI, native DVB administration,
 backend switch or real import is claimed. Real MLD/yaVDR/VDR remains
 NOT_VERIFIED.
+
+### Scoped preview runtime handoff (IPTV.6d)
+
+The optional IPTV runtime stages the existing helper at
+`share/vdr-suite/iptv/extepg.py` (under the configured install prefix). No job,
+service or provider is installed by this staging step. For a future authorized
+browser worker, the read-only `--mapping-preview` command now accepts
+`--expected-revision`, `--expected-generation` and
+`--expected-guide-version` as a complete scope, with up to 100 distinct
+`--preview-native-id` arguments. The helper validates the scope and requested
+native IDs before contacting a provider; after acquisition it checks the
+snapshot, catalog corrections and the private provider URL again. A replaced
+URL is rejected rather than returning evidence for the old provider. The
+existing unscoped CLI is retained for local administration. No provider URL,
+programme payload, or publication approval is emitted by mapping preview.
+The authorized asynchronous dispatch and private provider configuration in the
+browser remain open. No epgd live write/owner contract changes.

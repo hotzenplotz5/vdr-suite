@@ -60,3 +60,17 @@ XML digest. It does not publish, select a backend, edit channelmap, create
 state or signal epgd; no publication approval is emitted. Actual epgd
 owner integration and MLD/yaVDR acceptance remain open. See
 [EPGD-IMPORT-CONTRACT.md](EPGD-IMPORT-CONTRACT.md), section 11.
+
+### Scoped XMLTV mapping preview
+
+The optional IPTV runtime stages the existing guide helper under
+`share/vdr-suite/iptv/extepg.py` (relative to the install prefix).
+The local owner may invoke it via Python 3 with `--provider --mapping-preview`
+and the existing private per-revision HTTPS provider definition. A future
+authorized browser dispatch can pass `--expected-revision`,
+`--expected-generation`, `--expected-guide-version` together with up to 100
+repeated `--preview-native-id` values. Stale scope or unknown native IDs fail
+before acquisition; output contains only requested rows when IDs are supplied.
+This is read-only and does not publish or schedule updates. The browser
+provider configuration and dispatch remain open; the helper does not expose
+private provider URLs to the browser.

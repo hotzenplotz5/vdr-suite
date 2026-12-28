@@ -407,6 +407,37 @@ class GuideTest(unittest.TestCase):
             self.assertEqual(preview_json['rows'][0]['catalogState'], 'confirmed')
             self.assertFalse(requests)
             self.assertFalse((root / (SOURCE + '.guide-state')).exists())
+            scope = ('--expected-revision', '1', '--expected-generation', GEN,
+                     '--expected-guide-version', '1')
+            self.assertEqual(json.loads(run(0, '--mapping-preview', *scope,
+                                            '--preview-native-id', ID).stdout), preview_json)
+            # Two real native rows; scoped preview returns exactly the requested row.
+            another = b'http://provider/second\0Other.de'
+            original_locators = loc.read_bytes()
+            loc.write_bytes(struct.pack('<QQQQQQ', 0x31534C5054564956, 2,
+                                        48, len(data), 48 + len(data), len(another)) + data + another)
+            db.execute('INSERT INTO iptv_catalog_entries VALUES (?,?,?,?,?,?,?,?)',
+                       ('local', SOURCE, GEN, 'second', 1, 'live', 'Other', 'News'))
+            db.execute('INSERT INTO iptv_native_binding VALUES (?,?,?,?,?,?)',
+                       ('local', SOURCE, 'second', 1, 1, 10002))
+            db.commit()
+            self.assertEqual(len(json.loads(run(0, '--mapping-preview').stdout)['rows']), 2)
+            self.assertEqual(json.loads(run(0, '--mapping-preview', *scope,
+                                            '--preview-native-id', ID).stdout), preview_json)
+            db.execute("DELETE FROM iptv_catalog_entries WHERE entry_id='second'")
+            db.execute("DELETE FROM iptv_native_binding WHERE entry='second'")
+            db.commit()
+            loc.write_bytes(original_locators)
+            run(1, '--mapping-preview', *scope, '--preview-native-id', 'I-1-10002-1')
+            run(1, '--mapping-preview', *scope, '--preview-native-id', ID, '--preview-native-id', ID)
+            run(1, '--mapping-preview', '--expected-revision', '1')
+            run(1, '--mapping-preview', '--expected-revision', '2',
+                '--expected-generation', GEN, '--expected-guide-version', '1')
+            run(1, '--mapping-preview', '--expected-revision', '1',
+                '--expected-generation', 'f'*32, '--expected-guide-version', '1')
+            run(1, '--mapping-preview', '--expected-revision', '1',
+                '--expected-generation', GEN, '--expected-guide-version', '2')
+            run(1, '--preview-native-id', ID)
             guide.write_bytes(gzip.compress(future))
             self.assertEqual(json.loads(run(0, '--mapping-preview').stdout), preview_json)
             guide.write_bytes(future)
@@ -445,6 +476,30 @@ class GuideTest(unittest.TestCase):
                 self.assertEqual(provider_preview['rows'], preview_json['rows'])
                 self.assertFalse(send.called)
                 self.assertFalse((root / (SOURCE + '.guide-state')).exists())
+                # A stale caller must fail before contacting the provider.
+                argv.extend(['--expected-revision', '2', '--expected-generation', GEN,
+                             '--expected-guide-version', '1'])
+                before_fetch = fetch.call_count
+                with self.assertRaises(ValueError):
+                    extepg.main()
+                self.assertEqual(fetch.call_count, before_fetch)
+                del argv[-6:]
+                # Replace the private URL while acquiring data: no stale preview,
+                # output, publication or checkpoint must be returned.
+                original = provider.read_text()
+                def changed_provider(url):
+                    provider.write_text('https://example.org/changed?key=private')
+                    return future
+                out.seek(0)
+                out.truncate(0)
+                fetch.side_effect = changed_provider
+                with self.assertRaises(ValueError):
+                    extepg.main()
+                self.assertEqual(out.getvalue(), '')
+                self.assertFalse(send.called)
+                self.assertFalse((root / (SOURCE + '.guide-state')).exists())
+                provider.write_text(original)
+                fetch.side_effect = None
                 argv.pop()
                 out.seek(0)
                 out.truncate(0)
