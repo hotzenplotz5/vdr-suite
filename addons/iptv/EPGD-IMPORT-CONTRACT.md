@@ -515,21 +515,10 @@ previous backend remain until they expire; nothing is deleted there.
 The read-only owner inventory (section 13) and reconciliation primitives
 (section 12) are unchanged and are not used by this path.
 
-**Proposal for MLD (separate, not applied):**
-[`proposals/mld-channelmap-fragment.sh`](proposals/mld-channelmap-fragment.sh) is a
-filter for `epgd-channelmap-update`. The script stays the only writer and pipes
-its generated map through it, so first-N selection and manual rows are kept and
-Suite rows are added after them. Without a fragment the generated map is
-unchanged. Only Suite-shaped rows inside a complete block are ever removed;
-unterminated blocks and hand edits stay. Call site, from the section 4 findings:
-where the script writes its result by shell redirection, pipe that content
-through `suite_channelmap_fragment "$FRAGMENT"` into a temporary file and rename
-it over the map, before the script's default `epg-daemon` restart. The script
-text itself was not available for this candidate, so this is **not** an applied or
-verified integration. MLD maintainers must decide the fragment path, the call site, atomic
-writing and the reload trigger. Without this hook MLD does not apply the rows and
-the Suite publishes no XML there; nothing in MLD has to be disabled. On other
-systems the map's administrator adds the fragment rows.
+**Proposal for MLD (separate, not applied):** the initial final-only filter
+proposal has been superseded by the staged owner integration in section 16.
+Without owner integration Suite publishes no XML for rows absent from the map.
+On other systems the map administrator adds the fragment rows.
 
 
 ## 15. Explicit desired backend versus approved publication (IPTV.6k)
@@ -557,3 +546,56 @@ checks still apply. The actual handoff remains an explicit preview/publish
 operation; changing preference does not itself write EPG, restart a service,
 or confirm import. MLD integration, configured service permissions and native
 import are NOT_VERIFIED.
+
+## 16. Concrete optional MLD channelmap owner hook (IPTV.6j)
+
+The actual [MLD updater at 8b34d35c](https://gitlab.com/MLD-6/meta-mld/-/blob/8b34d35c017bf9de2493c409ead69b587b1ea56f/meta/recipes-multimedia/epg-daemon/files/epgd-channelmap-update.sh)
+was inspected on 28.12.2026 (file revision 15d94805). Its `apply_source`
+rewrites the merge priority of retained rows, deletes rows beyond the first
+ChannelmapCount and writes the map after each source. Appending a filter only
+at the end would therefore let the existing Suite rows participate in native
+selection. The concrete call site is before ChannelmapCount processing.
+
+- [MLD source patch](proposals/mld-channelmap-owner.patch) enables an optional
+  owner-only hook for an existing map. The original behavior is unchanged
+  without both explicit owner settings. Initial map creation stays native.
+- [Owner adapter](proposals/mld-channelmap-owner.py) calls the same native
+  updater against a private staged map via its existing CHANNELMAP_CONF
+  override, strips previous complete managed blocks first, invokes the
+  requested native source with --no-restart, then adds the validated snapshot
+  of the Suite fragment using the existing filter. Native/manual competing
+  mappings retain priority. Empty fragment withdraws managed rows; a missing
+  or malformed configured fragment leaves the existing map unchanged.
+- The owner serializes cooperating calls using the directory inode, checks
+  the existing map again before replacement, preserves owner/group/mode and
+  all readable extended attributes (including ACLs), fsyncs and atomically
+  replaces the map; ambiguous symlinks/hardlinks and metadata failures abort.
+  No changes to the live file's permissions, no new lock file, no recovery
+  journal or automatic replay. An external writer ignoring the owner lock
+  can still race the final comparison/rename; MLD must coordinate all writers.
+  A directory fsync failure after rename can mean the new bytes are already
+  visible; reread the map before a new explicit owner run.
+- Only the outer MLD updater retains its normal restart behavior and only on
+  successful adapter return. The Suite never runs this hook, writes the map,
+  touches hashes or sends signals. Existing native candidate acquisition
+  remains tolerant of source failures, as in the upstream script.
+
+For MLD maintainers: the source patch targets the pinned updater file above.
+It requires Python 3 and the two trusted owner files installed together
+(`mld-channelmap-owner.py` and `mld-channelmap-fragment.sh`) in a location not
+writable by the Suite/service or other unprivileged user. Configure
+`EPGD_SUITE_OWNER` as that absolute adapter path and
+`EPGD_SUITE_FRAGMENT` as the explicitly chosen fragment path in the owner's
+existing invocation environment; enable only after normal MLD map creation.
+The configured map directory and its parents must be under trusted owner
+control. No hardcoded production path, package/permission change, or Suite-side
+installation is proposed. Other MLD writers must use the same owner path.
+
+Validation: isolated native-style updater fixtures exercise pre/post filtering,
+manual conflicts, withdrawal, malformed/missing input, failed native
+processing, concurrent edit and file identity/metadata preservation. The
+patch call sites were matched to the upstream source; the full MLD package,
+actual service identities, xattr/ACL behavior on MLD, coordinated writers and
+native XMLTV reload/import/readback remain NOT_VERIFIED. The source patch is
+not installed or submitted upstream. A successful owner update is not evidence
+of epgd import. IPTV.6j remains partial.

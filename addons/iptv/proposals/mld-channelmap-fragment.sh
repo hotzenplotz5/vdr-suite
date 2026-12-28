@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # PROPOSAL for MLD's epgd-channelmap-update; not installed or called by VDR-Suite.
-# The script stays the only channelmap writer. It pipes its generated map
-# through this filter before writing it. Usage:
+# The script stays the only channelmap writer. The optional owner adapter
+# strips old managed rows before native processing and adds desired rows after it. Usage:
 #   suite_channelmap_fragment FRAGMENT < generated-map > final-map
 # Missing or unrecognised fragment: the map passes through unchanged.
 # Empty fragment: the Suite rows of a complete block are withdrawn.
@@ -20,9 +20,10 @@ suite_channelmap_fragment() {
             gsub(/[ \t\r]/, "", value)
             return split(value, out, ",")
         }
-        function suite_row(line) {
+        function suite_row(line,   parts) {
             sub(/\r$/, "", line)
-            return line ~ /^xmltv:s[a-z2-7]+:[0-3] = I-[0-9]+-[0-9]+-[0-9]+(,I-[0-9]+-[0-9]+-[0-9]+)*$/
+            split(line, parts, ":")
+            return length(parts[2]) == 10 && line ~ /^xmltv:s[a-z2-7]+:[0-3] = I-[0-9]+-[0-9]+-[0-9]+(,I-[0-9]+-[0-9]+-[0-9]+)*$/
         }
         function keep(line,   list, n, i) {
             print line

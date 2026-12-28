@@ -1,0 +1,50 @@
+--- a/meta/recipes-multimedia/epg-daemon/files/epgd-channelmap-update.sh
++++ b/meta/recipes-multimedia/epg-daemon/files/epgd-channelmap-update.sh
+@@ -54,6 +54,17 @@
+ 	echo "epgd-channelmap-update: $CHANNELS fehlt" >&2
+ 	exit 1
+ fi
++# Optional MLD-owner integration; both paths are supplied by the owner.
++if [ -n "${EPGD_SUITE_FRAGMENT:-}" ] && [ -n "${EPGD_SUITE_OWNER:-}" ] && [ -f "$CM" ]; then
++	python3 -I -B "$EPGD_SUITE_OWNER" "$0" "$CM" "$EPGD_SUITE_FRAGMENT" "$SOURCE" || exit 1
++	if [ "$RESTART" = 1 ]; then
++		systemctl restart epg-daemon 2>/dev/null || true
++	fi
++	exit 0
++fi
++
++# The staged child follows the native update path without restarting epgd.
++
+ # Kanalanzahl aus der epgd.conf lesen, Default 30.
+ MAX=30
+ if [ -f "$EPGD_CONF" ]; then
+@@ -81,6 +92,6 @@
+ MERGE_tvm=$(merge_of tvm 2)
+ MERGE_sngtv=$(merge_of sngtv 3)
+-work=$(mktemp -d)
++work=$(mktemp -d) || [ "${EPGD_SUITE_STAGED:-0}" != 1 ] || exit 1
+ trap 'rm -rf "$work"' EXIT INT TERM
+ # Ziel-Kanal-IDs der ersten MAX Kanäle, in Reihenfolge.
+ awk -v max="$MAX" '
+@@ -91,7 +102,7 @@
+ 		if (n > max) exit
+ 		nf = split($0, f, ":")
+ 		print f[4] "-" f[nf-2] "-" f[nf-1] "-" f[nf-3]
+-	}' "$CHANNELS" > "$work/desired"
++	}' "$CHANNELS" > "$work/desired" || [ "${EPGD_SUITE_STAGED:-0}" != 1 ] || exit 1
+ # Kandidaten-Zeilen je Quelle erzeugen (nur für fehlende Kanäle
+ # gebraucht, vorhandene Zeilen gewinnen immer).
+ make_candidates() {
+@@ -279,9 +290,9 @@
+ if [ "$do_vdr" = 1 ]; then
+-	awk '{ print "vdr:000:0:0 = " $0 }' "$work/desired" > "$work/cand.vdr"
+-	apply_source vdr
++	awk '{ print "vdr:000:0:0 = " $0 }' "$work/desired" > "$work/cand.vdr" || [ "${EPGD_SUITE_STAGED:-0}" != 1 ] || exit 1
++	apply_source vdr || [ "${EPGD_SUITE_STAGED:-0}" != 1 ] || exit 1
+ fi
+ for src in $sources; do
+ 	make_candidates "$src"
+-	apply_source "$src"
++	apply_source "$src" || [ "${EPGD_SUITE_STAGED:-0}" != 1 ] || exit 1
+ 	echo "epgd-channelmap-update: $src auf erste $MAX Kanäle gebracht"
+ done

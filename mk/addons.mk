@@ -1010,6 +1010,7 @@ test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match
 	python3 addons/iptv/tests/test_native_vdr.py "$(BUILD_DIR)/addons/test_native_import"
 	python3 -B addons/iptv/tests/test_extepg.py
 	python3 -B addons/iptv/tests/test_epgd_publication.py
+	python3 -B addons/iptv/tests/test_mld_channelmap_owner.py
 	python3 -B addons/iptv/tests/test_check_recording.py
 	node --check web/frontend/modules/iptv.js
 	node web/frontend/tests/test_iptv_mount.js
