@@ -637,11 +637,12 @@ void testPrePublicationArchiveEvidence()
     const BackendAgentCommandClientContext context{
         "agt_client", "secret-material-at-least-thirty-two-bytes",
         "default", "agi_current", 8};
-    for (const bool proven : {false, true}) {
+    for (const std::string failure : {"worker_failed", "ffmpeg_failed", "index_missing_or_empty", "ffmpeg_permission_denied"}) {
+        const bool proven = failure != "worker_failed";
         std::remove(path.c_str());
         DeleteOutcomeExecutor executor;
         executor.outcome = MediaImportAgentOutcome::unknown;
-        executor.failure = proven ? "ffmpeg_failed" : "worker_failed";
+        executor.failure = failure;
         executor.archiveEvidence = mediaImportFailureEvidence(
             mediaImportArchiveProof("fixture archive"),
             mediaImportSourceEvidence("/ci-only/media-in/Film.mp4", 17, 42, 2048, 100, 1234));

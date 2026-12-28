@@ -361,6 +361,12 @@ MediaImportAgentOutcome runPinned(
                     WIFEXITED(status) && WEXITSTATUS(status) == 81
                         ? "publication_uncertain" : "worker_failed";
                 const int exitStatus = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                // The worker already has a fixed, path-free exit vocabulary.
+                // Keep it instead of collapsing e.g. index/permission errors
+                // to worker_failed. Outcome and proof remain independent.
+                if (exitStatus != 81 && !historicalImportPreflightExitCode(exitStatus))
+                    if (const char* reason = importWorkerDiagnosticReason(exitStatus))
+                        failureCode = reason;
                 // Only a nonce-bound assertion by the pinned Worker on its
                 // normal pre-promotion exception is evidence. Raw stderr and
                 // an old Worker's numeric exit code alone are not.
@@ -405,6 +411,10 @@ MediaImportAgentOutcome runPinned(
                     }
                 }
                 const char* diagnostic = importWorkerDiagnosticReason(diagnosticExit);
+                // Only a nonce-bound post-publication receipt can refine 81.
+                // No archive failure evidence is generated for this phase.
+                if (exitStatus == 81 && diagnosticExit != 81 && diagnostic)
+                    failureCode = diagnostic;
                 if (backendAgentCommandValidAssignment(assignment)) {
                     std::fprintf(stderr,
                         "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s stage=%s detail=%s diagnostic_exit=%d\n",

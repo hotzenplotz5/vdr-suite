@@ -1074,7 +1074,8 @@ bool reconcileBackendAgentCommandState(
                 failure == "vdr_incompatible_video_profile" ||
                 failure == "invalid_media_encoding_settings" ||
                 failure == "source_removal_uncertain" ||
-                failure == "publication_uncertain";
+                failure == "publication_uncertain" ||
+                vdrsuite::mediatools::importWorkerDetailedFailure(failure);
             createResult(
                 state,
                 outcome == vdrsuite::mediatools::MediaImportAgentOutcome::submitted

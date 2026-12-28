@@ -626,9 +626,13 @@ void runRequired(ProcessRunner& runner, MediaTool tool,
                  const std::vector<std::string>& argv) {
     const auto result = runner.run(argv, false);
     if (result.exitCode == 0) return;
-    if (tool == MediaTool::ffmpeg)
+    if (tool == MediaTool::ffmpeg) {
+        if (!result.timedOut && result.output.rfind("ffmpeg_", 0) == 0 &&
+            importWorkerDetailedFailure(result.output))
+            throw std::runtime_error(result.output);
         throw std::runtime_error(result.timedOut
             ? "ffmpeg_timeout" : "ffmpeg_failed");
+    }
     if (tool == MediaTool::vdr)
         throw std::runtime_error("vdr_index_failed");
     throw std::runtime_error("external media command failed");
@@ -2079,13 +2083,18 @@ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
         packetProbe ? kMaxCapturedOutput : kMaxProcessOutput;
     require(!args.empty() && !args[0].empty() && args[0][0] == '/',
             "absolute external command required");
+    // Non-probe FFmpeg stderr previously went to /dev/null. Retain only
+    // fixed diagnostic categories from a bounded tail, never raw stderr.
+    const bool captureDiagnostic = !captureOutput &&
+        args[0] == executable(MediaTool::ffmpeg);
+    const bool capture = captureOutput || captureDiagnostic;
     int pipefd[2]{-1, -1};
-    if (captureOutput)
+    if (capture)
         require(::pipe2(pipefd, O_CLOEXEC | O_NONBLOCK) == 0,
                 "media command pipe failed");
     const pid_t pid = ::fork();
     if (pid < 0) {
-        if (captureOutput) { ::close(pipefd[0]); ::close(pipefd[1]); }
+        if (capture) { ::close(pipefd[0]); ::close(pipefd[1]); }
         throw std::runtime_error("fork failed");
     }
     if (pid == 0) {
@@ -2105,6 +2114,16 @@ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
         if (nullfd < 0) _exit(127);
         ::dup2(nullfd, STDIN_FILENO);
         ::dup2(nullfd, STDERR_FILENO);
+        if (captureDiagnostic) {
+            ::close(pipefd[0]);
+            // Only the reader is nonblocking; FFmpeg must not lose stderr
+            // merely because the bounded pipe is temporarily full.
+            const int flags = ::fcntl(pipefd[1], F_GETFL);
+            if (flags < 0 || ::fcntl(pipefd[1], F_SETFL, flags & ~O_NONBLOCK) < 0)
+                ::_exit(127);
+            ::dup2(pipefd[1], STDERR_FILENO);
+            ::close(pipefd[1]);
+        }
         if (captureOutput) {
             ::close(pipefd[0]);
             ::dup2(pipefd[1], STDOUT_FILENO);
@@ -2120,11 +2139,11 @@ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
         ::execv(argv[0], argv.data());
         _exit(127);
     }
-    if (captureOutput) ::close(pipefd[1]);
+    if (capture) ::close(pipefd[1]);
     ProcessResult result;
     int status = 0;
     bool exited = false;
-    bool eof = !captureOutput;
+    bool eof = !capture;
     bool failed = false;
     const auto limit = std::chrono::steady_clock::now() + maximum_;
     auto nextKeepAlive =
@@ -2145,12 +2164,16 @@ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
             if (waited == pid) exited = true;
             else if (waited < 0 && errno != EINTR) { failed = true; break; }
         }
-        if (captureOutput && !eof) {
+        if (capture && !eof) {
             std::array<char, 512> buffer{};
-            while (true) {
+            for (int round = 0; !captureDiagnostic || round < 256; ++round) {
                 const ssize_t count = ::read(pipefd[0], buffer.data(), buffer.size());
                 if (count > 0) {
-                    if (result.output.size() +
+                    if (captureDiagnostic) {
+                        result.output.append(buffer.data(), static_cast<std::size_t>(count));
+                        if (result.output.size() > 8192)
+                            result.output.erase(0, result.output.size() - 8192);
+                    } else if (result.output.size() +
                         static_cast<std::size_t>(count) <= captureLimit)
                         result.output.append(buffer.data(), static_cast<std::size_t>(count));
                     else failed = true;
@@ -2170,16 +2193,35 @@ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
         }
         if (exited && eof) break;
         struct pollfd readFd{
-            captureOutput && !eof ? pipefd[0] : -1, POLLIN, 0};
+            capture && !eof ? pipefd[0] : -1, POLLIN, 0};
         (void)::poll(&readFd, 1, 25);
     }
     if (!exited) {
         (void)::kill(pid, SIGKILL);
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     }
-    if (captureOutput) ::close(pipefd[0]);
+    if (capture) ::close(pipefd[0]);
     result.exitCode = !failed && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    if (failed) result.output = "external media command failed or timed out";
+    if (captureDiagnostic) {
+        std::string diagnostic;
+        if (!failed && result.exitCode != 0) {
+            static constexpr const char* known[][2] = {
+                {"No space left", "ffmpeg_no_space"},
+                {"Permission denied", "ffmpeg_permission_denied"},
+                {"Read-only file system", "ffmpeg_read_only"},
+                {"Input/output error", "ffmpeg_io_error"},
+                {"Unsupported channel layout", "ffmpeg_audio_channel_layout"},
+                {"Error while opening encoder", "ffmpeg_encoder_open_failed"},
+                {"Could not write header", "ffmpeg_mux_header_failed"},
+                {"Invalid data found", "ffmpeg_invalid_data"}};
+            for (const auto& entry : known)
+                if (result.output.find(entry[0]) != std::string::npos) {
+                    diagnostic = entry[1];
+                    break;
+                }
+        }
+        result.output = std::move(diagnostic);
+    } else if (failed) result.output = "external media command failed or timed out";
     return result;
 }
 

@@ -2455,7 +2455,9 @@ bool DaemonRuntime::initialize()
                         (found.operation.state ==
                             vdrsuite::operations::MutationOperationState::outcomeUnknown ||
                          found.operation.state ==
-                            vdrsuite::operations::MutationOperationState::failedBeforeDispatch))
+                            vdrsuite::operations::MutationOperationState::failedBeforeDispatch ||
+                         found.operation.state ==
+                            vdrsuite::operations::MutationOperationState::failedVerified))
                     {
                         const auto original =
                             backendAgentCommandRepository_->findAssignmentForOperation(
@@ -2499,7 +2501,8 @@ bool DaemonRuntime::initialize()
                                         "publication_uncertain"})
                                         if (code == allowed)
                                             result.operation.failureCode = code;
-                                    if (vdrsuite::mediatools::mediaImportHistoricalRefusalDiagnostic(code))
+                                    if (vdrsuite::mediatools::importWorkerDetailedFailure(code) ||
+                                        vdrsuite::mediatools::mediaImportHistoricalRefusalDiagnostic(code))
                                         result.operation.failureCode = code;
                                 }
                                 if (!result.operation.failureCode.empty())

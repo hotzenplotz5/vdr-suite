@@ -1,6 +1,6 @@
 # MT — Media Tools: Installation, Import und Aufnahmeaktionen
 
-**Stand 27.12.2026 – aktuelle Aufgaben, nicht Entwicklungstagebuch.** [Benutzeranleitung](README.md) · [Installation](README.install.md) · [Technische Nachweise](ROADMAP-HISTORY-202610-202611.md).
+**Stand 28.12.2026 – aktuelle Aufgaben, nicht Entwicklungstagebuch.** [Benutzeranleitung](README.md) · [Installation](README.install.md) · [Technische Nachweise](ROADMAP-HISTORY-202610-202611.md).
 
 ## PERM – distributionsübergreifende Medienrechte (11.12.2026)
 
@@ -29,6 +29,36 @@ Offene Nacharbeiten, keine neue Phase:
   **Source-Fix 27.12.:** Nur neue Titelordner und verifizierte Recording-Daten erhalten die native Zielordner-Policy vor der atomaren Veröffentlichung; die Agent-Umask und die private äußere Stage sowie interne Origin-Marker bleiben geschützt. Explizite Default-ACLs und setgid-Gruppen haben Vorrang; ohne Default-ACL werden vorhandene Zielordner-Sharingbits verwendet, ohne pauschale World-Write-Freigabe. Falls die Policy nicht angewendet werden kann, meldet der Worker einen Hinweis und behält den bisherigen Importpfad. Keine nachträgliche Änderung bestehender Dateien. Fokussierter C++-Importer-Test: 67 Prüffälle PASS, einschließlich tatsächlicher Default-ACL auf ACL-fähigem Testdateisystem und erzwungenem POSIX-Rename-Fallback. REAL-MLD/yaVDR für geänderte Rechte weiterhin NOT_VERIFIED.
 - **MT.UX – Aktivierungszustand:** Nach Speichern des Importordners verweist der Hinweis auf „Media Tools → Verzeichnis scannen“, auch wenn das Add-on nicht aktiviert ist. Meldung an den vorhandenen tatsächlichen Aktivierungszustand anpassen, bei deaktiviertem Add-on verständlich zur Aktivierung führen; keine neuen gesperrten Einstellungen oder Buttons. **Source-Fix 27.12.:** `web/frontend/settings-addons.js` verwendet nach dem erfolgreichen Quellen-POST den aktuellen, bereits geladenen Aktivierungsstatus desselben Backends. Deaktiviert: Hinweis auf „Aktivieren“; aktiviert, aber noch nicht betriebsbereit: Hinweis auf Statusprüfung; nur bei bestätigter Betriebsbereitschaft Scan-Hinweis. Kein zusätzlicher Request, keine automatische Aktivierung, Einrichtung weiterhin vor Aktivierung möglich. Regression `node web/frontend/tests/test_media_tools_admin_settings.js` PASS (Ersteinrichtung, deaktiviert, aktiviert/bereit, offline, Provider nicht verifiziert oder Freigabe veraltet). REAL-MLD UI-Abnahme offen.
 - **MT.UX – Einzel-/Mehrfachauswahl:** Titelklick öffnet Einzelansicht, Checkbox dient Mehrfachauswahl; explizite Prüfung ist gegenüber automatischer Prüfung beim Betreten unklar. Einzelaktion und Sammelaktion sofort erkennbar gestalten, Auswahlanzahl/Aktionsziel klar anzeigen, vorhandene Scan-/Check-Pipeline wiederverwenden. Keine redundante Prüfung und kein zweiter Workflow; Erstnutzer-Test mit einem und mehreren Filmen. Bestehende automatische Rechteprüfung bleibt erhalten. **Source-Fix 27.12.:** Titel öffnen Details und Einzelaktionen; Haken markieren getrennt Import- bzw. Dubletten-Löschauswahl. Ein ausgewählter Film öffnet dieselbe Vorschau, mehrere Filme werden mit konkreter Anzahl zur Importvorschau vorbereitet; „Alle sichtbaren Importfilme auswählen“ lässt sich ohne Änderung der Löschauswahl oder der geöffneten Details aufheben. Die automatische technische Prüfung bleibt aktiv; normaler autorisierter Core-Preview-GET verwendet die vorhandenen Ergebnisse (BackendAgentMediaImportCatalog::requestPreview), ohne erzwungenen neuen Check. Erfolgreiche Sammelvorschauen übernehmen die Ergebnisse auch in den Frontend-Cache, sodass die Hintergrundprüfung diese nicht erneut abfragt. Die bestehende erneute Verifikation bei Mutation, der unabhängige Dubletten-Nachweis, Encoding-Entscheidungen und separate Bestätigungen bleiben unverändert. `test_media_import_composition.js` PASS einschließlich Einzel-/Sammelauswahl, normalem Preview-GET, sichtbaren Prüfergebnissen und Auswahlaufhebung; Delete-Lock-, Movie-Resolver- und Source-Identity-Regression PASS. Reale Mobil-/Desktop-Erstnutzerabnahme offen.
+
+## MLD-Rückmeldung Emma53 – 28.12.2026
+
+Helmut meldet einen abgebrochenen Stargate-H.264-Import (Vorschau: Remux möglich,
+16,7 GiB freier Platz; Anzeige „Worker fehlgeschlagen“, Core `outcome_unknown`).
+Das am 28.12. gelieferte Journal enthält nur den aktuellen Start ab 09:37,
+einen kurzzeitigen Transportfehler und danach erfolgreiche Synchronisation.
+Der eigentliche Fehler, Zeitpunkt und installierte Worker-Vertrag sind damit
+nicht bewiesen. Skippys bestätigter MP4-Import bleibt gültig.
+
+| Aufgabe | Quellbefund und Stand | Noch nötige Abnahme |
+| --- | --- | --- |
+| Konkrete Import-/FFmpeg-Fehler | Worker-Exit-Tabelle wurde im Agent bereits fürs Journal ausgewertet, im Core aber häufig als `worker_failed` gespeichert. NativeProcessRunner verwarf FFmpeg-stderr. Jetzt feste, pfadfreie Ursachen aus begrenztem stderr-Tail und bestehender Worker-Tabelle über dieselbe actor-scoped Operation; kein Rohlog, keine neue API oder Polling. Fehlercode bleibt auch nach `failed_verified` lesbar. | Reale Fehler mit installiertem Agent, Worker und Core; ältere generische Receipts können nicht nachträglich präzisiert werden. |
+| Verifiziert fehlgeschlagen vs. ungewiss | Bestehende Nonce-/Archiv-/Quellbelege und frischer Aufnahme-Readback bleiben zwingend; detaillierter Fehler alleine ändert den Zustand nicht. Frontend zeigt Ursache und endgültige Wirkung getrennt. | Kontrollierter Vorveröffentlichungsfehler, späterer SSE-Readback und persistierte Detailanzeige. |
+| Sichere Wiederholung | Bestehender normaler neuer Import nach `failed_verified` bzw. ausschließlich explizite historische Wiederholung nach Core-Freigabe und Worker-Prüfung auf Archiv-/Quellenidentität, verbleibende Staging-Verzeichnisse und passende Aufnahmen. Neu erfasste Fehler nutzen dieselben Nachweis-/Retry-Pfade; kein automatischer Replay oder Löschen. | Emma53s alten Auftrag erst lesen, Zielarchiv/Teilimport/Dublette prüfen; keine Wiederholung ohne den vorhandenen Nachweis bzw. angebotenen kontrollierten Weg. |
+| FFmpeg auf MLD | H.264-Direktimport kopiert Video, prüft Audio separat und verwendet MPEG-TS, anschließend Dauer-/Codec-Readback und VDR-Index. Die tatsächliche MLD-Build-/Muxer-/Audio- und Worker-Version ist unbekannt. | FFmpeg/FFprobe-Version, MPEG-TS-Muxer, AAC/libx264 nur soweit benötigt, benötigte BSF und konkreten Index-Worker im effektiven Agent-Kontext prüfen. Kein pauschales Reencoding. |
+| ACL und VDR-Aktualisierungsmarker | `prepare_native_recording_namespace` verwendet vorhandenes DAC und meldet ACL_UNSUPPORTED/UNTRUSTED_PARENT getrennt. `notifyVdrRecordingsChanged` ist nach Veröffentlichung ein Hinweis, kein Import-Erfolgsbeleg; nativer UPDR und Aufnahme-Readback sind unabhängig. Bestehende ACL-/Umask-Policy unverändert. | Native Aufnahme- und Quellpfade, effektive Agent-/VDR-Identität, Mount/ACL und vorhandenen .update-Marker lesend vergleichen; native Aktualisierung prüfen. Kein chmod/chown oder ACL auf Verdacht. |
+
+Lokale Evidenz (28.12.): C++-Importer 68 Prüffälle PASS (Default-ACL-Test
+wegen Testdateisystem übersprungen), Worker und Pinned-Agent-Testbinary gebaut,
+Agent-Command-Client PASS, Web-Komposition einschließlich historischer
+Wiederholung und Delete-Lock PASS. FFmpeg 7.1.6: echter synthetischer
+H.264/AAC-MP4-Remux, Codec-Fallback, Untertitel und Shrink-Smoke PASS
+(VDR-Index simuliert); Autostart/ACL-Tests 89 ausgeführt, 10 übersprungen.
+Die root-gebundene Pinned-Agent-Ausführung, SQLite/Core-Daemon-Linkage und
+echtes VDR-Produktions-Readback bleiben NOT_VERIFIED in dieser Umgebung.
+
+REAL-MLD/yaVDR für diese Änderungen: **NOT_VERIFIED**. Kodi/Plex bieten
+Bibliotheksimport, aber deren spezifische VDR-Import-/Recovery-Fehleranzeige
+ist hier nicht verifiziert; kein fremder Workflow wird portiert.
 
 ## Aktiver Paketierungs-Track – 14.11.2026 (Entscheidung des Betreibers)
 

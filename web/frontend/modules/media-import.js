@@ -923,6 +923,7 @@
       sourceId: attempt.sourceId,
       videoDecision: attempt.videoDecision,
       state: operation.state,
+      failureCode: typeof operation.failureCode === 'string' ? operation.failureCode : '',
       requestedAt: previous && Number.isFinite(previous.requestedAt)
         ? previous.requestedAt : Math.floor(attempt.startedAt / 1000)
     });
@@ -1045,7 +1046,8 @@
         ? new Date(item.requestedAt * 1000).toLocaleString('de-DE') + ' · '
         : '';
       const row = element('div', 'media-import-recent-row',
-        date + display + ' – ' + outcome);
+        date + display + ' – ' + outcome +
+        (importFailureLabel(item.failureCode) ? ' · ' + importFailureLabel(item.failureCode) : ''));
       appendReceiptCheck(view, row, item, display);
       view.recentResults.appendChild(row);
     });
@@ -1098,7 +1100,8 @@
           (knownRecoveryTitle(view, attempt)
             ? '„' + knownRecoveryTitle(view, attempt) + '“' : 'für diese Quelldatei') +
           ': ' + operationLabel(operation.state, attempt.videoDecision) +
-          '. Aktuelle Quelldateien werden getrennt neu gelesen.';
+          '. Aktuelle Quelldateien werden getrennt neu gelesen.' +
+          (importFailureLabel(attempt.failureCode) ? ' Ursache: ' + importFailureLabel(attempt.failureCode) : '');
         completedOperations[view.backendId] = text;
         view.completedNotice.textContent = text;
         view.completedNotice.classList.toggle('is-failed', operation.state !== 'succeeded');
@@ -1172,7 +1175,7 @@
         (humanTitle ? 'Betroffen: „' + humanTitle + '“. ' :
           'Der Dateiname ist derzeit nicht verfügbar. ') +
         (isDelete ? 'Die Löschung ist nicht bestätigt. ' :
-          'Die Ausführung ist nicht bestätigt. ') +
+          'Die endgültige Auswirkung auf das Aufnahmeverzeichnis ist nicht bestätigt. ') +
         'Nur diese Quelle bleibt für neue Dateiaktionen gesperrt. ' +
         'Andere Filme können unabhängig importiert werden.'));
       const check = element('button', 'media-import-unresolved-check',
@@ -1212,6 +1215,8 @@
                 ? 'Das frühere Zielarchiv ist nicht nachweisbar. Nur eine ausdrücklich ' +
                   'bestätigte Wiederholung nach Prüfung aller früheren Archive ist möglich.'
                 : 'Ergebnis noch nicht bestätigt. Nicht erneut starten.');
+      const failure = importFailureLabel(attempt.failureCode);
+      if (failure) diag.textContent += ' Ursache: ' + failure;
       row.appendChild(diag);
       const technical = element('details', 'media-import-unresolved-technical');
       technical.appendChild(element('summary', '',
@@ -2830,7 +2835,7 @@
       worker_launch_failed: 'Der Import-/Encoder-Prozess konnte nicht gestartet werden.',
       worker_signaled: 'Der Import-/Encoder-Prozess wurde durch ein Signal beendet.',
       source_removal_uncertain: 'Das Dateisystem hat das Löschen nicht bestätigt. Quelle und Datenträger prüfen; es wird nicht erneut gelöscht.',
-      worker_failed: 'Der Import-/Encoder-Prozess wurde mit einem Fehler beendet. Technische Details stehen im Agent-Journal.',
+      worker_failed: 'Der Importprozess ist mit einem Fehler beendet worden; die genaue Fehlerursache ist nicht übermittelt worden.',
       pre_publication_failed: 'Der Worker meldet einen Fehler vor der Veröffentlichung. Eine automatische Freigabe erfordert einen gültigen Archiv- und Quellenbeleg.',
       publication_uncertain: 'Die Veröffentlichung wurde versucht; ihr Ergebnis ist nicht bestätigt.',
       historical_retry_preflight_refused: 'Kontrollierte Wiederholung gestoppt: Quelle oder Archiv konnten nicht vollständig geprüft werden. Der frühere Auftrag bleibt ungeklärt.',
@@ -2844,7 +2849,53 @@
       worker_interrupted: 'Die Überwachung des Import-/Encoder-Prozesses wurde unerwartet unterbrochen.',
       worker_time_limit: 'Die maximale Verarbeitungszeit wurde erreicht (24 Stunden).',
       ffmpeg_timeout: 'FFmpeg hat die maximale Laufzeit überschritten.',
-      ffmpeg_failed: 'FFmpeg hat die Umkodierung mit einem Fehler beendet.',
+      ffmpeg_failed: 'FFmpeg konnte die Datei nicht verarbeiten (Remux oder Umkodierung).',
+      ffmpeg_no_space: 'FFmpeg meldet fehlenden Speicherplatz.',
+      ffmpeg_permission_denied: 'FFmpeg meldet fehlende Zugriffsrechte.',
+      ffmpeg_read_only: 'FFmpeg meldet ein schreibgeschütztes Dateisystem.',
+      ffmpeg_io_error: 'FFmpeg meldet einen Ein-/Ausgabefehler.',
+      ffmpeg_audio_channel_layout: 'FFmpeg unterstützt die Audiokanalbelegung nicht.',
+      ffmpeg_encoder_open_failed: 'FFmpeg konnte den Encoder nicht öffnen.',
+      ffmpeg_mux_header_failed: 'FFmpeg konnte den Container-Header nicht schreiben.',
+      ffmpeg_invalid_data: 'FFmpeg meldet ungültige Mediendaten.',
+      index_missing_or_empty: 'Der erzeugte VDR-Aufnahmeindex fehlt oder ist leer.',
+      source_changed: 'Die Quelldatei hat sich während des Imports geändert.',
+      snapshot_remove_failed: 'Die private Arbeitskopie konnte nicht entfernt werden.',
+      title_directory_create_failed: 'Der VDR-Zielordner konnte nicht angelegt werden.',
+      destination_duplicate: 'Eine passende Zielaufnahme existiert bereits.',
+      promotion_failed: 'Die Veröffentlichung im VDR-Aufnahmeordner ist fehlgeschlagen.',
+      promotion_unsupported_or_invalid: 'Das Dateisystem hat die Aufnahme-Veröffentlichung nicht unterstützt oder abgelehnt.',
+      promotion_permission_denied: 'Fehlende Rechte beim Veröffentlichen der Aufnahme.',
+      promotion_destination_exists: 'Das Ziel der Veröffentlichung existiert bereits.',
+      promotion_cross_device: 'Die Veröffentlichung würde Dateisystemgrenzen überschreiten.',
+      promotion_read_only: 'Das Zieldateisystem ist schreibgeschützt.',
+      promotion_no_space: 'Zu wenig Speicherplatz für die Veröffentlichung.',
+      filesystem_permission_denied: 'Das Dateisystem meldet fehlende Rechte.',
+      filesystem_read_only: 'Das Dateisystem ist schreibgeschützt.',
+      filesystem_error: 'Das Dateisystem meldet einen Fehler.',
+      filesystem_no_space: 'Das Dateisystem meldet fehlenden Speicherplatz.',
+      destination_symlink: 'Der Zielordner enthält einen symbolischen Link.',
+      destination_not_directory: 'Das Aufnahmeziel ist kein Ordner.',
+      output_missing: 'Die verarbeitete Mediendatei fehlt oder ist leer.',
+      output_size_limit: 'Die Ausgabedatei hat die Größenbegrenzung erreicht.',
+      output_duration_mismatch: 'Die Laufzeit der Ausgabedatei stimmt nicht mit der Quelle überein.',
+      output_video_codec_mismatch: 'Der Video-Codec der Ausgabedatei stimmt nicht.',
+      output_video_profile_mismatch: 'Das Videoprofil der Ausgabe ist nicht VDR-kompatibel.',
+      output_transport_audio_invalid: 'Der MPEG-TS-Container oder die Tonspur ist nicht VDR-kompatibel.',
+      subtitle_budget_exhausted: 'Für die Untertitel-Arbeitsdatei reicht der Platz nicht.',
+      subtitle_track_count_mismatch: 'Die Anzahl der Untertitelspuren stimmt nicht.',
+      destination_hierarchy_invalid: 'Die Zielordnerstruktur ist ungültig.',
+      destination_component_invalid: 'Ein Bestandteil des Zielpfads ist ungültig.',
+      subtitle_inventory_failed: 'Die Bitmap-Untertitel konnten nicht geprüft werden.',
+      subtitle_output_invalid: 'Die Untertitel-Ausgabedatei fehlt oder ist unvollständig.',
+      source_probe_failed: 'FFprobe konnte die Quelldatei oder ihre Spuren nicht prüfen.',
+      duration_probe_failed: 'Die Medienlaufzeit konnte nicht verifiziert werden.',
+      import_lock_busy: 'Ein anderer Import verwendet bereits den Backend-Import-Lock.',
+      source_extension_unsupported: 'Die Dateiendung der Quelle wird nicht unterstützt.',
+      subtitle_readback_mismatch: 'Die verarbeiteten Untertitel stimmen nicht mit der Quelle überein.',
+      source_outside_root: 'Die Quelldatei liegt außerhalb des Importordners.',
+      metadata_changed: 'Die Metadaten der Quelle wurden während des Imports geändert.',
+      staging_create_failed: 'Das private Import-Arbeitsverzeichnis konnte nicht erstellt werden.',
       vdr_index_failed: 'Die Verarbeitung scheiterte beim Erzeugen des VDR-Aufnahmeindex.'
     };
     return Object.prototype.hasOwnProperty.call(reasons, code)
@@ -2944,14 +2995,14 @@
       rejected: 'Der Auftrag wurde nicht angenommen.',
       conflict: 'Der Auftrag konnte wegen eines Konflikts nicht ausgeführt werden.',
       failed_before_dispatch: 'Die Ausführung wurde nicht gestartet.',
-      failed_verified: 'Die Ausführung ist fehlgeschlagen.',
+      failed_verified: marker ? 'Core hat den Fehlschlag bestätigt.' : 'Core hat den Fehlschlag bestätigt. Ein neuer Import ist nach erneuter Vorschau möglich.',
       cancelled: 'Der Auftrag wurde abgebrochen.',
       outcome_unknown: attempt && attempt.videoDecision === 'delete_duplicate'
         ? 'Die Quelldatei-Löschung wurde nicht bestätigt. Die Datei kann ' +
           'bereits entfernt oder noch vorhanden sein. Kein erneuter Löschauftrag ' +
           'für diese Quelle! Über „Diesen Vorgang prüfen“ nur den bestehenden ' +
           'Auftrag lesen. Der genaue Dateisystemfehler steht bisher nur im Agent-Journal.'
-        : 'Die Ausführung ist noch nicht durch einen frischen VDR-Aufnahmeabgleich bestätigt. ' +
+        : 'Das endgültige Ergebnis ist noch nicht durch einen frischen VDR-Aufnahmeabgleich bestätigt. ' +
           'Der Import kann bereits abgeschlossen sein: Core kann denselben Auftrag ' +
           'nach dem VDR-Readback auf erfolgreich setzen. Keinen zweiten Import starten. ' +
           'Über „Vorgang prüfen“ den vorhandenen Auftrag beobachten; ' +
@@ -3552,7 +3603,7 @@
       typeof data.videoCodec === 'string' && /^[a-z0-9_]{0,64}$/.test(data.videoCodec) &&
       typeof data.title === 'string' && data.title.length <= 120 &&
       (data.failureCode === undefined ||
-        (typeof data.failureCode === 'string' && /^[a-z_]{0,32}$/.test(data.failureCode))) &&
+        (typeof data.failureCode === 'string' && /^[a-z_]{0,40}$/.test(data.failureCode))) &&
       ['nfoOutline', 'nfoPlot', 'nfoGenre'].every(function (key) {
         return data[key] === undefined ||
           (typeof data[key] === 'string' && data[key].length <= 4096 &&

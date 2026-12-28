@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MediaImport.h"
 #include <openssl/sha.h>
 #include <algorithm>
 #include <cctype>
@@ -174,7 +175,12 @@ inline bool parseMediaImportArchiveProbe(const std::string& token,
 // Keep existing detailed failure categories, not generic worker_failed.
 inline bool mediaImportPrePublicationDiagnostic(const std::string& value)
 {
-    return value == "media_import_failure:pre_publication_failed" ||
+    const std::string prefix = "media_import_failure:";
+    // The code alone is not evidence; callers must still validate the
+    // nonce-bound archive/source receipt, and fresh inventory readback.
+    return (value.compare(0, prefix.size(), prefix) == 0 &&
+            importWorkerDetailedFailure(value.substr(prefix.size()))) ||
+        value == "media_import_failure:pre_publication_failed" ||
         value == "media_import_failure:ffmpeg_failed" ||
         value == "media_import_failure:ffmpeg_timeout" ||
         value == "media_import_failure:vdr_index_failed" ||

@@ -688,7 +688,8 @@ int main()
     std::fclose(journal);
     const std::string journalText(journalBytes, count);
     assert(outcome == MediaImportAgentOutcome::unknown);
-    assert(diagnosticExecutor.takeFailureCode() == "worker_failed");
+    assert(diagnosticExecutor.takeFailureCode() == "index_missing_or_empty");
+    assert(diagnosticExecutor.takeFailureArchiveEvidence().empty());
     assert(diagnosticExecutor.takeRecordingEvidence().empty());
     assert(journalText.find("MEDIA_IMPORT_WORKER_DIAG operation=" +
         diagnosticAssignment.operationId + " backend=backend exit=76 reason=index_missing_or_empty")

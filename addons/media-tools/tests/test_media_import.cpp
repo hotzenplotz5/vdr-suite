@@ -553,6 +553,23 @@ int main() {
         ++checks;
     }
     {
+        // The real process runner returns only the fixed diagnostic, never
+        // raw stderr (including paths or arbitrary text).
+        MediaToolExecutables tools;
+        tools.ffmpeg = "/bin/sh";
+        NativeProcessRunner runner(std::chrono::seconds(3), tools);
+        auto result = runner.run({"/bin/sh", "-c",
+            "printf 'Permission denied: /private/test-file\\n' >&2; exit 1"}, false);
+        assert(result.exitCode == 1 && result.output == "ffmpeg_permission_denied");
+        result = runner.run({"/bin/sh", "-c",
+            "printf 'private arbitrary text' >&2; exit 1"}, false);
+        assert(result.exitCode == 1 && result.output.empty());
+        result = runner.run({"/bin/sh", "-c",
+            "printf 'No space left' >&2; exit 0"}, false);
+        assert(result.exitCode == 0 && result.output.empty());
+        ++checks;
+    }
+    {
         // An unresponsive external tool must not hang the import indefinitely.
         NativeProcessRunner runner(std::chrono::seconds(1));
         const auto result = runner.run({"/bin/sleep", "5"}, false);

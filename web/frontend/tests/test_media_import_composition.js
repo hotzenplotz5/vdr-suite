@@ -43,7 +43,7 @@ assert(view.includes('media-import-existing-metadata') &&
 assert(view.includes('response.nativeInfoUpdated === true') &&
   view.includes('Native VDR-info noch nicht bestätigt.'),
   'the frontend claims native success only after the normal assignment reports write/readback');
-assert(view.includes('Die Ausführung ist noch nicht durch einen frischen VDR-Aufnahmeabgleich bestätigt.') &&
+assert(view.includes('Das endgültige Ergebnis ist noch nicht durch einen frischen VDR-Aufnahmeabgleich bestätigt.') &&
   view.includes('Keinen zweiten Import starten.') &&
   view.includes("state === 'outcome_unknown'"),
   'uncertain import presents possible subsequent Core VDR reconciliation without retrying the mutation');
@@ -161,6 +161,7 @@ let confirmCalls = 0;
 let lastConfirmation = '';
 let sourcesStatus = 200;
 let state = 'dispatching';
+let operationFailureCode;
 let cleanupState = '';
 let submitMode = 'accepted';
 let batchSources = null;
@@ -497,7 +498,7 @@ function transport(url, options) {
       releaseOperationRead = resolve;
     });
     return Promise.resolve(reply(200, {operationId: OP, backendId: 'backend-a',
-      state: state, sourceCleanup: cleanupState || undefined,
+      state: state, failureCode: operationFailureCode, sourceCleanup: cleanupState || undefined,
       links: {self: path}}, {'ETag': '"revision-1"'}));
   }
   throw new Error('unexpected route: ' + path);
@@ -5202,12 +5203,19 @@ function renderHevcHomeActivity() {}
   recentImports = [{operationId: OP, sourceId: SOURCE, backendId: 'backend-a',
     state: 'outcome_unknown', videoDecision: 'local', historicalRetry: OP + ':4',
     requestedAt: Math.floor(Date.now() / 1000) - 86400}];
+  operationFailureCode = 'ffmpeg_permission_denied';
   const beforeHistorical = submits;
   assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
   context.selectModule('media-import');
   await settle();
-  const historicalButton = findClass(mount, 'media-import-historical-retry');
+  let historicalButton = findClass(mount, 'media-import-historical-retry');
   assert(historicalButton && !historicalButton.disabled);
+  await findClass(mount, 'media-import-unresolved-check').listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-unresolved-technical-text').textContent.includes('FFmpeg meldet fehlende Zugriffsrechte'));
+  assert(findClass(mount, 'media-import-unresolved-diagnostic').textContent.includes('FFmpeg meldet fehlende Zugriffsrechte'));
+  operationFailureCode = undefined;
+  historicalButton = findClass(mount, 'media-import-historical-retry');
   assert.strictEqual(submits, beforeHistorical);
   confirmLocal = false;
   await historicalButton.listeners.click();

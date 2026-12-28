@@ -1440,7 +1440,7 @@ int main()
             vdrsuite::mediatools::mediaImportArchiveProof("original archive"),
             vdrsuite::mediatools::mediaImportSourceEvidence(
                 "/source/movie.mkv", 1, 2, 3, 4, 5));
-        unknown.boundedDiagnostics = "media_import_failure:pre_publication_failed";
+        unknown.boundedDiagnostics = "media_import_failure:index_missing_or_empty";
         unknown.completedAt = 180;
         service.setMediaImportResultApply(
             [&](const BackendAgentCommandAssignment& original,

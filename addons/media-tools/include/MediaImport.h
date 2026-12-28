@@ -45,7 +45,7 @@ struct ProcessResult {
 };
 
 // Internal pinned-worker exit diagnostics. Existing public failure categories
-// and uncertain outcomes stay unchanged. Only fixed labels reach the journal;
+// and uncertain outcomes stay unchanged. Only fixed labels reach Core and the journal;
 // exception text and source paths never cross the process boundary.
 struct ImportWorkerDiagnostic {
     int status;
@@ -102,7 +102,15 @@ inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
     {123, "historical retry archive identity changed", "historical_retry_archive_changed"},
     {124, "historical retry source identity changed", "historical_retry_source_changed"},
     {125, "historical retry matching recording or changed source", "historical_retry_recording_or_source"},
-    {126, "historical retry lock unavailable", "historical_retry_lock_busy"}
+    {126, "historical retry lock unavailable", "historical_retry_lock_busy"},
+    {130, "ffmpeg_no_space", "ffmpeg_no_space"},
+    {131, "ffmpeg_permission_denied", "ffmpeg_permission_denied"},
+    {132, "ffmpeg_read_only", "ffmpeg_read_only"},
+    {133, "ffmpeg_io_error", "ffmpeg_io_error"},
+    {134, "ffmpeg_audio_channel_layout", "ffmpeg_audio_channel_layout"},
+    {135, "ffmpeg_encoder_open_failed", "ffmpeg_encoder_open_failed"},
+    {136, "ffmpeg_mux_header_failed", "ffmpeg_mux_header_failed"},
+    {137, "ffmpeg_invalid_data", "ffmpeg_invalid_data"}
 };
 inline bool historicalImportPreflightExitCode(int code) {
     return code >= 121 && code <= 126;
@@ -119,6 +127,13 @@ inline const char* importWorkerDiagnosticReason(int status) {
     for (const auto& entry : kImportWorkerDiagnostics)
         if (status == entry.status) return entry.reason;
     return nullptr;
+}
+// Diagnostic classification only; this is never proof of publication or absence.
+inline bool importWorkerDetailedFailure(const std::string& reason) {
+    for (const auto& entry : kImportWorkerDiagnostics)
+        if (!historicalImportPreflightExitCode(entry.status) &&
+            reason == entry.reason) return true;
+    return false;
 }
 inline int importWorkerFilesystemExitCode(const std::error_code& error) {
     if (error == std::errc::permission_denied ||
