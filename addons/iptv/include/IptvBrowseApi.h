@@ -21,7 +21,7 @@ struct BrowseRequest {
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
     bool matches = false, catalogBrowse = false, nativeOnly = false;
-    bool guidePreview=false;
+    bool guidePreview=false,guideDiscovery=false;
     std::int64_t previewRevision=0,guideVersion=0;
     std::string providerVersion;
     std::vector<std::string> nativeIds;
@@ -95,6 +95,29 @@ inline bool validPreviewNativeId(const std::string& id) {
     if(id.size()!=11||id.rfind("I-1-",0)!=0||id.substr(9)!="-1")return false;
     const auto tid=id.substr(4,5);
     return tid.find_first_not_of("0123456789")==tid.npos&&tid>="10000"&&tid<="65535";
+}
+// The discovery helper emits ordered JSON with a fixed, redacted schema.
+inline bool validGuideDiscoveryResult(const std::string& body) {
+    if(body.size()>2048)return false;
+    agent::osd_json::Cursor c(body);
+    std::string state,plugin,publication,backend,ext,sourcePublication;
+    bool flag=false;
+    const auto oneOf=[](const std::string& value,std::initializer_list<std::string_view> values) {
+        return std::find(values.begin(),values.end(),value)!=values.end();
+    };
+    return c.consume('{')&&c.key("automaticSwitch")&&c.boolean(flag)&&!flag&&
+        c.consume(',')&&c.key("epgd")&&c.consume('{')&&
+        c.key("importVerified")&&c.boolean(flag)&&!flag&&
+        c.consume(',')&&c.key("publication")&&c.string(publication,40)&&publication=="owner_integration_required"&&
+        c.consume(',')&&c.key("state")&&c.string(state,32)&&oneOf(state,{"not_observed","running_observed","ambiguous","not_verified"})&&
+        c.consume(',')&&c.key("xmltvPlugin")&&c.string(plugin,32)&&oneOf(plugin,{"observed","not_observed","not_verified"})&&c.consume('}')&&
+        c.consume(',')&&c.key("existingPublicationBackend")&&c.string(backend,8)&&backend=="extepg"&&
+        c.consume(',')&&c.key("extepg")&&c.consume('{')&&
+        c.key("importVerified")&&c.boolean(flag)&&!flag&&c.consume(',')&&
+        c.key("state")&&c.string(ext,32)&&oneOf(ext,{"not_verified","api_detected","api_ready","api_not_ready"})&&
+        c.consume('}')&&c.consume(',')&&c.key("sourcePublication")&&c.string(sourcePublication,32)&&
+        oneOf(sourcePublication,{"extepg_pending","epgd_pending","extepg_checkpoint","epgd_checkpoint","no_checkpoint","not_verified"})&&
+        c.consume('}')&&c.finished();
 }
 // Accept only the helper's exact bounded read-only result schema and scope.
 // Never relay arbitrary child stdout (or stderr) to an administrator.
@@ -176,7 +199,11 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     if(!take("sourceId",q.sourceId)||!opaque(q.sourceId)||!take("generation",q.generation)||!opaque(q.generation))return false;
     if(q.endpoint==BrowseEndpoint::Sources) {
         std::string value;
-        if(take("guidePreview",value)) {
+        if(take("guideDiscovery",value)) {
+            if(value!="1"||!take("expectedRevision",value)||
+                !decimal(value,std::numeric_limits<std::int64_t>::max(),q.previewRevision)||q.previewRevision<=0)return false;
+            q.guideDiscovery=true;
+        } else if(take("guidePreview",value)) {
             if(value!="1"||!take("expectedRevision",value)||
                 !decimal(value,std::numeric_limits<std::int64_t>::max(),q.previewRevision)||q.previewRevision<=0||
                 !take("guideVersion",value)||!decimal(value,std::numeric_limits<std::int64_t>::max(),q.guideVersion)||
@@ -273,6 +300,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     const CatalogSuggest& suggest={},const CatalogStatus& catalogStatus={},const CatalogBrowse& catalogBrowse={},
     const std::function<std::string(const SourceMetadata&)>& guideProviderVersion={}) {
     using namespace browse_detail;
+    if(q.guideDiscovery)return error(503,"iptv_guide_discovery_unavailable");
     if(q.guidePreview)return error(503,"iptv_guide_preview_unavailable");
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {

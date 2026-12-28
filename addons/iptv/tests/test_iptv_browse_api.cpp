@@ -26,8 +26,29 @@ void testGuidePreviewContract() {
     assert(!parseBrowseRequest(scope+"I-1-65536-1",q)&&!parseBrowseRequest(scope+"I-1-10001-1,",q));
     assert(!parseBrowseRequest(scope+"I-1-10001-1&url=https%3A%2F%2Fsecret",q));
 }
+void testGuideDiscoveryContract() {
+    const std::string source(32,'a'),gen(32,'b');
+    const auto base="/api/v1/addons/iptv/sources?backendId=local&sourceId="+source+"&generation="+gen;
+    BrowseRequest q;
+    const auto scope=base+"&guideDiscovery=1&expectedRevision=1";
+    assert(parseBrowseRequest(scope,q)&&q.guideDiscovery&&!q.guidePreview&&q.previewRevision==1);
+    assert(browseApi(q,true,nullptr).statusCode==503);
+    assert(!parseBrowseRequest(base+"&guideDiscovery=1",q));
+    assert(!parseBrowseRequest(base+"&guideDiscovery=0&expectedRevision=1",q));
+    assert(!parseBrowseRequest(scope+"&port=123",q));
+    assert(!parseBrowseRequest(scope+"&guidePreview=1",q));
+    const std::string body=R"({"automaticSwitch":false,"epgd":{"importVerified":false,"publication":"owner_integration_required","state":"running_observed","xmltvPlugin":"observed"},"existingPublicationBackend":"extepg","extepg":{"importVerified":false,"state":"api_ready"},"sourcePublication":"epgd_checkpoint"})";
+    assert(validGuideDiscoveryResult(body+"\n"));
+    auto other=body;other.replace(other.find("api_ready"),9,"secret_url");
+    assert(!validGuideDiscoveryResult(other));
+    other=body;other.replace(other.find("false"),5,"true");
+    assert(!validGuideDiscoveryResult(other));
+    assert(!validGuideDiscoveryResult(body.substr(0,body.size()-1)+R"(,"path":"private"})"));
+    assert(!validGuideDiscoveryResult(body+"garbage"));
+}
 int main() {
     testGuidePreviewContract();
+    testGuideDiscoveryContract();
     Database db;
     assert(db.open(":memory:"));
     IptvCatalogRepository repo(db);

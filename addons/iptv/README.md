@@ -110,3 +110,10 @@ No installed browser/provider/VDR acceptance claimed.
 ## epgd publication (experimental, unverified on a real epgd)
 
 `--epgd-xml`, `--epgd-fragment` and `--epgd-map` select experimental epgd file publication instead of ExtEPG (timer: `GUIDE_EXTRA_ARGS`). The channelmap owner must explicitly incorporate the fragment; the MLD hook is a proposal only. Sources sharing the same target also share an optional administrator-defined foreign XML input. File publication does not prove epgd reload or imports. Rules and limits: [EPGD-IMPORT-CONTRACT.md, section 14](EPGD-IMPORT-CONTRACT.md#14-publication-without-a-channelmap-writer-third-candidate-28122026).
+
+
+The IPTV web settings show local ExtEPG/epgd discovery and the selected source's
+last private publication checkpoint when the EPG section opens. Detection,
+handoff and native import are separate; an observed service does not switch
+the existing server job. The explicit recheck is read-only. Actual backend
+selection still requires the owner-configured target and an approved handoff.

@@ -8214,7 +8214,7 @@ bool DaemonRuntime::initialize()
                 return browse_detail::error(403,"iptv_backend_scope_denied");
             bool enabled=false; std::int64_t revision=0; IptvCatalogRepository* repository=nullptr;
             if (auto failure=iptvAdmission(q,enabled,revision,repository)) return *failure;
-            if(q.guidePreview) {
+            if(q.guidePreview||q.guideDiscovery) {
                 // Explicit administrator read, never a provider fetch during
                 // ordinary inventory browsing or on the HTTP owner.
                 auto* worker=iptvRefreshOperations_.get();
@@ -8232,7 +8232,9 @@ bool DaemonRuntime::initialize()
                         authorizeRefresh(q.backendId,actorId,revision)!=backendGeneration)return false;
                     const auto source=current->read(q.backendId,q.sourceId);
                     if(!source||source->revision!=q.previewRevision||source->activeRevision!=source->revision||
-                        source->activeGeneration!=q.generation||runtime->guideProviderVersion(*source)!=q.providerVersion)return false;
+                        source->activeGeneration!=q.generation)return false;
+                    if(q.guideDiscovery)return true;
+                    if(runtime->guideProviderVersion(*source)!=q.providerVersion)return false;
                     const auto settings=current->selection(*source);
                     return settings&&settings->guideVersion==q.guideVersion;
                 };
@@ -8254,6 +8256,15 @@ bool DaemonRuntime::initialize()
                     }
                     if(helper.empty())return browse_detail::error(503,"iptv_guide_preview_unavailable");
                     const auto db=std::filesystem::absolute(database_.filename());
+                    if(q.guideDiscovery) {
+                        const auto result=MediaProcessRunner().runAndCapture(
+                            {"/usr/bin/python3","-I","-B",helper,"--discover-backends","--database",db.string(),"--source",q.sourceId},db.parent_path().string(),
+                            std::chrono::seconds(10),2048,{},&worker->stopRequested());
+                        if(!currentScope())return browse_detail::error(409,"iptv_guide_preview_changed");
+                        if(!result.success||!validGuideDiscoveryResult(result.output))
+                            return browse_detail::error(503,"iptv_guide_discovery_failed");
+                        return browse_detail::json(200,result.output);
+                    }
                     std::vector<std::string> argv{"/usr/bin/python3","-I","-B",helper,db.string(),
                         q.backendId,q.sourceId,"--provider","--mapping-preview","--expected-revision",std::to_string(q.previewRevision),
                         "--expected-generation",q.generation,"--expected-guide-version",std::to_string(q.guideVersion)};

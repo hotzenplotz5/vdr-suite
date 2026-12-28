@@ -921,7 +921,7 @@
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
     const selection=resource==='sources'&&Object.keys(query).length>0;
-    const allowed=selection?['sourceId','generation','guidePreview','expectedRevision','guideVersion','providerVersion','nativeIds']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
+    const allowed=selection?['sourceId','generation','guidePreview','guideDiscovery','expectedRevision','guideVersion','providerVersion','nativeIds']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
     if(paged||selection) {
@@ -929,7 +929,12 @@
         if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
         pairs.push(field+'='+query[field]);
       }
-      if(selection&&Object.keys(query).some(k=>!['sourceId','generation'].includes(k))){
+      if(selection&&Object.prototype.hasOwnProperty.call(query,'guideDiscovery')){
+        if(query.guideDiscovery!=='1'||!Number.isSafeInteger(query.expectedRevision)||query.expectedRevision<1||
+           Object.keys(query).some(k=>!['sourceId','generation','guideDiscovery','expectedRevision'].includes(k)))
+          throw new Error('Invalid IPTV guide discovery');
+        pairs.push('guideDiscovery=1','expectedRevision='+query.expectedRevision);
+      } else if(selection&&Object.keys(query).some(k=>!['sourceId','generation'].includes(k))){
         if(query.guidePreview!=='1'||!Number.isSafeInteger(query.expectedRevision)||query.expectedRevision<1||
            !Number.isSafeInteger(query.guideVersion)||query.guideVersion<0||
            typeof query.providerVersion!=='string'||query.providerVersion.length>128||

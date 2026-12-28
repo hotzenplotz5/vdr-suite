@@ -347,6 +347,21 @@ class GuideTest(unittest.TestCase):
                 self.assertFalse(report['extepg']['importVerified'])
                 self.assertEqual(report['epgd']['publication'], 'owner_integration_required')
                 self.assertFalse(report['epgd']['importVerified'])
+                with tempfile.TemporaryDirectory() as tmp:
+                    db = Path(tmp) / 'suite.db'
+                    db.touch()
+                    root = db.parent / 'secrets' / 'iptv'
+                    root.mkdir(parents=True, mode=0o700)
+                    source = 'a' * 32
+                    extepg.save_state(root / (source + '.guide-state'),
+                                      {'backend': 'epgd', 'pending': True, 'target': 'secret'})
+                    scoped = subprocess.run([sys.executable, '-I', '-B', extepg.__file__,
+                                             '--discover-backends', '--port', str(port),
+                                             '--database', str(db), '--source', source],
+                                            capture_output=True, text=True, timeout=10, check=True)
+                    self.assertEqual(json.loads(scoped.stdout)['sourcePublication'], 'epgd_pending')
+                    self.assertNotIn('secret', scoped.stdout)
+                    self.assertNotIn(str(db), scoped.stdout)
             finally:
                 server.shutdown()
                 thread.join()
@@ -380,6 +395,29 @@ class GuideTest(unittest.TestCase):
                 result = extepg.discover_backends(8080, root)
                 self.assertEqual(result['existingPublicationBackend'], 'extepg')
                 self.assertFalse(result['automaticSwitch'])
+
+    def test_discovery_source_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'suite.db'
+            db.touch()
+            root = db.parent / 'secrets' / 'iptv'
+            root.mkdir(parents=True, mode=0o700)
+            source = 'a' * 32
+            path = root / (source + '.guide-state')
+            self.assertEqual(extepg.discovery_source_publication(db, source), 'no_checkpoint')
+            for state, expected in [
+                    ({'scope': 'private', 'content': 'private'}, 'extepg_checkpoint'),
+                    ({'scope': 'private', 'content': 'private', 'backend': 'epgd'}, 'epgd_checkpoint'),
+                    ({'pending': True, 'backend': 'epgd'}, 'epgd_pending'),
+                    ({'backend': 'unknown'}, 'not_verified')]:
+                extepg.save_state(path, state)
+                initial = path.read_bytes()
+                self.assertEqual(extepg.discovery_source_publication(db, source), expected)
+                self.assertEqual(path.read_bytes(), initial)
+            path.unlink()
+            path.symlink_to(db)
+            self.assertEqual(extepg.discovery_source_publication(db, source), 'not_verified')
+
 
     def test_epgd_owner_inventory(self):
         with tempfile.TemporaryDirectory() as tmp:

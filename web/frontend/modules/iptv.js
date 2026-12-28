@@ -1463,8 +1463,9 @@
     }
     guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
     guide.appendChild(guidePanel);
-    let guideRequest=null,guideProviderInput=null;
-    function cancelGuideRequest(){if(guideRequest)guideRequest.abort();guideRequest=null;if(guideProviderInput)guideProviderInput.value="";guideProviderInput=null;}
+    let guideRequest=null,guideProviderInput=null,discoveryRequest=null,openDiscovery=null;
+    guide.addEventListener('toggle',()=>{if(guide.open&&openDiscovery)openDiscovery();});
+    function cancelGuideRequest(){if(discoveryRequest)discoveryRequest.abort();discoveryRequest=null;openDiscovery=null;if(guideRequest)guideRequest.abort();guideRequest=null;if(guideProviderInput)guideProviderInput.value="";guideProviderInput=null;}
     function renderGuideMappings(source,manual,valid,settings){
       const host=element(doc,'div'),report=element(doc,'div'),note=element(doc,'p');
       note.setAttribute('role','status');
@@ -1648,6 +1649,51 @@
       panel.appendChild(element(doc,'small','Die Adresse bleibt auf dem Server. Nach einer Änderung muss das EPG-Angebot erneut geprüft und die Übergabe bestätigt werden.'));
       panel.appendChild(feedback);update();return panel;
     }
+    function renderGuideBackend(item,valid){
+      const host=element(doc,'div'),report=element(doc,'p');
+      report.setAttribute('role','status');
+      report.textContent='EPG-Server noch nicht geprüft.';
+      const ext=element(doc,'p'),epgd=element(doc,'p'),checkpoint=element(doc,'p');
+      let attempted=false;
+      const check=button(doc,'EPG-Server erneut prüfen',()=>void discover());
+      const extLabels={api_ready:'API bereit',api_detected:'API erkannt, Bereitschaft nicht bestätigt',
+        api_not_ready:'API nicht bereit',not_verified:'Nicht bestätigt'};
+      const epgdLabels={running_observed:'Laufender Dienst erkannt',ambiguous:'Mehrere Instanzen erkannt',
+        not_observed:'Kein Dienst beobachtet',not_verified:'Nicht bestätigt'};
+      const pluginLabels={observed:'XMLTV-Plugin erkannt',not_observed:'XMLTV-Plugin nicht beobachtet',
+        not_verified:'XMLTV-Plugin nicht bestätigt'};
+      const checkpointLabels={extepg_checkpoint:'ExtEPG',epgd_checkpoint:'epgd',
+        extepg_pending:'ExtEPG – unterbrochene Übergabe',epgd_pending:'epgd – unterbrochene Übergabe',
+        no_checkpoint:'Kein Übergabestand vorhanden',not_verified:'Nicht bestätigt'};
+      const label=(labels,value)=>Object.prototype.hasOwnProperty.call(labels,value)?labels[value]:null;
+      async function discover(){
+        if(!valid()||discoveryRequest)return;
+        attempted=true;
+        const owner=new AbortController();discoveryRequest=owner;check.disabled=true;
+        const active=()=>valid()&&discoveryRequest===owner&&!owner.signal.aborted;
+        report.textContent='EPG-Server werden geprüft …';ext.textContent=epgd.textContent=checkpoint.textContent='';
+        try{
+          const data=await api.getIptvSources({...clientOptions(options,owner.signal),cache:'no-store',query:{
+            sourceId:item.sourceId,generation:item.generation,expectedRevision:item.revision,guideDiscovery:'1'}});
+          if(!active())return;
+          const a=label(extLabels,data?.extepg?.state),b=label(epgdLabels,data?.epgd?.state),
+            plugin=label(pluginLabels,data?.epgd?.xmltvPlugin),last=label(checkpointLabels,data?.sourcePublication);
+          if(!a||!b||!plugin||!last||data.automaticSwitch!==false||data.extepg.importVerified!==false||
+            data.epgd.importVerified!==false||data.epgd.publication!=='owner_integration_required')
+            throw new Error('Invalid EPG discovery');
+          ext.textContent='ExtEPG (lokale Standard-API): '+a;
+          epgd.textContent='epgd: '+b+' · '+plugin;
+          checkpoint.textContent='Letzter Übergabestand dieser Quelle: '+last;
+          report.textContent='Erkennung abgeschlossen. Sie bestätigt keinen EPG-Import und ändert keinen Serverauftrag.';
+        }catch(_){if(active())report.textContent='EPG-Server nicht bestätigt. Bitte bei Bedarf erneut prüfen.';}
+        finally{if(active()){discoveryRequest=null;check.disabled=false;}}
+      }
+      openDiscovery=()=>{if(!attempted)void discover();};
+      for(const node of [element(doc,'h4','EPG-Server'),report,ext,epgd,checkpoint,check,
+        element(doc,'p','ExtEPG und epgd sind Alternativen. Die konfigurierte Übergabe bleibt unverändert. Für epgd muss der Channelmap-Eigentümer die Zuordnungen übernehmen.')])host.appendChild(node);
+      if(guide.open)openDiscovery();
+      return host;
+    }
     function showGuide(data,item,valid){
       if(!activation.desiredEnabled||typeof data.guide!=='string'||!Number.isSafeInteger(data.guideVersion))return;
       const [interval,shift,pairs]=data.guide.split('|');
@@ -1680,12 +1726,12 @@
         finally{busy=false;if(current())controls();}
       });
       const [code,stamp]=String(data.guideStatus||'').split('|');
-      const labels={sent:'An Extepg übergeben',unchanged:'Geprüft, keine Änderungen',
-        failed:'Aktualisierung fehlgeschlagen',pending:'Übergabe unbestätigt, Extepg prüfen'};
+      const labels={sent:'EPG-Daten übergeben (Import nicht bestätigt)',unchanged:'Geprüft, keine Änderungen',
+        failed:'Aktualisierung fehlgeschlagen',pending:'Übergabe unbestätigt, EPG-Server prüfen'};
       const last=Object.prototype.hasOwnProperty.call(labels,code)&&/^\d{10}$/.test(stamp)?
         labels[code]+' · '+new Date(Number(stamp)*1000).toLocaleString('de-DE'):'Noch kein Ergebnis vom Serverauftrag.';
       const mappings=renderGuideMappings(item,manual,valid,data);
-      guidePanel.replaceChildren(renderGuideProvider(data,item,valid,mappings.invalidate),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
+      guidePanel.replaceChildren(renderGuideBackend(item,valid),renderGuideProvider(data,item,valid,mappings.invalidate),element(doc,'p','Letzter Serverlauf (ggf. vor Anbieterwechsel):'),element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
         element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
         element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
         mappings.host,field(doc,'Manuelle Zuordnungen',manual),apply,feedback);

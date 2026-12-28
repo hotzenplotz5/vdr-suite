@@ -49,6 +49,13 @@ async function run(){
       {...preview,expectedRevision:0},{...preview,url:'https://private'}])
     assert.throws(()=>api.getIptvSources({...options,query:invalid}));
 
+  const discovery={sourceId,generation,guideDiscovery:'1',expectedRevision:1};
+  await api.getIptvSources({...options,query:discovery});
+  for(const [key,value] of Object.entries(discovery))
+    assert.equal(new URL(calls.at(-1).url).searchParams.get(key),String(value));
+  for(const bad of [{...discovery,guideDiscovery:'0'},{...discovery,expectedRevision:0},
+      {...discovery,port:8080},{...discovery,guidePreview:'1'}])
+    assert.throws(()=>api.getIptvSources({...options,query:bad}));
   const schedule={sourceId,expectedRevision:1,name:'Test',kind:'schedule',input:'12',generation,version:0};
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},schedule);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...schedule});

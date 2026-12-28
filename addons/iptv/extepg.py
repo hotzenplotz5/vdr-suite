@@ -389,12 +389,39 @@ def discover_backends(port, proc=Path('/proc')):
                 extepg=probe_extepg(port), epgd=probe_epgd(proc))
 
 
+def discovery_source_publication(database, source):
+    """Report only the last private checkpoint, never an effective service setting."""
+    check(re.fullmatch('[a-f0-9]{32}', source))
+    try:
+        root = database.resolve(strict=True).parent / 'secrets' / 'iptv'
+        info = root.lstat()
+        check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+              and stat.S_IMODE(info.st_mode) == 0o700)
+        state = json.loads(private(root / (source + '.guide-state'), 16 << 20))
+        check(isinstance(state, dict))
+        backend = state.get('backend', 'extepg')
+        check(backend in ('extepg', 'epgd'))
+        if state.get('pending') is True:
+            return backend + '_pending'
+        check(isinstance(state.get('scope'), str) and isinstance(state.get('content'), str))
+        return backend + '_checkpoint'
+    except FileNotFoundError:
+        return 'no_checkpoint'
+    except (OSError, ValueError, TypeError, RecursionError):
+        return 'not_verified'
+
+
 def discovery_main(argv):
     parser = argparse.ArgumentParser(description='Read-only local EPG backend diagnosis')
     parser.add_argument('--port', type=int, default=8080)
+    parser.add_argument('--database', type=Path)
+    parser.add_argument('--source')
     args = parser.parse_args(argv)
-    check(1 <= args.port <= 65535)
-    print(json.dumps(discover_backends(args.port), sort_keys=True))
+    check(1 <= args.port <= 65535 and (args.database is None) == (args.source is None))
+    result = discover_backends(args.port)
+    if args.source is not None:
+        result['sourcePublication'] = discovery_source_publication(args.database, args.source)
+    print(json.dumps(result, sort_keys=True))
     return 0
 
 

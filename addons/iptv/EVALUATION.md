@@ -482,3 +482,8 @@ IPTV public-v1 client and mount/settings fixtures passed. The aggregate
 reproduced on the unchanged base 5b247e7. The C++ IPTV aggregate is blocked
 by missing development headers (sqlite3.h); its full regression run is
 not verified in this environment. No IPTV.2 source changes.
+
+
+## IPTV.6k web discovery and publication status — 28.12.2026
+
+PASS: 16 guide tests (including loopback discovery and scoped private checkpoint), 20 epgd publication tests, isolated compiled C++ query/result-contract functions, IPTV public-v1 client and mount/settings fixtures. Existing provider preview continues using the same scope and worker. Browser fixture tests opening/reopening, explicit recheck, and discarded stale source results. No credentials, paths, port input, arbitrary helper arguments, state writes or automatic switching. The old ExtEPG-only success label now distinguishes handoff from import. The existing CLI is unchanged without a source scope. Comparison: IPTVnator is an IPTV client with XMLTV functions; no verified equivalent administration of two native VDR EPG servers was established from the existing reference research. Retain the Suite's native VDR ownership rather than duplicating EPG storage. Full daemon build/link and translation-unit syntax check are NOT_VERIFIED locally (sqlite3.h missing); physical browser/VDR and actual MLD integration NOT_VERIFIED. The UI displays discovery and the last checkpoint, not a configured/active backend selector; owner-backed switching is a separate open slice.

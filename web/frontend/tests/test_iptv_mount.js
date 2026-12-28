@@ -452,7 +452,31 @@ async function run(){
   const planner=window.VdrSuiteIptv.renderSettings(plan,{api:planning,backendId:'local',activation:{desiredEnabled:true,revision:1}});
   await flush();
   const pick=plan.find(e=>e.tagName==='select');pick.value=sourceId;pick.emit('change');await flush();
-  assert(plan.find(e=>e.textContent.startsWith('An Extepg übergeben')));
+  assert(plan.find(e=>e.textContent.startsWith('EPG-Daten übergeben (Import nicht bestätigt)')));
+  const originalDiscoverySources=planning.getIptvSources;
+  let discoveryCalls=0,resolveDiscovery;
+  const observed={automaticSwitch:false,sourcePublication:'epgd_checkpoint',extepg:{state:'api_ready',importVerified:false},
+    epgd:{state:'running_observed',xmltvPlugin:'observed',importVerified:false,publication:'owner_integration_required'}};
+  planning.getIptvSources=async o=>{
+    if(!o.query?.guideDiscovery)return originalDiscoverySources(o);
+    ++discoveryCalls;
+    assert.equal(o.query.expectedRevision,1);assert.equal(o.query.sourceId,sourceId);
+    return discoveryCalls===2?new Promise(r=>{resolveDiscovery=r;}):observed;
+  };
+  const guideDetails=plan.find(e=>e.tagName==='details'&&e.find(child=>child.textContent==='Fernsehprogramm (XMLTV)'));
+  assert(guideDetails);guideDetails.open=true;guideDetails.emit('toggle');await flush();
+  assert.equal(discoveryCalls,1);
+  assert(plan.find(e=>e.textContent==='ExtEPG (lokale Standard-API): API bereit'));
+  assert(plan.find(e=>e.textContent==='epgd: Laufender Dienst erkannt · XMLTV-Plugin erkannt'));
+  assert(plan.find(e=>e.textContent==='Letzter Übergabestand dieser Quelle: epgd'));
+  guideDetails.emit('toggle');await flush();assert.equal(discoveryCalls,1);
+  plan.find(e=>e.textContent==='EPG-Server erneut prüfen').emit('click');await flush();
+  assert.equal(discoveryCalls,2);
+  guideDetails.open=false;pick.value='';pick.emit('change');await flush();
+  resolveDiscovery(observed);await flush();
+  assert(!plan.find(e=>e.textContent==='ExtEPG (lokale Standard-API): API bereit'));
+  planning.getIptvSources=originalDiscoverySources;
+  pick.value=sourceId;pick.emit('change');await flush();
   const providerInput=plan.find(e=>e.placeholder==='https://anbieter.example/guide.xml.gz');
   const providerSave=plan.find(e=>e.textContent==='XMLTV-Adresse speichern');
   const providerRemove=plan.find(e=>e.textContent==='XMLTV-Adresse entfernen');
