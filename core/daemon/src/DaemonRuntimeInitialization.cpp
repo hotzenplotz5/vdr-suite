@@ -30,6 +30,7 @@
 #include "../../../addons/music/include/MusicMutationApi.h"
 #include "../../../addons/weather/include/WeatherApi.h"
 #include "../../../addons/iptv/include/IptvBrowseApi.h"
+#include "../../../addons/iptv/include/IptvCatalogLogos.h"
 #include "../../../addons/iptv/include/IptvSourceMutation.h"
 #include "BackendRuntimeGeneration.h"
 #include "MusicMediaSessionRuntime.h"
@@ -7603,7 +7604,12 @@ bool DaemonRuntime::initialize()
         // Optional channel catalog: nothing is requested until the user
         // enables it in the settings.
         if (iptvSourceRuntime_)
+        {
             iptvSourceRuntime_->setCatalog(vdrsuite::iptv::makeIptvCatalogSuggestions());
+            // Downloaded logos are private state, never a public static root.
+            iptvSourceRuntime_->setLogos(vdrsuite::iptv::makeIptvCatalogLogos(
+                (secrets / "iptv").string()));
+        }
         if (!iptvSourceRuntime_)
             std::cerr << "IPTV private state unavailable" << std::endl;
     }
@@ -8119,7 +8125,8 @@ bool DaemonRuntime::initialize()
             if (q.kind=="catalog") {
                 const auto colon=q.input.find(':');
                 if (!enabled || !repository->saveCatalogConfig(q.backendId,q.version,q.input!="off",
-                        colon==std::string::npos?std::string{}:q.input.substr(colon+1)))
+                        colon==std::string::npos?std::string{}:q.input.substr(colon+1),
+                        q.input.substr(0,colon)=="on+logos"))
                     return browse_detail::error(409,"iptv_catalog_conflict");
                 const auto status=iptvSourceRuntime_->catalogStatus(q.backendId);
                 requestCatalog();
@@ -8192,15 +8199,19 @@ bool DaemonRuntime::initialize()
             bool enabled=false; std::int64_t revision=0; IptvCatalogRepository* repository=nullptr;
             if (auto failure=iptvAdmission(q,enabled,revision,repository)) return *failure;
             if (!repository || (!enabled && !inventory)) return browseApi(q,enabled,repository);
+            // Bounded local read, no provider work and no public static path.
+            if (q.endpoint==BrowseEndpoint::Logo)
+                return catalogLogoApi(enabled,iptvSourceRuntime_->catalogLogo(q.backendId,q.logoName));
             const auto* accounts=inventory && enabled && iptvSourceRuntime_ ? &iptvSourceRuntime_->accounts() : nullptr;
             const auto acquire=[q,enabled,repository,accounts,runtime=iptvSourceRuntime_.get(),
                     worker=iptvRefreshOperations_.get()]{
                 CatalogSuggest suggest;
-                if (q.matches && runtime && runtime->catalog())
+                if (runtime && runtime->catalog())
                     suggest=[runtime,worker](const SourceMetadata& source,const std::vector<CatalogRow>& rows,
-                            const std::string& query){
-                        auto view=runtime->suggest(source,rows,query);
-                        if (worker && view.state!="ready" && view.state!="disabled") worker->requestCatalog();
+                            const std::string& query,bool details){
+                        auto view=runtime->suggest(source,rows,query,details);
+                        if (worker && ((view.state!="ready" && view.state!="disabled") || view.pending))
+                            worker->requestCatalog();
                         return view;
                     };
                 CatalogStatus status;

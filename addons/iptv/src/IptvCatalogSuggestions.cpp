@@ -59,9 +59,16 @@ CatalogSuggestions::CatalogSuggestions(OrgReader reader, Clock clock)
     : reader_(std::move(reader)),
       clock_(clock ? std::move(clock) : Clock([] { return std::chrono::steady_clock::now(); })) {}
 
-void CatalogSuggestions::configure(bool enabled, const std::string& countries) {
+void CatalogSuggestions::configure(bool enabled, const std::string& countries, bool logos) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (enabled == enabled_ && countries == countries_) return;
+    const bool same = enabled == enabled_ && countries == countries_;
+    if (!same || logos != logos_) {
+        logos_ = logos;
+        ++logoConfig_;
+        logoIndex_.clear();
+        logoNext_ = {};
+    }
+    if (same) return;
     enabled_ = enabled;
     countries_ = countries;
     ++config_;
@@ -71,8 +78,15 @@ void CatalogSuggestions::configure(bool enabled, const std::string& countries) {
 }
 
 void CatalogSuggestions::refreshIfStale(const OrgCancellation& cancellation) {
+    // Logos come second and separately; the catalog is usable before them.
+    struct After {
+        CatalogSuggestions& self;
+        const OrgCancellation& cancellation;
+        ~After() { try { self.loadLogos(cancellation); } catch (...) {} }
+    } after{*this, cancellation};
     OrgOptions options;
-    options.logos = options.streams = false;  // matching needs neither
+    // Never part of the catalog: a logo failure must not affect matching.
+    options.logos = options.streams = false;
     std::uint64_t config = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -110,6 +124,41 @@ void CatalogSuggestions::refreshIfStale(const OrgCancellation& cancellation) {
     }
 }
 
+bool CatalogSuggestions::logosDueLocked() const {
+    return enabled_ && logos_ && matcher_ && clock_() >= logoNext_;
+}
+
+bool CatalogSuggestions::logosDue() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return logosDueLocked();
+}
+
+void CatalogSuggestions::loadLogos(const OrgCancellation& cancellation) {
+    std::shared_ptr<const CatalogMatcher> current;
+    std::uint64_t config = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!logosDueLocked()) return;
+        logoNext_ = clock_() + std::chrono::hours(1);
+        config = logoConfig_;
+        current = matcher_;
+    }
+    const auto stopped = [&] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return config != logoConfig_ || (cancellation && cancellation());
+    };
+    if (stopped()) return;
+    std::string body;
+    std::map<std::string, std::string> index;
+    if (reader_(OrgDocument::logos, body) != OrgRefreshResult::published ||
+        orgLogoIndex(body, current->snapshot(), stopped, index) != OrgRefreshResult::published)
+        return;  // the previous logo data stays
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (config != logoConfig_) return;
+    logoIndex_ = std::move(index);
+    logoNext_ = clock_() + std::chrono::hours(24);
+}
+
 std::string CatalogSuggestions::state() const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!enabled_) return "disabled";
@@ -138,6 +187,21 @@ std::optional<CatalogName> CatalogSuggestions::lookup(const std::string& id) con
     const auto found = current->snapshot().xmltv(id);
     if (!found.channel || found.unknownFeed || found.ambiguousFeed) return {};
     return CatalogName{found.channel->name, found.feed ? found.feed->name : std::string{}};
+}
+
+std::optional<std::string> CatalogSuggestions::logo(const CatalogMatchInput& input) const {
+    const auto current = matcher();
+    if (!current) return {};
+    const auto match = current->match(input);
+    if ((match.state != CatalogMatchState::manual && match.state != CatalogMatchState::strong) ||
+        match.candidates.size() != 1) return {};
+    const auto& candidate = match.candidates.front();
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = candidate.feed
+        ? logoIndex_.find(candidate.channel->id + '@' + candidate.feed->id) : logoIndex_.end();
+    if (found == logoIndex_.end()) found = logoIndex_.find(candidate.channel->id);
+    if (found == logoIndex_.end()) return {};
+    return found->second;
 }
 
 std::string CatalogSuggestions::search(const std::string& query) const {

@@ -225,7 +225,7 @@ int main()
         SecurityHttpGateBrowserTestFixture fixture;
         assert(fixture.grantRepository.ensureGrant(
             fixture.actorId, "media.live.play", "backend-a"));
-        for (const std::string route : {"library", "groups", "channels"}) {
+        for (const std::string route : {"library", "groups", "channels", "catalog-logo"}) {
             const auto path = "/api/v1/addons/iptv/" + route;
             const auto allowed = fixture.gate.evaluate(browserGet(
                 fixture, path + "?backendId=backend-a"));

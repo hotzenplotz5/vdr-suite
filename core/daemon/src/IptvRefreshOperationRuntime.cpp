@@ -61,7 +61,17 @@ void IptvRefreshOperationRuntime::schedule(std::string backend,Check check) {
                     if(catalog->state()!=before&&catalogChanged_)catalogChanged_();
                 } catch (...) { /* The last good catalog stays. */ }
             }
+            // Missing logos in small batches, so scheduled checks stay due.
+            bool more=false;
+            if(load&&catalog) {
+                try {
+                    auto* logos=sourceRuntime_.logos();
+                    if(logos&&catalog->state()=="ready")
+                        more=logos->fetch([this]{return stopping_.load();});
+                } catch (...) {}
+            }
             lock.lock();
+            if(more)catalogRequested_=true;
         }
     });
 }

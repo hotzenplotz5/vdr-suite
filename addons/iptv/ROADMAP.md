@@ -18,6 +18,8 @@ Maintainer approved this roadmap update on main. The former work/iptv-addon bran
 
 **IPTV.2b status 27.12.2026:** implementation complete: suggestions, persistent accept/correct/remove through the IPTV view, opt-in IPTV-org switch in the IPTV settings, catalog load on the schedule thread (not the refresh worker). UNIT/CONTRACT, DOM and source-level composition with real SQLite/source owner PASS; full daemon build/link, real HTTPS catalog fetch, CI, browser and REAL-VDR are NOT_VERIFIED, so acceptance is open. See [EVALUATION.md](EVALUATION.md).
 
+**IPTV.2c status 27.12.2026:** missing logos of manually mapped or strongly matched entries are cached on demand in private IPTV state and returned as `logoUrl` by the channels route. V2 decouples logo data from the catalog, needs a separate opt-in (off by default) and removes queue and cache on revocation. UNIT/CONTRACT with real bounded conversion and source-level composition PASS; full daemon build/link, real host downloads, browser and REAL-VDR are NOT_VERIFIED. Logo usage rights are NOT verified per logo: nothing is bundled, the maintainer approved separate opt-in, private cache and authenticated IPTV-channel-read delivery (28.12.2026); individual rights remain unverified. Failed cleanup is retried and revocation immediately denies reads, including re-enable until cleanup succeeds. Integration review: isolated C++ and four focused frontend fixtures PASS; full SQLite-backed and compiled security integration tests remain unverified here. See [EVALUATION.md](EVALUATION.md).
+
 ### IPTV.6 — shared EPG direction (26.12.2026, epgd alternative)
 
 - IPTV.6a–c: retain existing Extepg handoff, scheduling and provider acquisition; real VDR round trip remains open.

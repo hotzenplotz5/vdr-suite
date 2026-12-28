@@ -14,6 +14,22 @@ struct CatalogView {
     std::string state = "disabled";
     std::vector<std::string> rows;
     std::string results = "[]";
+    std::vector<std::string> logos;  // served path per row, "" for none
+    bool pending = false;            // logos are queued for download
+};
+// Optional logo cache behind the catalog.
+class ICatalogLogos {
+public:
+    virtual ~ICatalogLogos() = default;
+    // Memory and one stat. Returns the opaque cached PNG name, or "" and queues it.
+    virtual std::string served(const std::string& sourceUrl) = 0;
+    virtual std::optional<std::string> read(const std::string& name) = 0;
+    virtual bool pending() const = 0;
+    // Without permission nothing is queued or downloaded: the queue is dropped,
+    // a running batch stops and cached catalog logos are removed.
+    virtual void allow(bool allowed) = 0;
+    // Network, background thread only. True while more work is queued.
+    virtual bool fetch(const OrgCancellation& cancellation) = 0;
 };
 struct CatalogName {
     std::string channel, feed;
@@ -25,7 +41,10 @@ class ICatalogSuggestions {
 public:
     virtual ~ICatalogSuggestions() = default;
     // Idempotent. A change drops the loaded data and cancels a running load.
-    virtual void configure(bool enabled, const std::string& countries) = 0;
+    // logos: the user's separate consent; logo data never affects the catalog.
+    virtual void configure(bool enabled, const std::string& countries, bool logos) = 0;
+    // True when consented logo data is missing and may be requested again.
+    virtual bool logosDue() const { return false; }
     // Network. Call on an existing background thread only.
     virtual void refreshIfStale(const OrgCancellation& cancellation) = 0;
     // "disabled", "loading", "unavailable" or "ready".
@@ -35,6 +54,8 @@ public:
         const std::vector<CatalogMatchInput>& inputs) const = 0;
     // Names of "Channel.cc" or "Channel.cc@Feed"; nullopt when not loaded.
     virtual std::optional<CatalogName> lookup(const std::string& id) const = 0;
+    // Catalog logo URL, only for a manual or strong identity.
+    virtual std::optional<std::string> logo(const CatalogMatchInput& input) const = 0;
     // JSON array of at most 20 channels for a manual correction.
     virtual std::string search(const std::string& query) const = 0;
 };
@@ -44,17 +65,21 @@ public:
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
     // Starts disabled.
     explicit CatalogSuggestions(OrgReader reader, Clock clock = {});
-    void configure(bool enabled, const std::string& countries) override;
+    void configure(bool enabled, const std::string& countries, bool logos = false) override;
+    bool logosDue() const override;
     // At most one load per 24 h, after a failure at most one attempt per hour.
     void refreshIfStale(const OrgCancellation& cancellation) override;
     std::string state() const override;
     std::optional<std::vector<std::string>> suggest(
         const std::vector<CatalogMatchInput>& inputs) const override;
     std::optional<CatalogName> lookup(const std::string& id) const override;
+    std::optional<std::string> logo(const CatalogMatchInput& input) const override;
     std::string search(const std::string& query) const override;
 
 private:
     std::shared_ptr<const CatalogMatcher> matcher() const;
+    void loadLogos(const OrgCancellation& cancellation);
+    bool logosDueLocked() const;
     OrgReader reader_;
     Clock clock_;
     mutable std::mutex mutex_;
@@ -62,7 +87,10 @@ private:
     std::string countries_;
     std::uint64_t config_ = 0;
     std::shared_ptr<const CatalogMatcher> matcher_;
-    std::chrono::steady_clock::time_point next_{};
+    std::chrono::steady_clock::time_point next_{}, logoNext_{};
+    bool logos_ = false;
+    std::uint64_t logoConfig_ = 0;
+    std::map<std::string, std::string> logoIndex_;
 };
 
 // The public iptv-org API; nothing is requested until configured as enabled.

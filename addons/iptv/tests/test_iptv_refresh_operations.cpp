@@ -27,7 +27,7 @@ int main() {
     struct Catalog final : ICatalogSuggestions {
         std::atomic<int> loads{0};
         std::atomic<bool> release{false};
-        void configure(bool,const std::string&) override {}
+        void configure(bool,const std::string&,bool) override {}
         void refreshIfStale(const OrgCancellation& cancelled) override {
             ++loads;
             while(!release&&!(cancelled&&cancelled()))std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -36,6 +36,7 @@ int main() {
         std::optional<std::vector<std::string>> suggest(const std::vector<CatalogMatchInput>&) const override {return {};}
         std::optional<CatalogName> lookup(const std::string&) const override {return {};}
         std::string search(const std::string&) const override {return "[]";}
+        std::optional<std::string> logo(const CatalogMatchInput&) const override {return {};}
     };
     const auto catalog=std::make_shared<Catalog>();
     runtime.setCatalog(catalog);

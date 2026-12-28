@@ -294,6 +294,26 @@ const OrgLogo* OrgSnapshot::logo(const OrgChannel& channel, std::string_view fee
     return general;
 }
 
+OrgRefreshResult orgLogoIndex(const std::string& body, const OrgSnapshot& snapshot,
+                              const OrgCancellation& cancellation,
+                              std::map<std::string, std::string>& index) {
+    const OrgOptions limits;
+    if (body.size() > limits.maxDocumentBytes) return OrgRefreshResult::limitExceeded;
+    std::size_t total = 0, complete = 0;
+    const auto result = records(body, limits.maxRecords,
+        [&] { return cancellation && cancellation(); }, [&](Record& r) {
+            ++total;
+            if (!usable(OrgDocument::logos, r)) return;
+            ++complete;
+            const auto channel = r.take("channel"), feed = r.take("feed"), url = r.take("url");
+            if (r.flags.count("in_use") && webUrl(url) && snapshot.channel(channel))
+                index.emplace(feed.empty() ? channel : channel + '@' + feed, url);
+        });
+    if (result != OrgRefreshResult::published) return result;
+    if (!total) return OrgRefreshResult::emptyCatalog;
+    return complete ? result : OrgRefreshResult::invalidDocument;
+}
+
 OrgRefreshResult OrgCatalog::refresh(const OrgReader& reader, const OrgOptions& options,
                                      const OrgCancellation& cancellation) {
     std::uint64_t ticket = 0;

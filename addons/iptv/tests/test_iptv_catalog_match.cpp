@@ -2,6 +2,9 @@
 // Synthetic fixtures only, no network.
 #include "IptvBrowseApi.h"
 #include "M3uSourceRuntime.h"
+#include "IptvCatalogLogos.h"
+#include "IExternalArtworkHttpTransport.h"
+#include <fstream>
 #include "IptvSourceMutation.h"
 #include "Database.h"
 
@@ -40,11 +43,24 @@ const std::string feeds = R"([
  {"channel":"Arte.fr","id":"German","name":"German","broadcast_area":["c/DE"]},
  {"channel":"DasErste.de","id":"Dup","name":"a"},{"channel":"DasErste.de","id":"Dup","name":"b"}])";
 
+const std::string logoList = R"([
+ {"channel":"ZDF.de","in_use":true,"url":"https://i.imgur.com/zdf.png"},
+ {"channel":"WDR.de","in_use":true,"url":"https://i.imgur.com/wdr.png"},
+ {"channel":"WDR.de","feed":"Koln","in_use":true,"url":"https://i.imgur.com/koeln.png"},
+ {"channel":"DasErste.de","in_use":true,"url":"https://i.imgur.com/erste.png"},
+ {"channel":"NewsA.de","in_use":true,"url":"https://i.imgur.com/news.png"}])";
+
 struct Source {
-    std::string channelJson = channels, feedJson = feeds;
-    int calls = 0;
+    std::string channelJson = channels, feedJson = feeds, logoJson = logoList;
+    int calls = 0, logoCalls = 0;
+    R logoResult = R::published;
     OrgReader reader() {
         return [this](OrgDocument d, std::string& body) {
+            if (d == OrgDocument::logos) {
+                ++logoCalls;
+                body = logoJson;
+                return logoResult;
+            }
             ++calls;
             CHECK(d == OrgDocument::channels || d == OrgDocument::feeds);
             body = d == OrgDocument::channels ? channelJson : feedJson;
@@ -193,6 +209,237 @@ void lifecycle() {
     CHECK(makeIptvCatalogSuggestions()->state() == "disabled");
 }
 
+struct FakeTransport final : IExternalArtworkHttpTransport {
+    std::string body = "\x89PNG\r\n\x1a\nsource";
+    long status = 200;
+    std::vector<ExternalArtworkHttpRequest> seen;
+    std::function<void()> during;
+    ExternalArtworkHttpResponse perform(const ExternalArtworkHttpRequest& request) override {
+        seen.push_back(request);
+        if (during) during();
+        ExternalArtworkHttpResponse response;
+        response.statusCode = status;
+        response.body = body;
+        return response;
+    }
+};
+
+void logos() {
+    auto root = (std::filesystem::temp_directory_path() / "iptv-logo-XXXXXX").string();
+    CHECK(mkdtemp(root.data()));
+    const auto transport = std::make_shared<FakeTransport>();
+    auto now = std::chrono::steady_clock::now();
+    int converted = 0;
+    CatalogLogos cache(root, transport,
+        [&](const std::string&, const std::string&) {
+            ++converted;
+            return std::string("\x89PNG\r\n\x1a\nsmall");
+        },
+        [&] { return now; });
+    cache.allow(true);
+    const std::string url = "https://i.imgur.com/a.png";
+    CHECK(cache.served("http://i.imgur.com/a.png").empty() && !cache.pending());
+    CHECK(cache.served(url).empty() && cache.served(url).empty() && cache.pending());
+    CHECK(transport->seen.empty());  // reading a list never downloads
+    CHECK(!cache.fetch({}));
+    CHECK(transport->seen.size() == 1 && converted == 1);
+    CHECK(transport->seen[0].maximumResponseBytes == 1024 * 1024 && transport->seen[0].bearerToken.empty());
+    const auto path = cache.served(url);
+    CHECK(browse_detail::logoName(path));
+    CHECK(cache.read(path).has_value());
+    CHECK(!cache.read("../" + path) && !cache.read("1.svg"));
+    CHECK(std::filesystem::file_size(root + "/catalog-logos/" + path) == 13);
+    cache.fetch({});
+    CHECK(transport->seen.size() == 1);  // cached logos are not fetched again
+    // Failures and non-raster content wait a day.
+    transport->status = 404;
+    cache.served("https://i.imgur.com/gone.png");
+    cache.fetch({});
+    transport->status = 200;
+    transport->body = "<svg/>";
+    cache.served("https://i.imgur.com/vector.svg");
+    cache.fetch({});
+    CHECK(converted == 1 && transport->seen.size() == 3);
+    CHECK(cache.served("https://i.imgur.com/gone.png").empty() && !cache.pending());
+    now += std::chrono::hours(25);
+    cache.served("https://i.imgur.com/gone.png");
+    CHECK(cache.pending());
+    CHECK(!cache.fetch([] { return true; }) && transport->seen.size() == 3);  // shutdown
+    cache.fetch({});
+    // Bounded batches and queue.
+    for (int i = 0; i < 500; ++i) cache.served("https://i.imgur.com/" + std::to_string(i) + ".png");
+    const auto before = transport->seen.size();
+    CHECK(cache.fetch({}) && transport->seen.size() == before + CatalogLogos::batch);
+    int batches = 1;
+    while (cache.fetch({})) ++batches;
+    CHECK(transport->seen.size() == before + CatalogLogos::maximumQueued);
+
+    // The approved hosts of the real transport: everything else never connects.
+    const auto real = makeIptvCatalogLogos(root);
+    real->allow(true);
+    CHECK(real->served("https://127.0.0.1/a.png").empty());
+    CHECK(!real->fetch({}) && real->served("https://127.0.0.1/a.png").empty());
+
+    // Real bounded thumbnail: transparency survives as PNG.
+    const auto sample = root + "/sample.png";
+    CHECK(std::system(("/usr/bin/ffmpeg -v error -f lavfi -i color=c=red@0.0:s=800x400,format=rgba "
+                       "-frames:v 1 " + sample).c_str()) == 0);
+    std::ifstream in(sample, std::ios::binary);
+    transport->body.assign(std::istreambuf_iterator<char>(in), {});
+    CHECK(mkdir((root+"/real").c_str(),0700)==0);
+    CatalogLogos converting(root + "/real", transport);
+    converting.allow(true);
+    converting.served(url);
+    converting.fetch({});
+    const auto stored = converting.served(url);
+    CHECK(!stored.empty());
+    std::ifstream out(root + "/real/catalog-logos/" + stored, std::ios::binary);
+    const std::string image(std::istreambuf_iterator<char>(out), {});
+    CHECK(image.size() > 26 && static_cast<unsigned char>(image[19]) == 240);  // IHDR width
+    CHECK(image[25] == 6);  // PNG colour type RGBA
+    std::filesystem::remove_all(root);
+}
+
+void logoData() {
+    const CatalogMatchInput zdf{"ZDF", "ZDF.de", "DE", ""};
+    for (const char* broken : {"", "[]", "<html>", "[{}]", "[{\"channel\":1}]", "unreachable"}) {
+        Source source;
+        const bool unreachable = std::string(broken) == "unreachable";
+        if (unreachable) source.logoResult = R::readError;
+        else source.logoJson = broken;
+        CatalogSuggestions catalog(source.reader());
+        catalog.configure(true, "", true);
+        catalog.refreshIfStale({});
+        CHECK(catalog.state() == "ready" && catalog.lookup("ZDF.de"));
+        CHECK(catalog.suggest({zdf})->at(0).find("\"match\":\"strong\"") != std::string::npos);
+        CHECK(source.logoCalls == 1 && !catalog.logo(zdf) && !catalog.logosDue());
+    }
+    // A throwing logo request is contained as well.
+    Source source;
+    const auto reader = source.reader();
+    CatalogSuggestions throwing([&](OrgDocument d, std::string& body) {
+        if (d == OrgDocument::logos) throw 1;
+        return reader(d, body);
+    });
+    throwing.configure(true, "", true);
+    throwing.refreshIfStale({});
+    CHECK(throwing.state() == "ready");
+    // Without consent logos.json is never requested.
+    Source quiet;
+    auto now = std::chrono::steady_clock::now();
+    CatalogSuggestions catalog(quiet.reader(), [&] { return now; });
+    catalog.configure(true, "");
+    catalog.refreshIfStale({});
+    now += std::chrono::hours(48);
+    catalog.refreshIfStale({});
+    CHECK(quiet.logoCalls == 0 && !catalog.logo(zdf) && !catalog.logosDue());
+    // Consent loads only the logo data; revoking drops it, the catalog stays.
+    const int catalogCalls = quiet.calls;
+    catalog.configure(true, "", true);
+    CHECK(catalog.state() == "ready" && catalog.logosDue());
+    catalog.refreshIfStale({});
+    CHECK(quiet.calls == catalogCalls && quiet.logoCalls == 1 && catalog.logo(zdf));
+    catalog.configure(true, "", false);
+    CHECK(catalog.state() == "ready" && !catalog.logo(zdf));
+    // A later failure retries after an hour and recovers.
+    quiet.logoResult = R::readError;
+    catalog.configure(true, "", true);
+    catalog.refreshIfStale({});
+    catalog.refreshIfStale({});
+    CHECK(quiet.logoCalls == 2);
+    now += std::chrono::hours(2);
+    quiet.logoResult = R::published;
+    catalog.refreshIfStale({});
+    CHECK(quiet.logoCalls == 3 && catalog.logo(zdf));
+}
+
+// Revoked permission: nothing queued, nothing downloaded, nothing left behind.
+void permission() {
+    auto root = (std::filesystem::temp_directory_path() / "iptv-consent-XXXXXX").string();
+    CHECK(mkdtemp(root.data()));
+    const auto transport = std::make_shared<FakeTransport>();
+    CatalogLogos cache(root, transport,
+        [](const std::string&, const std::string&) { return std::string("\x89PNG\r\n\x1a\nx"); });
+    const auto url = [](int i) { return "https://i.imgur.com/" + std::to_string(i) + ".png"; };
+    CHECK(cache.served(url(0)).empty() && !cache.pending());  // none without consent
+    cache.allow(true);
+    cache.served(url(0));
+    cache.fetch({});
+    const auto stored = cache.served(url(0));
+    CHECK(!stored.empty());
+    for (int i = 1; i < 30; ++i) cache.served(url(i));
+    cache.allow(false);
+    CHECK(!cache.pending() && !cache.fetch({}) && transport->seen.size() == 1);
+    CHECK(cache.served(url(0)).empty());
+    CHECK(!std::filesystem::exists(root + "/catalog-logos/" + stored));
+    // Revoked while a download runs: its result is discarded, the batch stops.
+    cache.allow(true);
+    for (int i = 1; i < 5; ++i) cache.served(url(i));
+    transport->during = [&] { cache.allow(false); };
+    CHECK(!cache.fetch({}) && transport->seen.size() == 2);
+    CHECK(std::filesystem::is_empty(root + "/catalog-logos"));
+    transport->during = {};
+    cache.allow(true);
+    CHECK(!cache.pending() && !cache.fetch({}));
+    std::filesystem::remove_all(root);
+}
+
+void cleanupRegression() {
+    auto root=(std::filesystem::temp_directory_path()/"iptv-cleanup-XXXXXX").string();
+    CHECK(mkdtemp(root.data()));
+    const auto transport=std::make_shared<FakeTransport>();
+    int converted=0;
+    bool throwConversion=false;
+    CatalogLogos cache(root,transport,[&](const std::string&,const std::string&)->std::string {
+        ++converted;
+        if(throwConversion)throw std::runtime_error("conversion failed");
+        return "\x89PNG\r\n\x1a\nx";
+    });
+    const auto url=[](int n){return "https://i.imgur.com/"+std::to_string(n)+".png";};
+    cache.allow(true);
+    cache.served(url(0));cache.fetch({});
+    const auto name=cache.served(url(0));
+    CHECK(!name.empty()&&cache.read(name));
+    const auto dir=root+"/catalog-logos";
+    const auto file=dir+"/"+name;
+    // Simulated inaccessible cache directory: deny reads regardless of cleanup.
+    CHECK(chmod(dir.c_str(),0555)==0);
+    cache.allow(false);
+    CHECK(!cache.read(name)&&std::filesystem::exists(file));
+    cache.allow(true); // re-enable must not bypass failed revocation cleanup
+    CHECK(!cache.read(name)&&cache.served(url(0)).empty()&&!cache.pending());
+    CHECK(chmod(dir.c_str(),0700)==0);
+    cache.allow(false);
+    CHECK(!std::filesystem::exists(file)&&!cache.read(name));
+    // A revocation inside the transport must prevent conversion and writes.
+    cache.allow(true);
+    cache.served(url(1));
+    transport->during=[&]{cache.allow(false);};
+    CHECK(!cache.fetch({})&&converted==1&&std::filesystem::is_empty(dir));
+    transport->during={};
+    // A throwing conversion cannot strand a private source temporary.
+    cache.allow(true);
+    cache.served(url(2));
+    throwConversion=true;
+    CHECK(!cache.fetch({})&&converted==2&&std::filesystem::is_empty(dir));
+    cache.allow(false);
+    CHECK(std::filesystem::is_empty(dir));
+    std::filesystem::remove_all(root);
+}
+void logoRequest() {
+    BrowseRequest request;
+    const std::string base="/api/v1/addons/iptv/catalog-logo?backendId=a&name=";
+    CHECK(parseBrowseRequest(base+"123.png",request)&&request.endpoint==BrowseEndpoint::Logo);
+    CHECK(request.backendId=="a"&&request.logoName=="123.png");
+    for(const auto* name:{"../123.png","123.svg","%31.png","123.png&backendId=b","123.png&name=9.png","123.png&x=1"})
+        CHECK(!parseBrowseRequest(base+name,request));
+    const auto denied=catalogLogoApi(false,std::string("image"));
+    CHECK(denied.statusCode==404);
+    CHECK(catalogLogoApi(true,{}).statusCode==404);
+    const auto image=catalogLogoApi(true,std::string("image"));
+    CHECK(image.statusCode==200&&image.body=="image"&&image.contentType=="image/png");
+    CHECK(image.headers.at("Cache-Control")=="private, no-store");
+}
 void requests() {
     SourceMutationRequest q;
     const std::string head = "{\"backendId\":\"a\",\"sourceId\":\"" + std::string(32, 'a') +
@@ -209,6 +456,8 @@ void requests() {
             input + "\",\"version\":0}", q);
     };
     CHECK(config("off") && config("on") && config("on:DE,AT"));
+    CHECK(config("on+logos") && config("on+logos:DE,AT"));
+    CHECK(!config("off+logos") && !config("off:DE") && !config("on+x"));
     CHECK(!config("on:de") && !config("https://x.invalid") && !config("on", std::string(32, 'a')));
 }
 
@@ -248,19 +497,30 @@ void composition() {
         CHECK(!parseBrowseRequest(uri + "&matches=0", request));
         CHECK(!parseBrowseRequest(uri + "&catalogQuery=zdf", request));
         CHECK(parseBrowseRequest(uri + "&matches=1&catalogQuery=WDR%20Aachen", request));
+        const auto transport = std::make_shared<FakeTransport>();
+        const auto cache = std::make_shared<CatalogLogos>(privateDir, transport,
+            [](const std::string&, const std::string&) { return std::string("\x89PNG\r\n\x1a\nx"); });
+        owner.setLogos(cache);
         const CatalogSuggest suggest = [&](const SourceMetadata& s, const std::vector<CatalogRow>& rows,
-                                           const std::string& query) {
-            return owner.suggest(s, rows, query);
+                                           const std::string& query, bool details) {
+            return owner.suggest(s, rows, query, details);
         };
+        const auto plain = [&] {
+            BrowseRequest list;
+            CHECK(parseBrowseRequest(uri, list));
+            return browseApi(list, true, &repository, nullptr, {}, suggest).body;
+        };
+        CHECK(plain().find("logoUrl") == std::string::npos && !cache->pending());
         const auto body = [&] { return browseApi(request, true, &repository, nullptr, {}, suggest).body; };
         CHECK(body().find("\"catalogState\":\"disabled\"") != std::string::npos);
         CHECK(!repository.catalogConfig("a").enabled);
         CHECK(repository.saveCatalogConfig("a", 0, true, "DE"));
         CHECK(!repository.saveCatalogConfig("a", 0, false, ""));  // stale version
         CHECK(!repository.saveCatalogConfig("a", 1, true, "de;"));
+        CHECK(!repository.catalogConfig("a").logos);
         CHECK(body().find("\"catalogState\":\"loading\"") != std::string::npos);
         CHECK(owner.catalogStatus("a") ==
-            "{\"enabled\":true,\"countries\":\"DE\",\"version\":1,\"state\":\"loading\"}");
+            "{\"enabled\":true,\"logos\":false,\"countries\":\"DE\",\"version\":1,\"state\":\"loading\"}");
         catalog->refreshIfStale({});
         const auto ready = body();
         CHECK(ready.find("\"catalogState\":\"ready\"") != std::string::npos);
@@ -269,6 +529,22 @@ void composition() {
         if (ready.find("catalogResults\":[{") == std::string::npos) std::cerr << ready << "\n";
     CHECK(ready.find("\"catalogResults\":[{\"channelId\":\"WDR.de\"") != std::string::npos);
         CHECK(ready.find("example.invalid") == std::string::npos);
+        // An existing opt-in without logo consent requests no logo at all.
+        CHECK(!cache->pending() && upstream.logoCalls == 0 && ready.find("logoUrl") == std::string::npos);
+        CHECK(repository.saveCatalogConfig("a", 1, true, "DE", true));
+        CHECK(repository.catalogConfig("a").logos);
+        owner.syncCatalog("a");
+        catalog->refreshIfStale({});
+        CHECK(upstream.logoCalls == 1);
+        body();
+        // Only the strong ZDF entry gets a logo; the ambiguous one never does.
+        CHECK(cache->pending());
+        cache->fetch({});
+        CHECK(transport->seen.size() == 1 && transport->seen[0].url == "https://i.imgur.com/zdf.png");
+        const auto listed = plain();
+        CHECK(listed.find("\"logoUrl\":\"/api/v1/addons/iptv/catalog-logo?backendId=a&name=") != std::string::npos);
+        CHECK(listed.find("logoUrl") == listed.rfind("logoUrl"));
+        CHECK(listed.find("catalog\":{") == std::string::npos && listed.find("catalogState") == std::string::npos);
         BrowseRequest inventory;
         CHECK(parseBrowseRequest("/api/v1/addons/iptv/sources?backendId=a", inventory));
         CHECK(browseApi(inventory, true, &repository, nullptr, {}, {},
@@ -288,6 +564,21 @@ void composition() {
         CHECK(view.rows[0].find("DasErste.de") != std::string::npos);  // beats the tvg-id
         CHECK(view.rows[1].find("NewsB.de") != std::string::npos);
         CHECK(repository.catalogMappings(source).size() == 2);
+        // Mapped entries use the logo of the user's choice.
+        transport->seen.clear();
+        owner.suggest(source, rows, {}, false);
+        CHECK(cache->pending());
+        cache->fetch({});
+        CHECK(transport->seen.size() == 1 && transport->seen[0].url == "https://i.imgur.com/erste.png");
+        // Disabling the catalog cancels what is queued and revokes consent.
+        for (int i = 0; i < 3; ++i) cache->served("https://i.imgur.com/q" + std::to_string(i) + ".png");
+        CHECK(cache->pending());
+        CHECK(repository.saveCatalogConfig("a", 2, false, "", true));
+        CHECK(!repository.catalogConfig("a").logos);
+        owner.syncCatalog("a");
+        transport->seen.clear();
+        CHECK(!cache->pending() && !cache->fetch({}) && transport->seen.empty());
+        CHECK(repository.saveCatalogConfig("a", 3, true, "DE"));
         db.close();
     }
     // Restart: new owner objects, no catalog loaded, then a changed source URL.
@@ -315,11 +606,11 @@ void composition() {
     CHECK(owner.refresh(*repository.read("a", sourceId)).state == PersistentRefreshState::published);
     source = *repository.read("a", sourceId);
     CHECK(!mapped(owner.suggest(source, *repository.page(source, {})), 0));
-    CHECK(repository.saveCatalogConfig("a", 1, false, ""));
+    CHECK(repository.saveCatalogConfig("a", 4, false, ""));
     CHECK(owner.suggest(source, *repository.page(source, {})).state == "disabled");
 
     // Existing manual guide mapping of a verified channel still wins.
-    CHECK(repository.saveCatalogConfig("a", 2, true, ""));
+    CHECK(repository.saveCatalogConfig("a", 5, true, ""));
     rows = *repository.page(source, {});
     CHECK(db.execute("CREATE TABLE iptv_native_binding(backend TEXT,source TEXT,entry TEXT,"
         "revision INTEGER,tid INTEGER,verified INTEGER)"));
@@ -343,6 +634,11 @@ int main() {
     matching();
     lifecycle();
     requests();
+    logos();
+    logoData();
+    permission();
+    cleanupRegression();
+    logoRequest();
     composition();
     std::cout << "IPTV catalog matching: PASS\n";
 }

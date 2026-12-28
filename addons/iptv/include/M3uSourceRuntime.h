@@ -1,4 +1,5 @@
 #pragma once
+#include <mutex>
 #include "IptvCatalogSuggestions.h"
 #include "M3uPersistentCatalog.h"
 #include "XtreamStatus.h"
@@ -29,11 +30,14 @@ public:
     // Optional catalog, set once before workers start.
     void setCatalog(std::shared_ptr<ICatalogSuggestions> catalog) { suggestions_=std::move(catalog); }
     ICatalogSuggestions* catalog() const { return suggestions_.get(); }
+    void setLogos(std::shared_ptr<ICatalogLogos> logos) { logos_=std::move(logos); }
+    ICatalogLogos* logos() const { return logos_.get(); }
     // Applies the stored configuration of the backend to the catalog.
     void syncCatalog(const std::string& backend);
+    std::optional<std::string> catalogLogo(const std::string& backend,const std::string& name);
     // Stored mappings first, then suggestions. Hints and manual keys stay here.
     CatalogView suggest(const SourceMetadata& source,const std::vector<CatalogRow>& rows,
-        const std::string& query={});
+        const std::string& query={},bool details=true);
     // target: "Channel.cc[@Feed]", or "-" to remove the user's mapping.
     enum class MappingResult { saved, unknownEntry, unknownChannel, conflict };
     MappingResult saveMapping(const SourceMetadata& source,const std::string& entryId,const std::string& target);
@@ -41,6 +45,8 @@ public:
     std::string catalogStatus(const std::string& backend);
 private:
     std::shared_ptr<ICatalogSuggestions> suggestions_;
+    std::shared_ptr<ICatalogLogos> logos_;
+    std::mutex catalogConfigMutex_;  // a stale read must not re-enable
     IptvCatalogRepository& repository_;
     std::string directory_;
     XtreamStatus accounts_;

@@ -958,7 +958,7 @@
     if(body&&body.kind==='catalog'){
       const {version,...fields}=body;
       if(fields.sourceId!==''||!Number.isSafeInteger(version)||version<0||
-         typeof fields.input!=='string'||!/^(off|on|on:[A-Z,]{0,256})$/.test(fields.input))throw new Error('Invalid IPTV catalog setting');
+         typeof fields.input!=='string'||!/^(off|on(\+logos)?(:[A-Z,]{0,256})?)$/.test(fields.input))throw new Error('Invalid IPTV catalog setting');
       const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
       return {...base,kind:'catalog',version};
     }

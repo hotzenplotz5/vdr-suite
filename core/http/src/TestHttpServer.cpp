@@ -2356,7 +2356,8 @@ HttpServerResponse TestHttpServer::handleRequest(
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/sources" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/iptv/library" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/iptv/groups" ||
-                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/channels")
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/channels" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/catalog-logo")
         {
             apiResponse=iptvBrowseLookup_
                 ? iptvBrowseLookup_(gate.context,request.path,gate.authorizationDecision.backendId,

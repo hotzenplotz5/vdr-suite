@@ -120,6 +120,12 @@ private:
     std::shared_ptr<const OrgSnapshot> snapshot_;
 };
 
+// logos.json on its own, so that it can never affect the channel catalog.
+// Fills "Channel" or "Channel@Feed" -> URL for channels of the snapshot.
+OrgRefreshResult orgLogoIndex(const std::string& body, const OrgSnapshot& snapshot,
+                              const OrgCancellation& cancellation,
+                              std::map<std::string, std::string>& index);
+
 // Reads <baseUrl>/<document> through the existing external HTTPS transport,
 // which owns the SSRF contract: allowed hosts only, HTTPS, no redirects, no
 // private addresses, at most 32 MiB and 30 s per document. It cannot abort a

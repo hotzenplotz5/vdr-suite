@@ -16,6 +16,7 @@ All routes below require an authenticated existing Suite actor; they are not an 
 | GET `library?backendId=...` | `channels.view` or `media.live.play` on exact backend | `enabled` and source metadata with opaque `sourceId`, name, kind, current `generation`, `catalogCurrent`; disabled is empty. |
 | GET `groups?backendId=...&sourceId=...&generation=...` | Same channel/live rights | `items` of group name and count; optional `search`, `limit` (1–100, default 50), `after` (exact previous group name including empty). |
 | GET `channels?backendId=...&sourceId=...&generation=...` | Same channel/live rights | `items` of entryId/name/group/kind/position; optional `search`, `group`, `limit`, `after` (nonnegative prior position; omit for first page). |
+| GET `catalog-logo?backendId=...&name=...` | Same channel/live rights, exact backend, active IPTV and persisted logo consent | Opaque numeric PNG name from the channel list; private/no-store PNG, or 404 for an unavailable logo. No provider URL or public static file. |
 
 Every page includes the requested source and generation plus `nextAfter` (null when fewer than the requested limit; a full terminal page can yield a final empty continuation). Pass the generation returned by the library; stale generation returns 409 and the client should reread the library. Source revision changes may leave last-good display metadata with `catalogCurrent=false`; this never authorizes old stream admission. No raw stream URLs or provider hints in public responses. Source create/edit and refresh submission are implemented in source; removal, file upload and actual playback routes are still pending. This is a source-level contract, not live API or OpenAPI/SDK acceptance.
 
@@ -38,3 +39,5 @@ The optional module is reached from the existing shell's IPTV tab only after the
 ## Optional channel catalog
 
 Off by default. Enable **IPTV-org verwenden** in the IPTV add-on settings (optionally with country codes such as `DE,AT,CH`). In the IPTV view, **Senderzuordnung** shows suggestions; an administrator can accept, search for another channel or remove the mapping. Mappings are stored by VDR-Suite and never change playlist entries or VDR channels.
+
+**Fehlende Senderlogos herunterladen** is a separate opt-in, off by default: missing logos of mapped or strongly matched channels are then cached and shown at the next list load. Third-party logo rights are not verified. New catalog logos are stored in private IPTV state and delivered only through the authorized IPTV channel-read API; switching it off denies reads, clears the queue and removes cached files (failed cleanup is retried and prevents access even on re-enable until it succeeds). Own logo files keep precedence.

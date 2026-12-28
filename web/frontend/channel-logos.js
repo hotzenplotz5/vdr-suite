@@ -170,7 +170,7 @@ function channelLogoInitial(title) {
   return Array.from(text)[0].toLocaleUpperCase('de-DE');
 }
 
-function createChannelLogoElement(title, channelId, iptv = false) {
+function createChannelLogoElement(title, channelId, iptv = false, catalogLogo = '') {
   const frame = document.createElement('div');
   frame.className = 'channel-logo-frame';
   frame.title = 'Logo-Kandidaten: ' + uniqueChannelLogoCandidates(title, channelId).slice(0, 4).join(' | ');
@@ -186,6 +186,8 @@ function createChannelLogoElement(title, channelId, iptv = false) {
     const name=normalizeChannelLogoName(title);
     if(/^[a-z0-9äöüß ()+._-]{1,100}$/.test(name))
       candidates.push('/channel-logos/iptv/'+encodeURIComponent(name)+'.png');
+    // Last choice: the daemon's cached catalog logo; local logos stay first.
+    if(/^\/api\/v1\/addons\/iptv\/catalog-logo\?backendId=[A-Za-z0-9_.-]{1,128}&name=[0-9]{1,20}\.png$/.test(catalogLogo||''))candidates.push(catalogLogo);
   }
   if (candidates.length === 0) {
     return frame;

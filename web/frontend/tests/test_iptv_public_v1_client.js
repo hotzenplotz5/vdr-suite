@@ -88,7 +88,9 @@ async function run(){
   assert.throws(()=>api.saveIptvSource(options,{...mapping,entryId:'x'}));
   const catalog={sourceId:'',expectedRevision:0,name:'catalog',kind:'catalog',input:'on:DE,AT',version:0};
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},catalog);
+  await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},{...catalog,input:'on+logos:DE'});
   assert.throws(()=>api.saveIptvSource(options,{...catalog,input:'https://x.invalid'}));
+  assert.throws(()=>api.saveIptvSource(options,{...catalog,input:'off+logos'}));
   await api.getIptvChannels({...options,query:{sourceId,generation,matches:'1',catalogQuery:'WDR Köln'}});
   console.log('IPTV public v1 client: PASS');
 }

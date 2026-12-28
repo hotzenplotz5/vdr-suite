@@ -12,7 +12,7 @@
 #include <utility>
 
 namespace vdrsuite::iptv {
-enum class BrowseEndpoint { Sources, Library, Groups, Channels };
+enum class BrowseEndpoint { Sources, Library, Groups, Channels, Logo };
 struct BrowseRequest {
     BrowseEndpoint endpoint = BrowseEndpoint::Library;
     std::string backendId, sourceId, generation, search;
@@ -20,10 +20,10 @@ struct BrowseRequest {
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
     bool matches = false;
-    std::string catalogQuery;
+    std::string catalogQuery, logoName;
 };
 using CatalogSuggest = std::function<CatalogView(
-    const SourceMetadata&, const std::vector<CatalogRow>&, const std::string&)>;
+    const SourceMetadata&, const std::vector<CatalogRow>&, const std::string&, bool details)>;
 using CatalogStatus = std::function<std::string(const std::string& backend)>;
 namespace browse_detail {
 inline bool token(const std::string& value, std::size_t maximum) {
@@ -31,6 +31,11 @@ inline bool token(const std::string& value, std::size_t maximum) {
         std::all_of(value.begin(),value.end(),[](unsigned char c){
             return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.';
         });
+}
+inline bool logoName(const std::string& value) {
+    return value.size()>4 && value.size()<=24 &&
+        value.compare(value.size()-4,4,".png")==0 &&
+        std::all_of(value.begin(),value.end()-4,[](char c){return c>='0'&&c<='9';});
 }
 inline bool opaque(const std::string& value) {
     return value.size()==32 && std::all_of(value.begin(),value.end(),[](char c){
@@ -90,6 +95,7 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     else if(endpoint=="library")q.endpoint=BrowseEndpoint::Library;
     else if(endpoint=="groups")q.endpoint=BrowseEndpoint::Groups;
     else if(endpoint=="channels")q.endpoint=BrowseEndpoint::Channels;
+    else if(endpoint=="catalog-logo")q.endpoint=BrowseEndpoint::Logo;
     else return false;
     std::map<std::string,std::string> args;
     for(auto pos=at+1;;) {
@@ -106,6 +112,10 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     };
     // Raw backend ID matches the exact canonical SecurityHttpGate scope.
     if(!take("backendId",q.backendId)||!token(q.backendId,128))return false;
+    if(q.endpoint==BrowseEndpoint::Logo) {
+        if(!take("name",q.logoName)||!logoName(q.logoName)||!args.empty())return false;
+        out=std::move(q);return true;
+    }
     if(q.endpoint==BrowseEndpoint::Library||(q.endpoint==BrowseEndpoint::Sources&&args.empty())) {
         if(!args.empty())return false;
         out=std::move(q);return true;
@@ -148,6 +158,12 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     if(!args.empty())return false;
     out=std::move(q);return true;
 }
+// Only reached after exact-backend channel-view authorization and activation.
+inline ApiResponse catalogLogoApi(bool enabled,const std::optional<std::string>& image) {
+    if(!enabled||!image)return browse_detail::error(404,"iptv_logo_unavailable");
+    return {200,"image/png",*image,{{"Cache-Control","private, no-store"},
+        {"X-Content-Type-Options","nosniff"},{"Vary","Cookie, Authorization"}}};
+}
 // Caller supplies the authorized backend, actual installed/runtime state and
 // persisted activation. This projection never resolves private stream locators.
 inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
@@ -161,6 +177,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
         return json(200,"{\"backendId\":"+quote(q.backendId)+",\"enabled\":false,\"sources\":[]}");
     }
     if(!repository)return error(503,"iptv_runtime_unavailable");
+    if(q.endpoint==BrowseEndpoint::Logo)return error(404,"iptv_logo_unavailable");
     if(inventory&&!q.sourceId.empty()) {
         const auto source=repository->read(q.backendId,q.sourceId);
         if(!source||source->activeGeneration!=q.generation)return error(409,"iptv_catalog_changed");
@@ -226,8 +243,8 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
         if(q.after<0)totals=",\"total\":"+std::to_string(total);
         if(!rows)return error(409,"iptv_catalog_read_failed");
         CatalogView view;
+        if(suggest)view=suggest(*source,*rows,q.catalogQuery,q.matches);
         if(q.matches) {
-            if(suggest)view=suggest(*source,*rows,q.catalogQuery);
             totals+=",\"catalogState\":"+quote(view.state);
             if(!q.catalogQuery.empty())totals+=",\"catalogResults\":"+view.results;
         }
@@ -238,7 +255,9 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             body+="{\"entryId\":"+quote(row.entryId)+",\"name\":"+quote(row.name)+",\"group\":"+quote(row.group)+
                 ",\"kind\":"+quote(row.kind)+",\"position\":"+std::to_string(row.position);
             if(row.verifiedTid)body+=",\"nativeChannelId\":"+quote("I-1-"+std::to_string(row.verifiedTid)+"-1");
-            if(index<view.rows.size()&&!view.rows[index].empty())body+=",\"catalog\":"+view.rows[index];
+            if(q.matches&&index<view.rows.size()&&!view.rows[index].empty())body+=",\"catalog\":"+view.rows[index];
+            if(index<view.logos.size()&&logoName(view.logos[index]))
+                body+=",\"logoUrl\":"+quote("/api/v1/addons/iptv/catalog-logo?backendId="+q.backendId+"&name="+view.logos[index]);
             ++index;
             body+='}';
         }

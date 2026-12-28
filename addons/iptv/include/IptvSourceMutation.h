@@ -80,10 +80,12 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
             q.input.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._@-")!=std::string::npos)return false;
     }
     if(q.kind=="catalog") {
-        // input: "off", "on" or "on:DE,AT"
-        if(!q.sourceId.empty()||!c.consume(',')||!c.key("version")||!c.signedInteger(q.version)||q.version<0||
-            !(q.input=="off"||q.input=="on"||(q.input.rfind("on:",0)==0&&q.input.size()<=259&&
-              q.input.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ,",3)==std::string::npos)))return false;
+        // input: "off", "on[+logos]" or "on[+logos]:DE,AT"
+        if(!q.sourceId.empty()||!c.consume(',')||!c.key("version")||!c.signedInteger(q.version)||q.version<0)return false;
+        const auto colon=q.input.find(':');
+        const auto mode=q.input.substr(0,colon);
+        if(!(mode=="on"||mode=="on+logos"||q.input=="off")||(colon!=std::string::npos&&(q.input.size()>265||
+            q.input.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ,",colon+1)!=std::string::npos)))return false;
     }
     if(q.kind=="selection") {
         if(q.sourceId.empty()||!c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||q.generation.size()!=32||

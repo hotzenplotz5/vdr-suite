@@ -290,3 +290,23 @@ Titles ignore country prefixes, stream status tags, separators, umlaut spelling 
 **Measured** (build container, converted database CSV, not published API files; 50 entries): all countries load 0.26 s -O2 / 1.7 s -O0, peak 46 MB; DE 0.12 / 0.75 s, 17 MB; matching 50 entries below 1 ms.
 
 **Limits:** catalog in memory only (persistent cache is IPTV.2e) and reloaded on first use after a restart; while it loads, a due scheduled playlist check waits and shutdown can wait for the running download (at most 30 s per document); native Xtream live entries keep stream IDs as hints, so they match by name only; a country filter loads channels by their home country only; matching is exact after normalisation, not fuzzy; a LAN mirror is not supported; no accuracy figure on real provider playlists. Test: `make test-addon-iptv-match` (part of `test-addon-iptv-m3u`).
+
+## IPTV.2c missing channel logos — 27.12.2026
+
+**Consent:** downloading logos is a separate setting, off by default and also for existing IPTV-org users (`iptv_catalog_logo_consent`; no row means no consent). Disabling the catalog revokes it. Without consent neither `logos.json` nor a logo host is requested. Revocation drops the queue, stops a running batch, discards an in-flight result and removes the private cached catalog logos (retries failed cleanup; access stays denied even on re-enable until cleanup succeeds); one already running request (at most 8 s) cannot be aborted.
+
+**Decoupled:** `logos.json` is loaded after and apart from the channel catalog. A missing, broken or unreachable file never changes catalog state or matching; it is retried after an hour.
+
+**Identity:** only a stored user mapping, an existing manual guide mapping or a `strong` match. Suggested, weak, ambiguous and unmatched entries get no logo. A regional feed logo is preferred over the channel logo.
+
+**Reused owners:** `CurlExternalArtworkHttpTransport` (HTTPS, approved hosts, no redirects or private addresses, 1 MiB, 8 s), `MediaProcessRunner` with the thumbnail arguments of `cache_logos.py` (PNG, at most 240x144 and 256 KiB, transparency kept), the existing private IPTV state owner and authorized channel-read API `/api/v1/addons/iptv/catalog-logo` and the existing schedule thread. `ArtworkPreviewCache` was not used: it produces JPEG and would lose transparency.
+
+**Load:** nothing is downloaded for unviewed entries. Listing a page only checks files and queues; batches of 10, queue 200, 2000 files (oldest removed), failures retried after 24 h (in memory). A cached URL is never fetched again. New logos appear at the next list load.
+
+**Precedence:** local logos by channel ID or name stay first in the client; the catalog logo is the last candidate. M3U `tvg-logo` values are not stored or shown by the Suite today and are unchanged.
+
+**Coverage of the host list** (database@609d9473, logos in use: 35568): `i.imgur.com` 24256 and `upload.wikimedia.org` 3093, together 77 %. Other hosts and SVG (1375) are skipped.
+
+**Limits:** rights of third-party logos are not verified; new catalog logos are not in the anonymous channel-logo roots, use the existing exact-backend channel-view gate, require active IPTV and persisted consent, and return private/no-store; needs `/usr/bin/ffmpeg`. Test: `make test-addon-iptv-match`.
+
+**28.12.2026 integration review:** isolated C++ matching, real bounded thumbnail conversion, private cache/read, revocation (including failed cleanup and re-enable), separate catalog/logo failure and strict logo query tests; four focused frontend fixtures, standalone catalog target and C++ syntax check of source runtime and complete match test: PASS. Full SQLite-backed matching/M3U and compiled SecurityHttpGate suite need the complete checkout/build dependencies and remain unverified in this integration environment. Real remote logo retrieval, browser, daemon build and VDR are not verified.

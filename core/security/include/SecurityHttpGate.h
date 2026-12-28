@@ -1178,7 +1178,8 @@ public:
         const bool isIptvBrowseResource =
             path == "/api/v1/addons/iptv/library" ||
             path == "/api/v1/addons/iptv/groups" ||
-            path == "/api/v1/addons/iptv/channels";
+            path == "/api/v1/addons/iptv/channels" ||
+            path == "/api/v1/addons/iptv/catalog-logo";
         const bool isPublicChannelCollection =
             path == "/api/v1/channels" || isIptvBrowseResource;
         const bool isPublicEpgNowNext =

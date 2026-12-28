@@ -68,6 +68,7 @@ bool IptvCatalogRepository::ensureSchema() {
         "PRIMARY KEY(backend_id,source_id));"
         "CREATE TABLE IF NOT EXISTS iptv_catalog_config (backend_id TEXT PRIMARY KEY,enabled INTEGER NOT NULL,"
         "countries TEXT NOT NULL,version INTEGER NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS iptv_catalog_logo_consent (backend_id TEXT PRIMARY KEY);"
         "CREATE TABLE IF NOT EXISTS iptv_catalog_mapping (backend_id TEXT,source_id TEXT,name TEXT,grp TEXT,"
         "kind TEXT,hint_key TEXT,channel_id TEXT NOT NULL,feed_id TEXT NOT NULL,channel_name TEXT NOT NULL,"
         "PRIMARY KEY(backend_id,source_id,name,grp,kind,hint_key));"
@@ -354,12 +355,13 @@ bool IptvCatalogRepository::scheduleCurrent(const std::string& backend,const Pla
 }
 IptvCatalogConfig IptvCatalogRepository::catalogConfig(const std::string& backend) {
     auto lease=db_.acquireTransactionLease();
-    Statement s(db_,"SELECT enabled,countries,version FROM iptv_catalog_config WHERE backend_id=?1");
+    Statement s(db_,"SELECT enabled,countries,version,EXISTS(SELECT 1 FROM iptv_catalog_logo_consent "
+        "WHERE backend_id=?1) FROM iptv_catalog_config WHERE backend_id=?1");
     if(!s.text(1,backend)||s.step()!=SQLITE_ROW)return {};
-    return {s.integer(0)!=0,s.value(1),s.integer(2)};
+    return {s.integer(0)!=0,s.value(1),s.integer(2),s.integer(3)!=0};
 }
 bool IptvCatalogRepository::saveCatalogConfig(const std::string& backend,std::int64_t version,
-    bool enabled,const std::string& countries) {
+    bool enabled,const std::string& countries,bool logos) {
     if(backend.empty()||version<0||version==INT64_MAX||countries.size()>256||
        countries.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ,")!=countries.npos)return false;
     auto lease=db_.acquireTransactionLease();
@@ -367,7 +369,11 @@ bool IptvCatalogRepository::saveCatalogConfig(const std::string& backend,std::in
     if(!tx.active()||catalogConfig(backend).version!=version)return false;
     Statement s(db_,"INSERT OR REPLACE INTO iptv_catalog_config VALUES(?1,?2,?3,?4)");
     return s.text(1,backend)&&s.number(2,enabled?1:0)&&s.text(3,countries)&&s.number(4,version+1)&&
-        changed(db_,s)&&tx.commit();
+        changed(db_,s)&&[&]{
+            Statement consent(db_,enabled&&logos?"INSERT OR REPLACE INTO iptv_catalog_logo_consent VALUES(?1)":
+                "DELETE FROM iptv_catalog_logo_consent WHERE backend_id=?1");
+            return consent.text(1,backend)&&consent.step()==SQLITE_DONE;
+        }()&&tx.commit();
 }
 std::vector<IptvCatalogMapping> IptvCatalogRepository::catalogMappings(const SourceMetadata& e) {
     auto lease=db_.acquireTransactionLease();

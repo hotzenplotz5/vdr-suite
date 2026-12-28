@@ -189,21 +189,37 @@ std::string jsonText(const std::string& value) {
 }
 void M3uSourceRuntime::syncCatalog(const std::string& backend) {
     if(!suggestions_)return;
+    std::lock_guard<std::mutex> lock(catalogConfigMutex_);
     const auto config=repository_.catalogConfig(backend);
-    suggestions_->configure(config.enabled,config.countries);
+    suggestions_->configure(config.enabled,config.countries,config.logos);
+    if(logos_)logos_->allow(config.enabled&&config.logos);
+}
+std::optional<std::string> M3uSourceRuntime::catalogLogo(
+    const std::string& backend,const std::string& name) {
+    syncCatalog(backend);
+    return logos_?logos_->read(name):std::nullopt;
 }
 std::string M3uSourceRuntime::catalogStatus(const std::string& backend) {
     syncCatalog(backend);
     const auto config=repository_.catalogConfig(backend);
-    return std::string("{\"enabled\":")+(config.enabled?"true":"false")+",\"countries\":"+
+    return std::string("{\"enabled\":")+(config.enabled?"true":"false")+",\"logos\":"+(config.logos?"true":"false")+",\"countries\":"+
         jsonText(config.countries)+",\"version\":"+std::to_string(config.version)+",\"state\":"+
         jsonText(suggestions_?suggestions_->state():"disabled")+'}';
 }
 CatalogView M3uSourceRuntime::suggest(const SourceMetadata& source,
-    const std::vector<CatalogRow>& rows,const std::string& query) {
+    const std::vector<CatalogRow>& rows,const std::string& query,bool details) {
     CatalogView view;
     syncCatalog(source.backendId);
     if(suggestions_)view.state=suggestions_->state();
+    // The plain channel list only adds logos, and only with a loaded catalog.
+    if(!details&&(!logos_||view.state!="ready"))return view;
+    view.pending=logos_&&suggestions_&&suggestions_->logosDue();
+    if(!details&&!repository_.catalogConfig(source.backendId).logos)return view;
+    view.logos.resize(rows.size());
+    const auto logo=[&](std::size_t row,const CatalogMatchInput& input) {
+        if(!logos_||view.state!="ready")return;
+        if(const auto url=suggestions_->logo(input))view.logos[row]=logos_->served(*url);
+    };
     std::map<std::tuple<std::string,std::string,std::string,std::string>,IptvCatalogMapping> mappings;
     for(auto& m:repository_.catalogMappings(source))
         mappings[{m.name,m.group,m.kind,m.hintKey}]=m;
@@ -238,6 +254,7 @@ CatalogView M3uSourceRuntime::suggest(const SourceMetadata& source,
             view.rows[i]="{\"match\":\"manual\",\"mapped\":true,\"total\":1,\"candidates\":[{\"channelId\":"+
                 jsonText(m.channelId)+",\"name\":"+jsonText(m.channelName)+",\"feedId\":"+jsonText(m.feedId)+
                 ",\"feedName\":"+jsonText(m.feedId)+"}]}";
+            logo(i,{row.name,{},{},m.feedId.empty()?m.channelId:m.channelId+'@'+m.feedId});
             continue;
         }
         CatalogMatchInput input{row.name,hint,row.classification.substr(0,2),{}};
@@ -245,6 +262,7 @@ CatalogView M3uSourceRuntime::suggest(const SourceMetadata& source,
             const auto it=guide.find("I-1-"+std::to_string(row.verifiedTid)+"-1");
             if(it!=guide.end())input.explicitKey=it->second;
         }
+        logo(i,input);
         inputs.push_back(std::move(input));
         open.push_back(i);
     }
@@ -253,6 +271,7 @@ CatalogView M3uSourceRuntime::suggest(const SourceMetadata& source,
             for(std::size_t i=0;i<open.size()&&i<found->size();++i)view.rows[open[i]]=(*found)[i];
         if(!query.empty())view.results=suggestions_->search(query);
     }
+    view.pending=logos_&&(logos_->pending()||(suggestions_&&suggestions_->logosDue()));
     return view;
 }
 M3uSourceRuntime::MappingResult M3uSourceRuntime::saveMapping(const SourceMetadata& source,

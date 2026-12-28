@@ -99,7 +99,7 @@
           const logo=element(doc,'span',title.slice(0,1));
           logo.className='iptv-badge';logo.setAttribute('aria-hidden','true');
           if(typeof global.createChannelLogoElement==='function')
-            logo.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||'',true));
+            logo.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||'',true,item.logoUrl));
           link.appendChild(logo);
           const caption=element(doc,'span',title);
           caption.appendChild(element(doc,'small',source.name));
@@ -796,7 +796,7 @@
           badge.setAttribute('aria-hidden','true');
           badge.textContent=title.slice(0,2).toUpperCase();
           if(typeof global.createChannelLogoElement==='function'){
-            const load=()=>badge.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||'',true));
+            const load=()=>badge.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||'',true,item.logoUrl));
             if(observer){badges.set(badge,load);observer.observe(badge);}
             else load();
           }
@@ -1194,7 +1194,8 @@
     function showCatalog(config){
       catalogPanel.hidden=!config;catalogPanel.replaceChildren();
       if(!config)return;
-      const enabled=element(doc,'input'),countries=element(doc,'input');
+      const enabled=element(doc,'input'),countries=element(doc,'input'),logos=element(doc,'input');
+      logos.type='checkbox';logos.checked=config.logos===true;logos.className='iptv-logo-consent';
       enabled.type='checkbox';enabled.checked=config.enabled;countries.maxLength=256;countries.value=config.countries;
       countries.placeholder='DE,AT,CH (leer = alle)';
       const states={disabled:'Ausgeschaltet.',loading:'Wird geladen …',ready:'Geladen.',unavailable:'Derzeit nicht erreichbar.'};
@@ -1206,14 +1207,17 @@
         busy=true;controls();
         try{
           const result=await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:'',expectedRevision:0,
-            name:'catalog',kind:'catalog',input:enabled.checked?(list.length?'on:'+list.join(','):'on'):'off',version:config.version});
+            name:'catalog',kind:'catalog',input:enabled.checked?(logos.checked?'on+logos':'on')+(list.length?':'+list.join(','):''):'off',version:config.version});
           if(current())showCatalog(result.catalog);
         }catch(error){if(current())note.textContent='Nicht gespeichert. Bitte Quellen neu laden.';}
         finally{busy=false;if(current())controls();}
       });
       for(const node of [element(doc,'h4','Senderkatalog (IPTV-org)'),
         element(doc,'p','Optional. Lädt öffentliche Senderdaten von iptv-org.github.io, um Zuordnungen vorzuschlagen. Deine Playlist wird nicht übertragen.'),
-        field(doc,'IPTV-org verwenden',enabled),field(doc,'Länder',countries),apply,note])catalogPanel.appendChild(node);
+        field(doc,'IPTV-org verwenden',enabled),field(doc,'Länder',countries),
+        field(doc,'Fehlende Senderlogos herunterladen',logos),
+        element(doc,'p','Nur mit Zustimmung: Logos kommen von i.imgur.com, upload.wikimedia.org, iptv-org.github.io, raw.githubusercontent.com oder i.postimg.cc, die dabei deine IP-Adresse sehen. Die Rechte liegen bei den Inhabern und sind nicht geprüft. Gespeicherte Kataloglogos sind nur mit Anmeldung und IPTV-Kanalzugriff abrufbar. Abschalten sperrt den Zugriff und entfernt den Cache; bei einem Löschfehler wird die Bereinigung wiederholt.'),
+        apply,note])catalogPanel.appendChild(node);
     }
     guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
     guide.appendChild(guidePanel);

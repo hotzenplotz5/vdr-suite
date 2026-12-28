@@ -379,13 +379,17 @@ async function run(){
         saveIptvSource:async(o,b)=>{saved.push(b);catalog={enabled:b.input!=='off',countries:'DE,AT',version:b.version+1,
           state:b.input==='off'?'disabled':'loading'};return {backendId:'local',catalog};}}});
     await flush();
-    const box=()=>host.find(e=>e.type==='checkbox');
+    const box=()=>host.find(e=>e.type==='checkbox'&&e.className!=='iptv-logo-consent');
+    const consent=()=>host.find(e=>e.className==='iptv-logo-consent');
+    assert.equal(consent().checked,false);
     const apply=async()=>{host.find(e=>e.textContent==='Senderkatalog speichern').emit('click');await flush();};
     box().checked=true;host.find(e=>e.placeholder==='DE,AT,CH (leer = alle)').value='de, at';await apply();
     assert.deepEqual([saved[0].kind,saved[0].input,saved[0].version,saved[0].sourceId],['catalog','on:DE,AT',0,'']);
     assert(host.find(e=>e.textContent==='Wird geladen …'));
+    assert.equal(consent().checked,false);consent().checked=true;await apply();
+    assert.equal(saved[1].input,'on+logos:DE,AT');saved.splice(1,1);
     box().checked=false;await apply();
-    assert.deepEqual([saved[1].input,saved[1].version],['off',1]);
+    assert.deepEqual([saved[1].input,saved[1].version],['off',2]);
     owner.dispose();
   }
   const card=doc.createElement('article');const owner=window.VdrSuiteIptv.renderSettings(card,{api,backendId:'local',activation:{desiredEnabled:true,revision:1},mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),createOperationSource:()=>opStream});await flush();
