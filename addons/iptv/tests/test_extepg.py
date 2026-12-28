@@ -381,6 +381,76 @@ class GuideTest(unittest.TestCase):
                 self.assertEqual(result['existingPublicationBackend'], 'extepg')
                 self.assertFalse(result['automaticSwitch'])
 
+    def test_epgd_owner_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / 'epgd.conf'
+            channelmap = root / 'channelmap.conf'
+            guide = root / 'guide-private.xml'
+            digest = root / 'guide-private.xml.hash'
+            updater = root / 'epgd-channelmap-update'
+            marker = root / 'executed'
+            files = {config: (f'DbPass = private-password\n'
+                              f'XMLTV.INput = {guide}\n'
+                              f'# xmltv.input = /ignored\n'
+                              f'xmltv.getdata = /private-hook --secret\n'
+                              f'ChannelmapCount = 30\n').encode(),
+                     channelmap: b'// manual notes\n',
+                     guide: b'<tv/>', digest: b'do-not-delete',
+                     updater: f'#!/bin/sh\ntouch {marker}\n'.encode()}
+            for file, value in files.items():
+                file.write_bytes(value)
+            report = extepg.inspect_epgd_owner(root, updater)
+            self.assertEqual(report['config'], 'observed')
+            self.assertEqual(report['inputKind'], 'absolute_local')
+            self.assertEqual(report['acquisitionHook'], 'configured')
+            self.assertEqual(report['channelmapCount'], 30)
+            self.assertEqual(report['inputFile']['state'], 'regular_observed')
+            self.assertEqual(report['inputHash']['state'], 'regular_observed')
+            self.assertEqual(report['mapFile']['state'], 'regular_observed')
+            self.assertEqual(report['updater']['sha256'], hashlib.sha256(files[updater]).hexdigest())
+            self.assertFalse(report['observedFileAlias'])
+            self.assertFalse(report['importVerified'])
+            self.assertEqual(report['publication'], 'owner_integration_required')
+            output = subprocess.run([sys.executable, '-I', '-B', extepg.__file__,
+                                     '--inspect-epgd-owner', '--config-dir', str(root),
+                                     '--channelmap-updater', str(updater)],
+                                    capture_output=True, text=True, check=True).stdout
+            self.assertEqual(json.loads(output), report)
+            for secret in ('private-password', 'private-hook', 'guide-private', str(root)):
+                self.assertNotIn(secret, output)
+            self.assertFalse(marker.exists())
+            self.assertEqual({file: file.read_bytes() for file in files}, files)
+
+            config.write_text('xmltv.input = https://example.test/guide?token=private-token\n')
+            remote = extepg.inspect_epgd_owner(root)
+            self.assertEqual(remote['inputKind'], 'remote')
+            self.assertEqual(remote['inputHash']['state'], 'not_verified')
+            self.assertNotIn('private-token', json.dumps(remote))
+            self.assertEqual(remote['acquisitionHook'], 'not_configured_in_file')
+            self.assertEqual(remote['updater']['state'], 'not_verified')
+
+            config.write_text(f'xmltv.input = {channelmap}\n')
+            self.assertTrue(extepg.inspect_epgd_owner(root)['observedFileAlias'])
+            config.write_text('xmltv.input = relative.xml\n')
+            self.assertEqual(extepg.inspect_epgd_owner(root)['inputKind'], 'unsupported_or_ambiguous')
+            config.write_text('xmltv.input = /a\nXMLTV.INPUT = /b\n')
+            self.assertEqual(extepg.inspect_epgd_owner(root)['config'], 'not_verified')
+            config.write_text('xmltv.input /a\n')
+            self.assertEqual(extepg.inspect_epgd_owner(root)['config'], 'not_verified')
+            config.write_text('xmltv.input = /a\nChannelmapCount = unknown\n')
+            self.assertEqual(extepg.inspect_epgd_owner(root)['channelmapCount'], 'not_verified')
+            config.unlink()
+            config.symlink_to(guide)
+            self.assertEqual(extepg.inspect_epgd_owner(root)['config'], 'not_regular')
+            config.unlink()
+            config.write_text(f'xmltv.input = {guide}\n')
+            guide.unlink()
+            guide.symlink_to(channelmap)
+            self.assertEqual(extepg.inspect_epgd_owner(root)['inputFile']['state'], 'not_regular')
+            with self.assertRaises(ValueError):
+                extepg.inspect_epgd_owner(Path('relative'))
+
     def test_coverage(self):
         old = {'x': [[0, 20], [30, 40]]}
         self.assertTrue(extepg.preserves(old, {'x': [[10, 20], [30, 50]]}, 10))

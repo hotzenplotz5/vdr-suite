@@ -397,6 +397,106 @@ def discovery_main(argv):
     return 0
 
 
+def epgd_owner_settings(data):
+    """Conservative inventory of the relevant file settings, not an epgd parser."""
+    check(b'\0' not in data)
+    settings = {}
+    for line in data.splitlines():
+        line = line.strip()
+        if not line or line.startswith(b'#'):
+            continue
+        key = re.match(rb'(xmltv\.(?:input|getdata)|channelmapcount)(?=$|[ \t=])',
+                       line, re.I)
+        if key is None:
+            continue
+        name = key.group().lower().decode('ascii')
+        rest = line[key.end():].lstrip()
+        check(rest.startswith(b'=') and name not in settings)
+        settings[name] = rest[1:].strip()
+    return settings
+
+
+def epgd_file_observation(path):
+    """Metadata only: no write, follow of final symlink, or access claim."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return dict(state='not_observed'), None
+    except OSError:
+        return dict(state='not_verified'), None
+    if not stat.S_ISREG(info.st_mode):
+        return dict(state='not_regular'), None
+    return dict(state='regular_observed', uid=info.st_uid, gid=info.st_gid,
+                mode=format(stat.S_IMODE(info.st_mode), '04o')), (info.st_dev, info.st_ino)
+
+
+def inspect_epgd_owner(config_dir, updater=None):
+    """Local, explicitly scoped inventory; never authorize or execute an owner."""
+    result = dict(configScope='operator_supplied', config='not_verified',
+                  inputKind='not_verified', acquisitionHook='not_verified',
+                  channelmapCount='not_verified', mapFile={'state': 'not_verified'},
+                  inputFile={'state': 'not_verified'}, inputHash={'state': 'not_verified'},
+                  updater={'state': 'not_verified'}, observedFileAlias=False,
+                  publication='owner_integration_required', importVerified=False)
+    # No distro default, auto path selection, command execution or remote probe.
+    check(config_dir.is_absolute() and (updater is None or updater.is_absolute()))
+    config = config_dir / 'epgd.conf'
+    channelmap = config_dir / 'channelmap.conf'
+    result['mapFile'], map_id = epgd_file_observation(channelmap)
+    config_info, config_id = epgd_file_observation(config)
+    result['config'] = config_info['state']
+    if config_id is not None:
+        try:
+            settings = epgd_owner_settings(probe_read(config, 256 << 10))
+            result['config'] = 'observed'
+            hook = settings.get('xmltv.getdata', b'')
+            result['acquisitionHook'] = 'configured' if hook else 'not_configured_in_file'
+            count = settings.get('channelmapcount')
+            if count is None:
+                result['channelmapCount'] = 'not_configured_in_file'
+            elif re.fullmatch(rb'[0-9]{1,9}', count):
+                result['channelmapCount'] = int(count)
+            value = settings.get('xmltv.input', b'')
+            if not value:
+                result['inputKind'] = 'not_configured_in_file'
+            elif value.startswith((b'http://', b'https://')):
+                result['inputKind'] = 'remote'
+            elif (value.startswith(b'/') and not re.search(rb"""[\x00-\x1f\x7f#"'$\\]""", value)
+                  and b'..' not in value.split(b'/')):
+                result['inputKind'] = 'absolute_local'
+                path = Path(os.fsdecode(value))
+                result['inputFile'], input_id = epgd_file_observation(path)
+                result['inputHash'], hash_id = epgd_file_observation(Path(str(path) + '.hash'))
+                identities = [i for i in (config_id, map_id, input_id, hash_id) if i is not None]
+                result['observedFileAlias'] = len(set(identities)) != len(identities)
+            else:
+                result['inputKind'] = 'unsupported_or_ambiguous'
+        except (OSError, ValueError):
+            result['config'] = 'not_verified'
+    if updater is not None:
+        result['updater'], updater_id = epgd_file_observation(updater)
+        if updater_id is not None:
+            try:
+                raw = probe_read(updater, 256 << 10)
+                result['updater']['sha256'] = hashlib.sha256(raw).hexdigest()
+                # Fingerprint an explicit candidate, do not claim installed
+                # package identity or infer whether it is an active writer.
+            except (OSError, ValueError):
+                result['updater'] = {'state': 'not_verified'}
+    return result
+
+
+def owner_inspection_main(argv):
+    parser = argparse.ArgumentParser(description='Read-only local epgd owner inventory')
+    parser.add_argument('--config-dir', required=True, type=Path,
+                        help='Effective epgd configuration directory verified by the operator')
+    parser.add_argument('--channelmap-updater', type=Path,
+                        help='Explicit existing map writer script to fingerprint, never execute')
+    args = parser.parse_args(argv)
+    print(json.dumps(inspect_epgd_owner(args.config_dir, args.channelmap_updater), sort_keys=True))
+    return 0
+
+
 class ExtEpgPublication:
     """Backend projection of a validated, source-scoped XMLTV plan.
 
@@ -933,6 +1033,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1:2] == ['--discover-backends']:
             sys.exit(discovery_main(sys.argv[2:]))
+        if sys.argv[1:2] == ['--inspect-epgd-owner']:
+            sys.exit(owner_inspection_main(sys.argv[2:]))
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):

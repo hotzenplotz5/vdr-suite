@@ -457,3 +457,16 @@ wired into live publication or recovery; even matching bytes report import
 as unverified. No new state, hash deletion, lock, permissions or service.
 Effective installed epgd owner, coherent snapshots, reload/import, backend
 switching and real native VDR acceptance remain NOT_VERIFIED.
+
+## IPTV.6j local owner inventory — 28.12.2026
+
+PASS (UNIT/CONTRACT and isolated CLI/loopback fixtures):
+`python3 -B addons/iptv/tests/test_extepg.py` (15 tests).
+The new fixture exercises the actual isolated CLI, configured acquisition
+hook, explicit map-writer fingerprint, local input/map/hash metadata,
+redacted secrets, remote classification, inode alias, relative input,
+duplicate/malformed settings and final symlinks. It proves fixture input,
+map, hash, configuration and updater bytes unchanged and no updater execution.
+No installed service, real configuration, actual MLD coordination, effective
+service access, live publication, reload or native readback tested. No
+change to ExtEPG, scheduler, IPTV.2, services or permissions.

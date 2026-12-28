@@ -413,3 +413,42 @@ independently during concurrent mutation is insufficient. No recovery write,
 automatic retry, lock, permission change, path discovery, hash invalidation,
 backend selection or epgd signal has been added. Native reload/import/readback
 and an owner-approved recovery strategy remain open.
+
+## 13. Local owner inventory (IPTV.6j)
+
+The staged helper now offers an explicit read-only administrator CLI:
+`--inspect-epgd-owner --config-dir DIR [--channelmap-updater FILE]`.
+Supply the actual absolute configuration directory after checking the running
+daemon's service/arguments (`-c` in the inspected upstream `main.c`); optionally
+supply the absolute path of the existing MLD map updater. No distro-specific
+defaults or inferred script installation. The existing `--discover-backends`
+remains unchanged and separately reports running/plugin observations.
+
+The inspection reads a bounded regular `epgd.conf` and, when explicitly
+provided, a bounded regular updater script for SHA-256 identification only.
+It inventories the known file settings `xmltv.input`, `xmltv.getdata`, and
+`ChannelmapCount`, as documented in sections 2–4. This is a conservative
+subset, not a second epgd configuration parser. Repeated/malformed relevant
+assignments are not verified; relative or ambiguous local inputs are not
+resolved. The count is only the file value, not a proof of effective MLD
+selection. Remote inputs are classified without fetching or guessing the
+effective cache hash.
+
+For a simple absolute local input it observes regular-file metadata
+(uid, gid, mode) for map, input and the input-path.hash candidate. It reports
+observed inode aliases between those files and the configuration file.
+No guide/map/hash contents are read or changed. Final symlinks and special
+files are not treated as regular; missing/unreadable paths are not proof
+of absence. It returns neither configuration values containing secrets,
+raw paths, provider URLs, hook commands nor script bodies. The optional
+updater fingerprint is identification evidence only, not a statement that
+the script is active or matches a particular MLD package.
+
+This is local operator-supplied evidence: no verification that the running
+daemon parsed that file, no coherent owner snapshot, no ACL/effective
+access proof and no permission to publish, alter hashes or execute hooks.
+In particular, file modes alone cannot certify service access, a missing
+file cannot authorize creation, and no observed alias does not prove that
+paths are independent. Publication remains `owner_integration_required`
+and `importVerified=false`. Collect this evidence from real MLD/yaVDR
+before implementing the coordinated owner adapter.
