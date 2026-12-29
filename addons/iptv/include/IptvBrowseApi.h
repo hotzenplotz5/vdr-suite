@@ -151,9 +151,10 @@ inline bool validGuidePreviewResult(const BrowseRequest& q,const std::string& bo
         !c.consume(',')||!c.key("rows")||!c.consume('['))return false;
     std::set<std::string> remaining(q.nativeIds.begin(),q.nativeIds.end());
     const auto optionalKey=[&](std::string& out,bool catalog){
+        // A current ID may name one exact feed, never more.
         return c.consumeNullIf()||(c.string(out,catalog?256:128)&&!out.empty()&&
-            out.find_first_not_of(catalog?"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-@":
-                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")==out.npos);
+            out.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-@")==out.npos&&
+            (catalog||validXmltvGuideId(out)));
     };
     const auto state=[](const std::string& value,bool catalog){
         return value=="none"||value=="missing"||value=="ambiguous"||value=="incomplete"||

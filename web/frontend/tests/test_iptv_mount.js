@@ -505,10 +505,10 @@ async function run(){
   manual.value='http://private';applyGuide.emit('click');await flush();assert.equal(writes.length,0);
   const backendChoice=plan.find(e=>e.tagName==='select'&&e.children.some(child=>child.value==='epgd'));
   assert(backendChoice);assert.equal(backendChoice.value,'server');backendChoice.value='epgd';
-  manual.value='I-1-10001-1=One.de';applyGuide.emit('click');await flush();
+  manual.value='I-1-10001-1=One.de@Koln';applyGuide.emit('click');await flush();
   const savedGuide=writes.pop().b;
   assert.equal(savedGuide.kind,'guide');assert.equal(savedGuide.version,3);
-  assert.equal(savedGuide.input,'6|-60|I-1-10001-1=One.de|epgd');
+  assert.equal(savedGuide.input,'6|-60|I-1-10001-1=One.de@Koln|epgd');
   // Guide settings use a bounded, native-only channel page. Do not fetch
   // a complete playlist or infer mappings from names/weak matches.
   const originalSources=planning.getIptvSources;

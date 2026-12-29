@@ -1471,7 +1471,7 @@
       note.setAttribute('role','status');
       const search=element(doc,'input');search.type='search';search.maxLength=256;
       let cursor=null,term='',next=null,stack=[],evidence=new Map();
-      const xmltvKey=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+      const xmltvKey=/^(?=.{1,128}$)[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_][A-Za-z0-9_.-]*)?$/;
       const nativeId=/^I-1-([1-6][0-9]{4})-1$/;
       const eligible=row=>row&&row.kind==='live'&&typeof row.nativeChannelId==='string'&&nativeId.test(row.nativeChannelId)&&
         Number(row.nativeChannelId.split('-')[2])<=65535;
@@ -1768,7 +1768,7 @@
         if(!/^-?\d{1,4}$/.test(minutes.value)||Math.abs(Number(minutes.value))>1440){
           feedback.textContent='Zeitkorrektur zwischen −1440 und 1440 Minuten eingeben.';return;
         }
-        if(lines.length>256||lines.some(s=>!/^I-1-\d{5}-1=[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(s))||
+        if(lines.length>256||lines.some(s=>!/^I-1-\d{5}-1=(?=.{1,128}$)[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_][A-Za-z0-9_.-]*)?$/.test(s))||
           new Set(lines.map(s=>s.split('=')[0])).size!==lines.length){
           feedback.textContent='Pro Zeile einen VDR-Sender genau einmal angeben, z. B. I-1-10001-1=One.de';return;
         }

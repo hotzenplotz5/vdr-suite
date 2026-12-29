@@ -84,7 +84,8 @@ class GuideTest(unittest.TestCase):
         self.assertTrue(rows[0]['conflict'])
         for key, data, expected in [
             ('Missing.de', GUIDE, 'missing'),
-            ('One.de@HD', GUIDE, 'unsupported-id'),
+            ('One.de@HD', GUIDE, 'missing'),  # never the channel without the feed
+            ('One.de@HD@SD', GUIDE, 'unsupported-id'),
             ('Other', GUIDE, 'incomplete'),
             ('One.de', GUIDE.replace(b'+0200', b'-0300'), 'invalid-programme'),
             ('One.de', GUIDE.replace(b'<tv>', b'<tv><channel id="One.de"/>'), 'ambiguous'),
@@ -94,6 +95,43 @@ class GuideTest(unittest.TestCase):
             self.assertIsNone(row['currentId'])
         self.assertEqual(extepg.mapping_preview(GUIDE, {ID:'One.de'}, {}, 0,
                                                 {ID:'One.de'})[0]['catalogState'], 'confirmed')
+
+    def test_exact_regional_feed_ids(self):
+        ids = ['WDR.de@Koln', 'WDR.de@Aachen', 'WDR.de']
+        data = ('<tv>' + ''.join(
+            f'<channel id="{key}"><display-name>WDR</display-name></channel>' for key in ids)
+            + ''.join(f'<programme channel="{key}" start="20990101120000 +0100" '
+                      f'stop="20990101130000 +0100"><title>{key}</title></programme>' for key in ids)
+            + '</tv>').encode()
+        one, two, three = (f'I-1-1000{n}-1' for n in (1, 2, 3))
+        mapping, body = extepg.plan(data, {one: 'WDR.de@Koln', two: '', three: 'WDR.de'},
+                                    {two: 'WDR.de@Aachen'}, 0)
+        self.assertEqual(mapping, {one: 'WDR.de@Koln', two: 'WDR.de@Aachen', three: 'WDR.de'})
+        # A missing feed never falls back to the channel or a sibling, and back.
+        only = data.replace(b'WDR.de@Koln', b'WDR.de@Bonn')
+        for wanted in ('WDR.de@Koln', 'WDR.de@koln'):
+            self.assertEqual(extepg.plan(only, {one: wanted}, {}, 0)[0], {})
+            with self.assertRaises(ValueError):
+                extepg.plan(only, {one: ''}, {one: wanted}, 0)
+        self.assertEqual(extepg.plan(data.replace(b'"WDR.de"', b'"Other"'),
+                                     {three: 'WDR.de'}, {}, 0)[0], {})
+        for bad in ('@Koln', 'WDR.de@', 'a@b@c', 'WDR.de@-x', 'a:b@c', 'a@b c', 'a@' + 'b' * 127):
+            self.assertIsNone(extepg.re.fullmatch(extepg.XMLTV_ID, bad), bad)
+        # ExtEPG: the server's channelmap pattern keeps the whole ID.
+        lines = extepg.ExtEpgPublication(1, 'a' * 32, mapping, body).fragment.split('\n')
+        pattern = extepg.re.compile(r'^(.*?):(.*?):(\d{1,9})\s*=\s*(.*?)\s*$')
+        parsed = [pattern.match(line).group(2, 4) for line in lines if not line.startswith('vdr:')]
+        self.assertEqual(sorted(parsed), sorted((key, native) for native, key in mapping.items()))
+        self.assertIn(b'channel="WDR.de@Aachen"', body)
+        # epgd: one distinct external ID per feed, and no "@" in its map.
+        fragment = extepg.project_epgd('local', 'a' * 32, mapping, body,
+                                       dict.fromkeys(mapping, 1))[1]
+        self.assertNotIn('@', fragment)
+        self.assertEqual(len({line.split(':')[1] for line in fragment.split('\n')}), 3)
+        rows = extepg.mapping_preview(data, {one: 'WDR.de@Koln', two: 'a@b@c'}, {}, 0,
+                                      {one: 'WDR.de@Koln', two: 'WDR.de@Bonn'})
+        self.assertEqual([(r['currentState'], r['currentId'], r['catalogState']) for r in rows],
+                         [('valid', 'WDR.de@Koln', 'confirmed'), ('unsupported-id', None, 'missing')])
 
     def test_local_gzip_bounds(self):
         self.assertEqual(extepg.decode_guide(gzip.compress(GUIDE)), GUIDE)
@@ -714,6 +752,20 @@ class GuideTest(unittest.TestCase):
             run(0, '--scheduled')
             self.assertIn('|unchanged|', status.read_text())
             self.assertEqual(len(requests), 1)
+            # A newly supported regional feed changes the approved scope.
+            # Even a complete provider guide must not publish it on a timer.
+            db.executescript(f"UPDATE iptv_guide SET settings='6|0|{ID}=One.de@HD';")
+            guide.write_bytes(future.replace(b'One.de', b'One.de@HD'))
+            due()
+            run(1, '--scheduled')
+            self.assertEqual(len(requests), 1)
+            regional = run(0)
+            self.assertIn(f'iptv-{SOURCE}:One.de@HD:1 = {ID}', regional.stdout)
+            self.assertNotEqual(regional.stderr.split()[-1], digest)
+            run(1, '--publish', digest)
+            self.assertEqual(len(requests), 1)
+            db.executescript("UPDATE iptv_guide SET settings='6|0|';")
+            guide.write_bytes(future)
             # A saved epgd choice is for the next explicit handoff. The already
             # approved ExtEPG scheduled update stays valid without new paths.
             db.executescript("UPDATE iptv_guide SET settings='6|0||epgd',version=2;")

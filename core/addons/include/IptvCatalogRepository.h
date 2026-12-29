@@ -10,6 +10,17 @@
 class Database;
 
 namespace vdrsuite::iptv {
+// Exact XMLTV channel key, optionally with one regional feed. Keep this
+// grammar aligned with extepg.py and the guide editor.
+inline bool validXmltvGuideId(const std::string& key) {
+    if (key.empty() || key.size() > 128 ||
+        key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-@") != key.npos)
+        return false;
+    const auto startsId = [](char c) { return c != '.' && c != '-' && c != '@'; };
+    const auto at = key.find('@');
+    return startsId(key.front()) && (at == key.npos ||
+        (at + 1 < key.size() && startsId(key[at + 1]) && key.find('@', at + 1) == key.npos));
+}
 struct SourceMetadata {
     std::string backendId, sourceId, name, kind;
     std::int64_t revision = 0, activeRevision = 0;

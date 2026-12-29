@@ -115,6 +115,11 @@ def bindings(db, root, backend, source, catalog=None):
     return result, gen, rev
 
 
+# XMLTV channel ID, optionally with one exact regional feed: "Channel.cc@Feed".
+# Lookups compare the whole string; a feed is never dropped or guessed.
+XMLTV_ID = r'(?=.{1,128}\Z)[A-Za-z0-9_][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_][A-Za-z0-9_.-]*)?'
+
+
 def guide_hint(header):
     return bool(re.search(rb'(?i)\s(?:x-tvg-url|url-tvg|tvg-url)\s*=\s*["\x27]?https?://',
                           header.lstrip(b'\xef\xbb\xbf').split(b'\n', 1)[0]))
@@ -141,7 +146,7 @@ def plan(data, bindings, overrides, shift):
     check(overrides.keys() <= bindings.keys())
     for native, hint in bindings.items():
         key = overrides.get(native, hint)
-        if ids[key] == 1 and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', key):
+        if ids[key] == 1 and re.fullmatch(XMLTV_ID, key):
             mapping[native] = key
         else:
             check(native not in overrides)
@@ -191,9 +196,8 @@ def mapping_preview(data, channels, overrides, shift, catalog):
     def state(key):
         if not key:
             return 'none'
-        # Existing publication/key grammar does not admit @feed. Do not
-        # silently drop it and accidentally suggest another region.
-        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', key):
+        # Never shorten an ID the grammar rejects: that could name another region.
+        if not re.fullmatch(XMLTV_ID, key):
             return 'unsupported-id'
         if ids[key] > 1:
             return 'ambiguous'

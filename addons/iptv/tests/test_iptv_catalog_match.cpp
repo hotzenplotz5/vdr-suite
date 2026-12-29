@@ -900,7 +900,11 @@ void composition() {
     CHECK(nativeBody.find("I-1-10001-1")!=std::string::npos&&nativeBody.find(rows[1].entryId)==std::string::npos);
 
     const std::string guide = "6|0|I-1-10001-1=DasErste.de";
-    CHECK(repository.saveGuide(source, 0, guide));
+    for (const char* bad : {"@Koln", "a@", "a@b@c", "a@-b", "a@.b"})
+        CHECK(!repository.saveGuide(source, 0, std::string("6|0|I-1-10001-1=") + bad));
+    CHECK(repository.saveGuide(source, 0, "6|0|I-1-10001-1=WDR.de@Koln"));
+    CHECK(repository.selection(source)->guide == "6|0|I-1-10001-1=WDR.de@Koln");
+    CHECK(repository.saveGuide(source, 1, guide));
     rows = *repository.page(source, {}, -1, 50, {}, true);
     owner.syncCatalog("a");
     owner.catalog()->refreshIfStale({});

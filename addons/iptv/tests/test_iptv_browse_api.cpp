@@ -21,6 +21,15 @@ void testGuidePreviewContract() {
     assert(!validGuidePreviewResult(q,body+foreign+"]}"));
     auto secret=row;secret.replace(secret.find("One.de"),6,"https://secret");
     assert(!validGuidePreviewResult(q,body+secret+"]}"));
+    auto feed=row;feed.replace(feed.find("One.de"),6,"One.de@Koln");
+    assert(validGuidePreviewResult(q,body+feed+"]}"));
+    for (const std::string bad : {"@Koln", "One.de@", "a@b@c", "a@-b", "a@.b", "-a", ".a"}) {
+        auto malformed = row;
+        malformed.replace(malformed.find("One.de"),6,bad);
+        assert(!validGuidePreviewResult(q,body+malformed+"]}"));
+    }
+    assert(validXmltvGuideId("a@" + std::string(126,'b')));
+    assert(!validXmltvGuideId("a@" + std::string(127,'b')));
     assert(!parseBrowseRequest(base+"&guidePreview=1",q));
     assert(!parseBrowseRequest(scope+"I-1-10001-1,I-1-10001-1",q));
     assert(!parseBrowseRequest(scope+"I-1-65536-1",q)&&!parseBrowseRequest(scope+"I-1-10001-1,",q));

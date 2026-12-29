@@ -79,6 +79,9 @@ async function run(){
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},guide);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...guide});
   assert.throws(()=>api.saveIptvSource(options,{...guide,input:'http://private'}));
+  await api.saveIptvSource(options,{...guide,input:'6|0|I-1-10001-1=WDR.de@Koln'});
+  for(const key of ['@Koln','WDR.de@','a@b@c','a@-b','a@.b','a@'+'b'.repeat(127)])
+    assert.throws(()=>api.saveIptvSource(options,{...guide,input:'6|0|I-1-10001-1='+key}));
   for(const backend of ['server','extepg','epgd']){
     await api.saveIptvSource(options,{...guide,input:'6|0||'+backend});
     assert.equal(JSON.parse(calls.at(-1).init.body).input,'6|0||'+backend);

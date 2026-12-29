@@ -299,7 +299,7 @@ The existing local administrator helper supports `--mapping-preview` with the ex
 
 [iptv-org/epg README at ce14283](https://github.com/iptv-org/epg/blob/ce1428384a1235f6cd69861d8a7770964cf42490/README.md) describes a separate external Node.js grabber, site-specific channel lists, gzip output, scheduling, and community-contributed guides. IPTV-org channel/feed metadata is not programme data; a catalog match does not establish a provider or permission to scrape. Do not select a default third-party guide or install a second scheduler, Node runtime or Docker. The existing approved local-file or private HTTPS input can consume externally prepared XMLTV, now also bounded gzip local files. The existing scheduler and publication/coverage checkpoints remain intact. Provider credentials stay in existing private state; no playlist URL hints are followed automatically. Direct real-provider acquisition and rights are not verified; external grabber and service deployment are outside this source-only slice.
 
-The web settings still need a user-facing provider picker/preview connection to the existing administrator workflow. The old ExtEPG guide key grammar excludes `@feed`; this preview explicitly shows unsupported IDs rather than automatically dropping the feed. End-to-end support for that syntax needs a verified backend contract. Existing publication, settings, scheduling and access rules are unchanged.
+The web settings still need a user-facing provider picker/preview connection to the existing administrator workflow. Regional `@feed` IDs are supported since section 17.
 
 ## 11. Claude IPTV.6h/j/k/l integration review (28.12.2026)
 
@@ -690,3 +690,23 @@ real MLD/yaVDR operation and import readback NOT_VERIFIED. IPTVnator remains
 a reference for easy guide setup; its equivalent native VDR owner publication
 workflow is not verified. Existing Suite CLI and Web mapping behavior remain
 the baseline; this integrates their explicit handoff rather than replacing them.
+
+## 17. Exact regional XMLTV feed IDs (IPTV.6d)
+
+An XMLTV key is `Channel` or `Channel@Feed`, at most 128 characters, one `@`.
+Every lookup compares the whole string: a missing feed never falls back to the
+channel without it or to a sibling feed, and a channel ID never selects a feed.
+
+- **ExtEPG** (fork `b4b5ac6`, source inspected): `xmltv_channel.ext_id` is
+  `text`, XML IDs are compared exactly, and the `channelmap.conf` pattern splits
+  only at `:` and `=`. `@` is passed through unchanged.
+- **epgd**: the Suite maps each key to a hashed external ID, so two feeds get two
+  IDs and `@` never reaches the channelmap or epgd.
+
+Manual overrides, the guide editor, the preview result check and the client
+accept the same form; stored mappings without `@` are unchanged. A playlist
+`tvg-id` carrying a feed that the provider offers exactly is now mapped where it
+was previously skipped. That changes the publication scope, so a scheduled run
+for such a source is refused until a new preview is approved.
+
+UNIT/CONTRACT only. Real ExtEPG/epgd import and VDR readback: NOT_VERIFIED.

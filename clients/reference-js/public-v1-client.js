@@ -1020,7 +1020,10 @@
       const {generation,version,...fields}=body;
       if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
          !Number.isSafeInteger(version)||version<0||typeof fields.input!=='string'||fields.input.length>32768||
-         !/^(0|6|12|24)\|-?[0-9]{1,4}\|[A-Za-z0-9_=.,-]*(\|(server|extepg|epgd))?$/.test(fields.input))throw new Error('Invalid IPTV guide');
+         !/^(0|6|12|24)\|-?[0-9]{1,4}\|[A-Za-z0-9_=.,@-]*(\|(server|extepg|epgd))?$/.test(fields.input))throw new Error('Invalid IPTV guide');
+      const mapping=fields.input.split('|')[2];
+      if(mapping&&mapping.split(',').some(pair=>!/^I-1-[0-9]{5}-1=(?=.{1,128}$)[A-Za-z0-9_][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_][A-Za-z0-9_.-]*)?$/.test(pair)))
+        throw new Error('Invalid IPTV guide');
       const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
       return {...base,kind:'guide',generation,version};
     }

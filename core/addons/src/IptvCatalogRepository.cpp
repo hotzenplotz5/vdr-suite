@@ -420,8 +420,7 @@ bool IptvCatalogRepository::saveGuide(const SourceMetadata& e,std::int64_t versi
         const auto id=pair.substr(0,11);
         if(pair.size()<13||pair.size()>140||id.substr(0,4)!="I-1-"||id.substr(9)!="-1"||
            id.substr(4,5).find_first_not_of("0123456789")!=id.npos||pair[11]!='='||
-           pair.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-",12)!=pair.npos||
-           pair[12]=='.'||pair[12]=='-'||ids.size()>=256||std::find(ids.begin(),ids.end(),id)!=ids.end())return false;
+           !validXmltvGuideId(pair.substr(12))||ids.size()>=256||std::find(ids.begin(),ids.end(),id)!=ids.end())return false;
         ids.push_back(id);
     }
     if(!mapping.empty()&&mapping.back()==',')return false;
