@@ -117,7 +117,7 @@ function values() {
   assert(!realRenderer.includes('git rev-parse'));
   assert(!realRenderer.includes('pluginVersion'));
   // Exercise the actual production Settings composition and category buttons.
-  const viewStart = appSource.indexOf('let settingsCategory =');
+  const viewStart = appSource.indexOf('let nativeGuideSettings =');
   const viewEnd = appSource.indexOf('// A compact shortcut', viewStart);
   assert(viewStart >= 0 && viewEnd > viewStart);
   const detail = new Element('main');

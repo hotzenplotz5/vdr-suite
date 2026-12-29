@@ -4226,8 +4226,144 @@ function appendSettingsBuildIdentityCard(parent) {
   }).catch(unavailable);
 }
 
+// Common native EPG readback, independent of any optional provider add-on.
+let nativeGuideSettings = null;
+function disposeNativeGuideSettings() {
+  if (nativeGuideSettings) nativeGuideSettings.dispose();
+  nativeGuideSettings = null;
+}
+
+function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) {
+  const card = document.createElement('article');
+  card.className = 'module-placeholder settings-card';
+  const node = (tag, text) => addText(document.createElement(tag), text);
+  card.appendChild(node('h3', frontendTranslate('settings.nativeGuide.title', 'Fernsehprogramm (DVB / IPTV)')));
+  card.appendChild(node('p', frontendTranslate('settings.nativeGuide.hint', 'Prüft den vorhandenen VDR-EPG-Cache. Die Herkunft (DVB, ExtEPG oder epgd) und ein erfolgreicher Import sind daraus nicht ableitbar.')));
+  const controls = document.createElement('div');
+  const channels = document.createElement('select');
+  channels.setAttribute('aria-label', frontendTranslate('settings.nativeGuide.channel', 'Sender'));
+  const status = node('p', '');
+  status.setAttribute('role', 'status');
+  const events = document.createElement('ul');
+  let disposed = false, request = null, selected = new Map(), nextCursor = null;
+  const current = () => !disposed && card.isConnected && isCurrent();
+  function cancel() {
+    if (request) request.abort();
+    request = null;
+  }
+  function start() {
+    cancel();
+    const owner = new AbortController();
+    request = owner;
+    return owner;
+  }
+  const active = owner => current() && request === owner && !owner.signal.aborted;
+  function button(label, fn) {
+    const b = node('button', label);
+    b.type = 'button';
+    b.addEventListener('click', fn);
+    controls.appendChild(b);
+    return b;
+  }
+  function resetResults() {
+    events.replaceChildren();
+    status.textContent = '';
+  }
+  function describe(row) {
+    const type = row.channelId.startsWith('I-') ? 'IPTV' :
+      /^[SCT][A-Za-z0-9.]*-/.test(row.channelId) ? 'DVB' : '';
+    return (row.channelNumber > 0 ? row.channelNumber + ' · ' : '') +
+      row.name + (type ? ' (' + type + ')' : '') + ' · ' + row.channelId;
+  }
+  async function load(cursor) {
+    if (!current()) return;
+    const owner = start();
+    resetResults();
+    status.textContent = frontendTranslate('settings.nativeGuide.loading', 'Sender werden geladen …');
+    try {
+      const result = await api.getChannels({cache:'no-store', signal:owner.signal,
+        query:{backendIds:[backendId],limit:50,sort:'backendId,channelNumber,channelId',order:'asc',cursor}});
+      if (!active(owner)) return;
+      if (result.meta?.partial !== false || result.meta.sources?.length !== 1 ||
+          result.meta.sources[0].backendId !== backendId || result.meta.sources[0].state !== 'ok' ||
+          !Array.isArray(result.items) || result.items.length > 50 ||
+          typeof result.page?.hasMore !== 'boolean') throw new Error();
+      const rows = new Map();
+      for (const row of result.items) {
+        if (row.backendId !== backendId || typeof row.channelId !== 'string' ||
+            !row.channelId || typeof row.name !== 'string' || rows.has(row.channelId)) throw new Error();
+        rows.set(row.channelId, row);
+      }
+      const next = result.page.hasMore ? result.page.nextCursor : null;
+      if (result.page.hasMore && (typeof next !== 'string' || !next || next === cursor)) throw new Error();
+      selected = rows;
+      nextCursor = next;
+      channels.replaceChildren();
+      for (const row of selected.values()) {
+        const option = node('option', describe(row));
+        option.value = row.channelId;
+        channels.appendChild(option);
+      }
+      channels.value = selected.keys().next().value || '';
+      status.textContent = selected.size ? frontendTranslate('settings.nativeGuide.choose', 'Sender auswählen und Programm prüfen.') : frontendTranslate('settings.nativeGuide.emptyChannels', 'Keine Sender in dieser Liste.');
+    } catch (error) {
+      if (!active(owner)) return;
+      // Preserve the last successful page and independent navigation.
+      status.textContent = error?.httpStatus === 409
+        ? frontendTranslate('settings.nativeGuide.restart', 'Senderliste geändert. Bitte erneut vom Anfang laden.')
+        : frontendTranslate('settings.nativeGuide.channelsError', 'Senderliste nicht verfügbar. Erneut versuchen.');
+    }
+  }
+  async function check() {
+    const row = selected.get(channels.value);
+    if (!current() || !row) return;
+    const owner = start();
+    resetResults();
+    status.textContent = frontendTranslate('settings.nativeGuide.checking', 'Programm wird geprüft …');
+    const fromTime = Math.floor(Date.now()/1000);
+    try {
+      const result = await api.getEpgNowNext({cache:'no-store',signal:owner.signal,
+        query:{backendId,channelId:row.channelId,fromTime,limit:2}});
+      if (!active(owner) || channels.value !== row.channelId) return;
+      if (result.backendId !== backendId || result.channelId !== row.channelId ||
+          result.meta?.partial !== false || result.page?.hasMore !== false ||
+          !Array.isArray(result.items) || result.items.length > 2) throw new Error();
+      const verified = result.items.map(event => {
+        const start = Number(event.startTime), end = Number(event.endTime);
+        if (event.channelId !== row.channelId || typeof event.title !== 'string' ||
+            !event.title.trim() || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+            start >= end || end <= fromTime) throw new Error();
+        return {start,end,title:event.title};
+      }).sort((a,b) => a.start-b.start);
+      const clock = time => new Date(time*1000).toLocaleString(document.documentElement.lang,
+        {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+      for (const event of verified)
+        events.appendChild(node('li', clock(event.start) + ' – ' + clock(event.end) + ' · ' + event.title));
+      status.textContent = verified.length ? frontendTranslate('settings.nativeGuide.found', 'Programmdaten im VDR-Cache vorhanden.') :
+        frontendTranslate('settings.nativeGuide.noEvents', 'Keine Programmdaten im VDR-Cache. Die Ursache ist damit nicht geklärt.');
+    } catch (_) {
+      if (active(owner)) status.textContent = frontendTranslate('settings.nativeGuide.epgError', 'EPG-Abfrage nicht verfügbar. Erneut versuchen.');
+    }
+  }
+  button(frontendTranslate('settings.nativeGuide.load', 'Senderliste laden / Anfang'), () => load(undefined));
+  button(frontendTranslate('settings.nativeGuide.next', 'Nächste Sender'), () => {
+    if (nextCursor) load(nextCursor);
+    else if (current()) status.textContent = frontendTranslate('settings.nativeGuide.last', 'Keine weitere Senderseite. Senderliste am Anfang laden.');
+  });
+  controls.appendChild(channels);
+  button(frontendTranslate('settings.nativeGuide.check', 'Programm prüfen'), check);
+  button(frontendTranslate('settings.nativeGuide.iptv', 'IPTV-EPG einrichten'), () => { if (current()) openIptv(); });
+  channels.addEventListener('change', () => { cancel(); resetResults(); });
+  card.appendChild(controls);
+  card.appendChild(status);
+  card.appendChild(events);
+  parent.appendChild(card);
+  return {dispose(){disposed=true;cancel();resetResults();channels.replaceChildren();selected.clear();}};
+}
+
 let settingsCategory = 'general';
 function renderSettingsView(data) {
+  disposeNativeGuideSettings();
   disposeIptvSettings();
   const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
   if (deviceAdminSettings && typeof deviceAdminSettings.deactivate === 'function')
@@ -4392,6 +4528,17 @@ function renderSettingsView(data) {
   appendSettingsLine(backendCard, frontendTranslate('settings.searchTimers', 'Suchtimer'), settingsBoolean(Boolean(selector.canWriteSearchTimers)));
 
   sections.get('backend').appendChild(backendCard);
+  const guideApiFactory = window.VdrSuitePublicV1Client;
+  if (guideApiFactory && backendId) {
+    let api;
+    try {
+      api = guideApiFactory.createClient({baseUrl:window.location.origin+
+        (window.VdrSuitePublicUrl?window.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
+    } catch (_) { /* Keep independent settings usable. */ }
+    if (api) nativeGuideSettings = appendNativeGuideSettings(sections.get('backend'), backendId, api,
+      () => browserSessionFrontendActive && selectedModule === 'settings' && selectedEpgBackendId() === backendId,
+      () => selectCategory('addons'));
+  }
 
   const runtimeCard = document.createElement('article');
   runtimeCard.className = 'module-placeholder settings-card';
@@ -4829,6 +4976,7 @@ function selectModule(moduleName) {
   }
   if (previousModule === 'iptv' && moduleName !== 'iptv') disposeIptv();
   if (previousModule === 'settings' && moduleName !== 'settings') {
+    disposeNativeGuideSettings();
     disposeIptvSettings();
     const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
     if (deviceAdminSettings && typeof deviceAdminSettings.deactivate === 'function')
@@ -4916,6 +5064,7 @@ function markHomeStartup(stage) {
 }
 
 function loadBackendDetails(backend) {
+  disposeNativeGuideSettings();
   const sequence = ++backendDetailSequence;
   resetMediaImportVisibility(false);
   resetImageGalleryVisibility();
@@ -5204,6 +5353,7 @@ let browserSessionFrontendActive = false;
 let browserSessionFrontendBound = false;
 
 function renderAuthenticationRequiredFrontend() {
+  disposeNativeGuideSettings();
   epgTimelineRead = null;
   epgTimelinePendingDomains.clear();
   epgLoadedBackendId = '';

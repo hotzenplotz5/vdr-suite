@@ -710,3 +710,22 @@ was previously skipped. That changes the publication scope, so a scheduled run
 for such a source is refused until a new preview is approved.
 
 UNIT/CONTRACT only. Real ExtEPG/epgd import and VDR readback: NOT_VERIFIED.
+
+## 18. Common DVB/IPTV native EPG readback (IPTV.6g)
+
+Settings → VDR & Backend → Fernsehprogramm (DVB / IPTV) now provides an
+explicit, bounded native channel inventory read and a separate now/next
+read for the exact selected backend/channel pair. It works independently
+of IPTV activation and does not infer a binding from a channel name.
+The view uses existing Public-v1 channels and EPG cache contracts, keeps
+last successful channel pages on read failure and cancels stale requests
+on selection, backend, settings-owner or session changes. No polling,
+write, content store or new grant. The existing IPTV setup remains in
+Add-ons; the DVB configuration and EIT/merge policy remain with the native
+owner. Cached programme data is evidence of cache contents only, not a
+provider attribution or proof of a just-completed import. A failed or empty
+cache read does not diagnose the provider or change activation.
+
+Still open: verified DVB provider-key mapping input and owner publication
+coordination (6g/h/j), source-specific native import attribution and actual
+MLD/yaVDR acceptance (6l). No DVB mapping or publication mutation is claimed.
