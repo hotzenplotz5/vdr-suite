@@ -24,7 +24,8 @@ Maintainer-requested status legend: 🟢 implemented and real acceptance documen
 | IPTV.6f source contract analysis | 🟢 | Source review complete; installed owner evidence tracked in 6j/l. |
 | IPTV.6g/h common guide administration and backend integration | 🟡 | Remaining DVB administration and actual owner integration. |
 | IPTV.6i shared publication adapter | 🔵 | Source implementation and fixtures delivered; real acceptance open. |
-| IPTV.6j epgd publication and MLD owner integration | 🟡 | Actual owner adoption, effective rights, reload/import/readback remain open. |
+| IPTV.6j Suite publication and proposed MLD owner hook (source) | 🔵 | Implemented and fixture-tested without a real system; real acceptance outstanding. |
+| IPTV.6j MLD owner adoption and epgd integration | 🟡 | MLD has not adopted the hook; installed script, rights, reload/import/readback open ([needed information](EPGD-IMPORT-CONTRACT.md#16-concrete-optional-mld-channelmap-owner-hook-iptv6j)). |
 | IPTV.6k backend discovery, selection and explicit browser handoff | 🔵 | Delivered source-level UI scope; full daemon/SQLite and real target acceptance open. Parent backend integration remains partial. |
 | IPTV.6l recovery and native acceptance | 🟡 | Recovery fixtures exist; real owner coordination, native readback and acceptance outstanding. |
 | IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope; real timer/searchtimer/recording/playback and capacity acceptance open. |

@@ -46,6 +46,50 @@ def filtered(data, fragment):
                           stdout=subprocess.PIPE, check=True).stdout
 
 
+def adopted_rows(data):
+    """Suite rows of complete managed blocks already in the map, as a fragment."""
+    rows, block = [], None
+    for line in data.split(b'\n'):
+        line = line[:-1] if line.endswith(b'\r') else line
+        if line == b'// vdr-suite begin':
+            block = []
+        elif block is not None and line == b'// vdr-suite end':
+            rows += block
+            block = None
+        elif block is not None and ROW.fullmatch(line):
+            block.append(line)
+    return b'\n'.join([b'// vdr-suite set/' + b'0' * 32, *rows, b'']) if rows else b''
+
+
+def wanted_rows(fragment, original):
+    """A missing or broken Suite file must not stop the native channel
+    management: the last adopted rows are kept instead."""
+    # Follow the path only to detect an alias, including a symlink to the
+    # live map. The actual snapshot still uses O_NOFOLLOW.
+    try:
+        target = os.stat(fragment)
+    except OSError:
+        target = None
+    if target is not None and (target.st_dev, target.st_ino) == original[1][:2]:
+        raise ValueError('fragment aliases map')
+    try:
+        data, identity, _ = snapshot(fragment)
+    except (OSError, ValueError):
+        data = None
+    else:
+        if identity[:2] == original[1][:2]:
+            raise ValueError('fragment aliases map')
+        try:
+            validate_fragment(data)
+        except ValueError:
+            data = None
+    if data is not None:
+        return data
+    print('epgd-channelmap-update: Suite fragment unusable; keeping the adopted rows',
+          file=sys.stderr)
+    return adopted_rows(original[0])
+
+
 def publish(script, destination, fragment, source):
     if source not in ('all', 'xmltv', 'tvm', 'sngtv'):
         raise ValueError('unknown source')
@@ -55,10 +99,7 @@ def publish(script, destination, fragment, source):
     try:
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         original = snapshot(destination, single_link=True)
-        desired = snapshot(fragment)[0]
-        if os.path.samefile(destination, fragment):
-            raise ValueError('fragment aliases map')
-        validate_fragment(desired)
+        desired = wanted_rows(fragment, original)
         with tempfile.TemporaryDirectory(prefix='.suite-map-', dir=destination.parent) as tmp:
             tmp = Path(tmp)
             empty, rows, staged = (tmp / name for name in ('empty', 'fragment', 'map'))

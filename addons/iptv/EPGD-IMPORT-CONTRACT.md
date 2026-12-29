@@ -564,8 +564,12 @@ selection. The concrete call site is before ChannelmapCount processing.
   override, strips previous complete managed blocks first, invokes the
   requested native source with --no-restart, then adds the validated snapshot
   of the Suite fragment using the existing filter. Native/manual competing
-  mappings retain priority. Empty fragment withdraws managed rows; a missing
-  or malformed configured fragment leaves the existing map unchanged.
+  mappings retain priority. An empty fragment withdraws managed rows. A missing
+  or malformed fragment does not stop native channel management: the native
+  updater still runs, the Suite rows already adopted in complete blocks are
+  kept (native/manual rows still win) and a warning is written. A fragment that
+  aliases the map is refused. If the fragment disappears during identity
+  checking, the same native-update fallback applies.
 - The owner serializes cooperating calls using the directory inode, checks
   the existing map again before replacement, preserves owner/group/mode and
   all readable extended attributes (including ACLs), fsyncs and atomically
@@ -598,7 +602,31 @@ patch call sites were matched to the upstream source; the full MLD package,
 actual service identities, xattr/ACL behavior on MLD, coordinated writers and
 native XMLTV reload/import/readback remain NOT_VERIFIED. The source patch is
 not installed or submitted upstream. A successful owner update is not evidence
-of epgd import. IPTV.6j remains partial.
+of epgd import. A fixture runs the chain real Suite publication, owner adapter
+with a stand-in native updater, XMLTV publication and removal. The Suite-side
+source scope is complete; MLD adoption keeps IPTV.6j open.
+
+The hook is active only when **both** variables are set for every invocation.
+An invocation without them is the unchanged native updater, which removes
+`xmltv` rows beyond the first N until the next hooked run. An IPTV channel
+inside the first N may receive a native row, which wins: the Suite then refuses
+the publication as a mapping conflict.
+
+**Information needed from a real system before adoption**
+
+1. Full text, path, SHA-256 and first line of the installed
+   `epgd-channelmap-update.sh` (the adapter starts it with `sh`), and the result
+   of `patch -p1 --dry-run` of the proposal against its source.
+2. Every caller (unit, timer, setup menu, package script) and where their
+   environment can set the two variables.
+3. `epgd` version and command line (`-c`, `-p`), effective `xmltv.input`, and
+   other channelmap writers, for example web editing.
+4. Owner, group, mode, ACL/xattrs of the channelmap, its directory and the XML
+   input, and the users of epgd, the updater and the Suite guide job.
+5. Availability of `python3`, `sh` and `awk`; `ChannelmapCount` and the position
+   of the IPTV channels in `channels.conf`.
+6. After one update: whether epgd reloaded the map and imported the guide, and
+   whether VDR shows the events.
 
 
 ## 17. Explicit browser preview and publication (IPTV.6k/6h)

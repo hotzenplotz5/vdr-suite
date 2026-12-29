@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+import runpy
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import extepg
 
 PROPOSALS = Path(__file__).resolve().parents[1] / 'proposals'
 OWNER = PROPOSALS / 'mld-channelmap-owner.py'
@@ -62,17 +68,90 @@ printf '%s\\n' 'vdr:000:0:0 = C-1-2-3' >> "$CHANNELMAP_CONF"
         if xattr:
             self.assertEqual(os.getxattr(self.map, 'user.fixture'), b'preserve')
 
-    def test_empty_withdraws_but_missing_and_invalid_do_not(self):
+    def test_unusable_fragment_keeps_rows_and_native_management(self):
         for data in (b'garbage', HEADER + ROW + b'bad\n', None):
+            self.map.write_bytes(MANUAL + BLOCK)
             if data is None:
                 self.fragment.unlink()
             else:
                 self.fragment.write_bytes(data)
-            self.run_owner(False)
-            self.assertEqual(self.map.read_bytes(), MANUAL + BLOCK)
-        self.fragment.write_bytes(b'')
+            self.assertIn(b'keeping the adopted rows', self.run_owner().stderr)
+            self.assertEqual(self.map.read_bytes(), MANUAL + GENERATED + BLOCK)
+        self.fragment.write_bytes(b'')  # an empty fragment is the withdrawal
+        self.map.write_bytes(MANUAL + BLOCK)
         self.run_owner()
         self.assertEqual(self.map.read_bytes(), MANUAL + GENERATED)
+
+    def test_without_adopted_rows_only_native_management_runs(self):
+        orphan = b'// vdr-suite begin\nxmltv:szzzzzzzzz:1 = I-9-9-9\n'  # unterminated
+        self.map.write_bytes(MANUAL + orphan)
+        self.fragment.unlink()
+        self.run_owner()
+        self.assertEqual(self.map.read_bytes(), MANUAL + orphan + GENERATED)
+
+    def test_fragment_disappearing_during_identity_check(self):
+        owner = runpy.run_path(str(OWNER))
+        real_stat = os.stat
+
+        def disappearing_stat(path, *args, **kwargs):
+            result = real_stat(path, *args, **kwargs)
+            if path == self.fragment:
+                self.fragment.unlink()
+            return result
+
+        with patch('os.stat', side_effect=disappearing_stat):
+            owner['publish'](self.script, self.map, self.fragment, 'all')
+        self.assertEqual(self.map.read_bytes(), MANUAL + GENERATED + BLOCK)
+
+    def test_unusable_fragment_preserves_manual_precedence(self):
+        foreign = b'xmltv:manual:1 = I-1-2-3\n'
+        second = b'xmltv:szzzzzzzzz:1 = I-9-9-9\n'
+        mixed = (b'// vdr-suite begin\r\n' + ROW + foreign + second
+                 + b'// vdr-suite end\r\n')
+        self.map.write_bytes(MANUAL + mixed)
+        self.fragment.unlink()
+        self.run_owner()
+        self.assertEqual(self.map.read_bytes(), MANUAL + foreign + GENERATED
+                         + b'// vdr-suite begin\n' + second + b'// vdr-suite end\n')
+
+    def test_fragment_aliasing_the_map_is_refused(self):
+        self.fragment.unlink()
+        self.fragment.symlink_to(self.map)
+        self.run_owner(False)
+        self.assertEqual(self.map.read_bytes(), MANUAL + BLOCK)
+
+    def test_suite_publication_reaches_the_guide_through_the_owner(self):
+        xml, private = self.root / 'suite.xml', self.root / 'private'
+        xml.write_bytes(b'')
+        private.mkdir(mode=0o700)
+        self.map.write_bytes(MANUAL)
+        self.fragment.write_bytes(b'')
+        guide = (b'<tv><channel id="One.de"><display-name>One</display-name></channel>'
+                 b'<programme channel="One.de" start="20990101120000 +0100" '
+                 b'stop="20990101210000 +0100"><title>News</title></programme></tv>')
+
+        def publication():
+            mapping, body = extepg.plan(guide, {'I-1-10001-1': 'One.de'}, {}, 0)
+            return extepg.EpgdPublication((xml, self.map, self.fragment, None), private,
+                                          'local', 'a' * 32, mapping, body)
+
+        item = publication()
+        item.publish()
+        self.assertEqual((item.status, xml.read_bytes()), ('pending', b''))
+        self.run_owner()
+        self.assertTrue(self.map.read_bytes().startswith(MANUAL + GENERATED + b'// vdr-suite begin'))
+        item = publication()
+        item.publish()
+        self.assertEqual(item.status, 'sent')
+        self.assertIn(b'News', xml.read_bytes())
+        self.assertTrue(publication().unchanged())
+        before = self.map.read_bytes()
+        self.map.write_bytes(before.replace(GENERATED, b''))
+        self.run_owner()  # repeated native runs are stable
+        self.assertEqual(self.map.read_bytes(), before)
+        publication().remove()
+        self.run_owner()
+        self.assertNotIn(b'xmltv:s', self.map.read_bytes())
 
     def test_native_failure_is_not_published(self):
         with self.script.open('a') as f:
