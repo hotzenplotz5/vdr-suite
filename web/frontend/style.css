@@ -5748,6 +5748,22 @@ body.channel-sorter-dragging * {
   }
 }
 
+.dvb-guide-settings { margin-top: 1rem; overflow-wrap: anywhere; min-width: 0; }
+.dvb-guide-settings summary { cursor: pointer; font-weight: 600; }
+.dvb-guide-settings label { display: block; margin-top: .75rem; }
+.dvb-guide-settings :is(input, select, button) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  margin-top: .5rem;
+  padding: .5rem .65rem;
+  font: inherit;
+}
+.dvb-guide-settings p:empty { display: none; }
+
 .settings-card.iptv-settings {
   min-width: 0;
   overflow-wrap: anywhere;

@@ -4233,6 +4233,224 @@ function disposeNativeGuideSettings() {
   nativeGuideSettings = null;
 }
 
+// Browser-local DVB mapping evidence. No guide upload, provider inference,
+// owner mutation or second server-side guide parser/worker is introduced.
+const nativeDvbGuideId = id => typeof id === 'string' && /^[SCT][A-Za-z0-9.]*(-[0-9]+){3,4}$(?![\s\S])/.test(id);
+const dvbXmltvKey = key => typeof key === 'string' && /^(?=.{1,128}$)[A-Za-z0-9_][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_][A-Za-z0-9_.-]*)?$(?![\s\S])/.test(key);
+function dvbGuideStamp(value) {
+  const match = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2}) ([+-])(\d{2})(\d{2})$/.exec(value || '');
+  if (!match || match[0] !== value) return NaN;
+  const [year, month, day, hour, minute, second] = match.slice(1,7).map(Number);
+  const hh = Number(match[8]), mm = Number(match[9]);
+  if (year < 1 || hh > 23 || mm > 59) return NaN;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month-1, day);
+  date.setUTCHours(hour, minute, second, 0);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month-1 ||
+      date.getUTCDate() !== day || date.getUTCHours() !== hour ||
+      date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second) return NaN;
+  const utc = date.getTime() - (match[7] === '+' ? 1 : -1)*(hh*60+mm)*60000;
+  const utcYear = new Date(utc).getUTCFullYear();
+  return utcYear >= 1 && utcYear <= 9999 ? utc : NaN;
+}
+async function readDvbGuideFile(file, signal, limit=64*1024*1024) {
+  if (!file || file.size < 1 || file.size > limit || signal.aborted) throw new Error();
+  const magic = new Uint8Array(await file.slice(0,2).arrayBuffer());
+  if (signal.aborted) throw new Error();
+  let stream = file.stream();
+  if (magic[0] === 31 && magic[1] === 139) {
+    if (typeof DecompressionStream !== 'function') throw new Error();
+    stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  }
+  const reader = stream.getReader(), decoder = new TextDecoder('utf-8', {fatal:true});
+  const stop = () => { reader.cancel().catch(()=>{}); };
+  signal.addEventListener('abort', stop, {once:true});
+  let bytes = 0, text = '';
+  try {
+    for (;;) {
+      if (signal.aborted) throw new Error();
+      const {done,value} = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw new Error();
+      text += decoder.decode(value,{stream:true});
+    }
+    text += decoder.decode();
+    if (signal.aborted || !bytes || text.includes('\0') || text.includes('<!DOCTYPE')) throw new Error();
+    const parsed = new DOMParser().parseFromString(text,'application/xml');
+    const root = parsed.documentElement;
+    if (!root || root.tagName !== 'tv' || root.namespaceURI ||
+        parsed.getElementsByTagNameNS('*','parsererror').length) throw new Error();
+    return root;
+  } finally {
+    signal.removeEventListener('abort',stop);
+    await reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
+}
+function dvbGuideDirect(element, tag) {
+  return Array.from(element.children).find(child=>child.tagName===tag&&!child.namespaceURI);
+}
+function dvbGuideText(element, tag) {
+  const child = dvbGuideDirect(element,tag);
+  let text = '';
+  for (const part of child?.childNodes || []) {
+    if (part.nodeType === 1) break;
+    if (part.nodeType === 3 || part.nodeType === 4) text += part.nodeValue;
+  }
+  return text.trim();
+}
+function dvbGuideIndex(root) {
+  const channels = new Map();
+  for (const child of root.children) {
+    if (child.tagName !== 'channel' || child.namespaceURI) continue;
+    const id = child.getAttribute('id');
+    if (!dvbXmltvKey(id)) continue;
+    const name = dvbGuideText(child,'display-name').slice(0,256);
+    const previous = channels.get(id);
+    channels.set(id,{id,name:previous?.name || name,count:(previous?.count || 0)+1});
+  }
+  return channels;
+}
+function dvbGuideEvidence(root, index, key) {
+  if (!dvbXmltvKey(key)) return 'unsupported-id';
+  const channel = index.get(key);
+  if (!channel) return 'missing';
+  if (channel.count !== 1) return 'ambiguous';
+  if (!channel.name) return 'incomplete';
+  let found = false, invalid = false;
+  for (const child of root.children) {
+    if (child.tagName !== 'programme' || child.namespaceURI || child.getAttribute('channel') !== key) continue;
+    found = true;
+    const start = dvbGuideStamp(child.getAttribute('start')), end = dvbGuideStamp(child.getAttribute('stop'));
+    if (!(start < end) || !dvbGuideText(child,'title')) invalid = true;
+  }
+  return !found ? 'incomplete' : invalid ? 'invalid-programme' : 'valid';
+}
+function dvbGuideCurrentInventory(result, backendId, nativeId) {
+  if (result.meta?.partial !== false || result.meta.sources?.length !== 1 ||
+      result.meta.sources[0].backendId !== backendId || result.meta.sources[0].state !== 'ok' ||
+      !Array.isArray(result.items) || result.items.length > 50000 ||
+      result.page?.hasMore !== false || result.page.nextCursor !== null ||
+      result.page.limit !== Math.max(1,result.items.length) ||
+      result.links?.self !== '/api/v1/channels?backendId='+backendId+'&view=catalog' ||
+      result.links.next !== null) return false;
+  const seen = new Set();
+  for (const row of result.items) {
+    if (row.backendId !== backendId || typeof row.channelId !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,256}$(?![\s\S])/.test(row.channelId) || seen.has(row.channelId)) return false;
+    seen.add(row.channelId);
+  }
+  return nativeDvbGuideId(nativeId) && seen.has(nativeId);
+}
+function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
+  const node = (tag,text) => addText(document.createElement(tag),text);
+  const details = document.createElement('details');
+  details.className='dvb-guide-settings';
+  details.appendChild(node('summary',frontendTranslate('settings.dvbGuide.title','DVB-XMLTV-Zuordnung prüfen')));
+  details.appendChild(node('p',frontendTranslate('settings.dvbGuide.hint','DVB-Sender oben auswählen, eine XMLTV-Datei öffnen und den passenden Programmsender wählen. Die Datei bleibt im Browser; es wird nichts veröffentlicht.')));
+  const file = document.createElement('input');
+  file.type='file'; file.accept='.xml,.xmltv,.gz,application/xml,application/gzip';
+  const fileLabel = node('label',frontendTranslate('settings.dvbGuide.file','XMLTV-Datei'));
+  fileLabel.appendChild(file);
+  const search = document.createElement('input');
+  search.type='search'; search.maxLength=128;
+  search.placeholder=frontendTranslate('settings.dvbGuide.search','XMLTV-Sender suchen');
+  search.setAttribute('aria-label',search.placeholder);
+  const choices = document.createElement('select');
+  choices.setAttribute('aria-label',frontendTranslate('settings.dvbGuide.choice','XMLTV-Sender'));
+  const checkButton = node('button',frontendTranslate('settings.dvbGuide.check','Zuordnung prüfen'));
+  checkButton.type='button';
+  const status = node('p','');
+  status.setAttribute('role','status');
+  const results = node('p','');
+  results.setAttribute('role','status');
+  let root = null, index = new Map(), fileRead = null, inventoryRead = null, disposed = false;
+  const current = () => !disposed && isCurrent();
+  function invalidateNative() {
+    if (inventoryRead) inventoryRead.abort();
+    inventoryRead=null;
+    results.textContent='';
+  }
+  function refreshChoices() {
+    invalidateNative();
+    choices.replaceChildren();
+    const placeholder=node('option',frontendTranslate('settings.dvbGuide.choose','XMLTV-Sender auswählen'));
+    placeholder.value='';choices.appendChild(placeholder);
+    const query=search.value.trim().toLowerCase();
+    let matches=0;
+    for (const row of index.values()) {
+      if (query && !row.name.toLowerCase().includes(query) && !row.id.toLowerCase().includes(query)) continue;
+      matches++;
+      if (matches>100) continue;
+      const option=node('option',(row.name ? row.name+' · ' : '')+row.id);
+      option.value=row.id;choices.appendChild(option);
+    }
+    choices.value='';
+    if (root) status.textContent=matches>100
+      ? frontendTranslate('settings.dvbGuide.refine','Erste 100 Treffer. Suche eingrenzen.')
+      : frontendTranslate('settings.dvbGuide.matches','Gefundene XMLTV-Sender: ') + matches;
+  }
+  async function loadFile() {
+    if (!current()) return;
+    if (fileRead) fileRead.abort();
+    const owner=new AbortController();fileRead=owner;
+    root=null;index=new Map();search.value='';refreshChoices();
+    status.textContent='';
+    if (!file.files?.[0]) return;
+    status.textContent=frontendTranslate('settings.dvbGuide.loading','XMLTV-Datei wird geprüft …');
+    try {
+      const parsed=await readDvbGuideFile(file.files[0],owner.signal);
+      if (!current() || fileRead!==owner || owner.signal.aborted) return;
+      root=parsed;index=dvbGuideIndex(root);refreshChoices();
+    } catch (_) {
+      if (current() && fileRead===owner && !owner.signal.aborted)
+        status.textContent=frontendTranslate('settings.dvbGuide.fileError','XMLTV-Datei kann nicht gelesen werden (ungültiges Format, zu groß oder GZIP nicht unterstützt).');
+    }
+  }
+  async function checkMapping() {
+    if (!current()) return;
+    invalidateNative();
+    const native=getNative(), key=choices.value;
+    if (!native || !nativeDvbGuideId(native.channelId)) {
+      results.textContent=frontendTranslate('settings.dvbGuide.selectDvb','Bitte oben einen DVB-Sender auswählen.');return;
+    }
+    if (!root || !index.has(key)) {
+      results.textContent=frontendTranslate('settings.dvbGuide.selectXmltv','Bitte XMLTV-Datei und Programmsender auswählen.');return;
+    }
+    const owner=new AbortController();inventoryRead=owner;
+    const checkedRoot=root, checkedIndex=index;
+    const active=()=>current() && inventoryRead===owner && !owner.signal.aborted &&
+      root===checkedRoot && getNative()?.channelId===native.channelId && choices.value===key;
+    results.textContent=frontendTranslate('settings.dvbGuide.checking','Aktueller Senderbestand wird geprüft …');
+    try {
+      const catalog=await api.getChannels({cache:'no-store',signal:owner.signal,
+        query:{backendIds:[backendId],view:'catalog'}});
+      if (!active()) return;
+      if (!dvbGuideCurrentInventory(catalog,backendId,native.channelId)) throw new Error();
+      const evidence=dvbGuideEvidence(checkedRoot,checkedIndex,key);
+      const messages={
+        valid:frontendTranslate('settings.dvbGuide.valid','XMLTV-Zuordnung vorhanden und Programmdaten gültig. Nicht gespeichert oder veröffentlicht.'),
+        ambiguous:frontendTranslate('settings.dvbGuide.ambiguous','XMLTV-ID mehrfach vorhanden. Keine eindeutige Zuordnung.'),
+        incomplete:frontendTranslate('settings.dvbGuide.incomplete','XMLTV-Sender oder Programmdaten unvollständig.'),
+        'invalid-programme':frontendTranslate('settings.dvbGuide.invalid','XMLTV-Programmdaten enthalten ungültige Zeiten oder Titel.')
+      };
+      results.textContent=native.channelId+' → '+key+' · '+(messages[evidence] ||
+        frontendTranslate('settings.dvbGuide.missing','XMLTV-ID nicht vorhanden oder ungültig.'));
+    } catch (_) {
+      if (active()) results.textContent=frontendTranslate('settings.dvbGuide.inventoryError','Aktueller DVB-Senderbestand konnte nicht bestätigt werden. Erneut versuchen.');
+    }
+  }
+  file.addEventListener('change',loadFile);
+  search.addEventListener('input',refreshChoices);
+  choices.addEventListener('change',invalidateNative);
+  checkButton.addEventListener('click',checkMapping);
+  for (const element of [fileLabel,search,choices,checkButton,status,results]) details.appendChild(element);
+  parent.appendChild(details);
+  refreshChoices();
+  return {invalidateNative,dispose(){disposed=true;if(fileRead)fileRead.abort();invalidateNative();root=null;index.clear();file.value='';choices.replaceChildren();status.textContent='';}};
+}
+
 function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) {
   const card = document.createElement('article');
   card.className = 'module-placeholder settings-card';
@@ -4245,7 +4463,7 @@ function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) 
   const status = node('p', '');
   status.setAttribute('role', 'status');
   const events = document.createElement('ul');
-  let disposed = false, request = null, selected = new Map(), nextCursor = null;
+  let disposed = false, request = null, selected = new Map(), nextCursor = null, mapping = null;
   const current = () => !disposed && card.isConnected && isCurrent();
   function cancel() {
     if (request) request.abort();
@@ -4277,6 +4495,7 @@ function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) 
   }
   async function load(cursor) {
     if (!current()) return;
+    mapping?.invalidateNative();
     const owner = start();
     resetResults();
     status.textContent = frontendTranslate('settings.nativeGuide.loading', 'Sender werden geladen …');
@@ -4296,6 +4515,7 @@ function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) 
       }
       const next = result.page.hasMore ? result.page.nextCursor : null;
       if (result.page.hasMore && (typeof next !== 'string' || !next || next === cursor)) throw new Error();
+      mapping?.invalidateNative();
       selected = rows;
       nextCursor = next;
       channels.replaceChildren();
@@ -4353,12 +4573,13 @@ function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) 
   controls.appendChild(channels);
   button(frontendTranslate('settings.nativeGuide.check', 'Programm prüfen'), check);
   button(frontendTranslate('settings.nativeGuide.iptv', 'IPTV-EPG einrichten'), () => { if (current()) openIptv(); });
-  channels.addEventListener('change', () => { cancel(); resetResults(); });
+  channels.addEventListener('change', () => { cancel(); resetResults(); mapping?.invalidateNative(); });
   card.appendChild(controls);
   card.appendChild(status);
   card.appendChild(events);
+  mapping=appendDvbGuideSettings(card,backendId,api,current,()=>selected.get(channels.value));
   parent.appendChild(card);
-  return {dispose(){disposed=true;cancel();resetResults();channels.replaceChildren();selected.clear();}};
+  return {dispose(){disposed=true;cancel();mapping.dispose();resetResults();channels.replaceChildren();selected.clear();}};
 }
 
 let settingsCategory = 'general';

@@ -512,3 +512,7 @@ Independent integration review: patch and bundle resolve to the identical tree `
 ## IPTV.6g explicit DVB mapping input — 29.12.2026
 
 [Contract section 19](EPGD-IMPORT-CONTRACT.md#19-explicit-dvb-provider-key-mapping-preview-iptv6g). UNIT/CONTRACT: 18 guide tests, 23 epgd publication tests, 11 MLD owner tests (52 Python tests) and common native settings DOM PASS. The isolated CLI fixture uses a full synthetic authorized catalog shape, DVB S/C/T with exact native identity, regional XMLTV, gzip, duplicate/incomplete/DST input, multiple external rows and rejected partial/foreign/unknown/IPTV targets, and proves no fixture files changed. No live catalog or owner integration, write or real native readback claimed.
+
+## IPTV.6g browser-local DVB mapping preview — 29.12.2026
+
+[Contract section 20](EPGD-IMPORT-CONTRACT.md#20-dvb-xmltv-mapping-preview-in-settings-iptv6g). UNIT/CONTRACT: focused DOM and logic fixture for exact regional IDs, malformed/oversize-expanded/DTD inputs, gzip, duplicate/incomplete and DST programme validation, current native catalog scope, cancellation and no upload; uses a synthetic XML DOM and native Node stream/decompression APIs. Existing native/Settings/IPTV and i18n fixtures plus 18 Python guide tests PASS. Installed Chromium launcher has no browser executable in the integration environment; real DOMParser/browser acceptance NOT_VERIFIED. No durable mapping, provider attribution or native import claim.

@@ -767,3 +767,32 @@ refuses publication arguments because it is a separate read-only preview.
 A browser/owner handoff must revalidate current native inventory and bind
 provider and mapping revisions before a future publish; installed owner
 coordination and native readback remain NOT_VERIFIED.
+
+## 20. DVB XMLTV mapping preview in Settings (IPTV.6g)
+
+Settings → VDR & Backend → Fernsehprogramm (DVB / IPTV) now includes an
+explicit DVB XMLTV preview. Select a native DVB channel in the existing
+list, open a local UTF-8 XMLTV or gzip file, search the XMLTV channel names
+and IDs, select an exact provider key and check. Search is for navigation
+only: it never establishes a binding, and regional keys are kept unchanged.
+The browser reads the file locally (64 MiB input and expanded limit, strict
+UTF-8, no DTD, no insertion of XML markup into the rendered document).
+Gzip uses the browser's native decompression stream when available. The
+XMLTV preview distinguishes missing, ambiguous, incomplete and invalid
+programme data, including explicit timestamp offsets and DST.
+
+On check, the existing authorized complete Public-v1 catalog read verifies
+the selected exact native DVB identity and backend, independent of IPTV
+activation. A partial/foreign/duplicate inventory or disappeared channel
+does not return successful evidence; file/search/channel changes, new
+requests and disposal discard outstanding results. No polling, upload,
+provider request, persistent mapping, approval or publication. Existing
+EPG cache checks and IPTV configuration remain independent.
+
+The browser-local check is preliminary mapping evidence, not the native
+owner's server-side validation. The local helper (section 19) remains
+available for optional epgd owner-map evidence and explicit time shift.
+A future actual mapping handoff must use the existing native owner and
+recheck provider and native identity; no automatic change to DVB EIT,
+merge priorities, channelmap or existing IPTV publication. Real browser
+acceptance and native import remain NOT_VERIFIED.

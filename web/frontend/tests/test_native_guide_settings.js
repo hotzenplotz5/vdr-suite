@@ -12,7 +12,7 @@ class Element {
 }
 const document={createElement:tag=>new Element(tag),documentElement:{lang:'de'}};
 const render=new Function('document','addText','frontendTranslate',
-  app.slice(app.indexOf('function appendNativeGuideSettings('),app.indexOf("let settingsCategory = 'general';"))+
+  app.slice(app.indexOf('const nativeDvbGuideId ='),app.indexOf("let settingsCategory = 'general';"))+
   '\nreturn appendNativeGuideSettings;')(document,(e,s)=>(e.textContent=s,e),(k,s)=>s);
 const parent=new Element('section');
 const ids=['S19.2E-1-1019-10301','I-1-10001-1'];
