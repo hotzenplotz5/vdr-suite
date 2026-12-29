@@ -253,4 +253,6 @@ struct BackendRuntimeContext
     std::uint64_t epgTypeSnapshotOffset = 0;
     bool epgTypeSnapshotComplete = true;
     bool epgTypeSnapshotSupported = true;
+    std::chrono::steady_clock::time_point epgTypeSnapshotRetryAt{};
+    std::chrono::seconds epgTypeSnapshotRetryDelay{5};
 };

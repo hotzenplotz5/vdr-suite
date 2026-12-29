@@ -527,7 +527,7 @@ SuiteBridgeArtworkCommandReply SuiteBridgeSvdrpTransport::requestArtwork(
         return artworkReply;
     }
 
-    const SuiteBridgeCommandReply reply = executeRequest(
+    const SuiteBridgeCommandReply reply = executeProviderRequest(
         "PLUG suitebridge ARTW " + channelId + " " + eventId + "\r\n");
     switch (reply.transportStatus)
     {
@@ -549,6 +549,37 @@ SuiteBridgeArtworkCommandReply SuiteBridgeSvdrpTransport::requestArtwork(
     artworkReply.replyCode = reply.replyCode;
     artworkReply.payload = reply.payload;
     return artworkReply;
+}
+
+SuiteBridgeCommandReply SuiteBridgeSvdrpTransport::executeProviderRequest(
+    const std::string& requestText)
+{
+    const auto nowMs = [] {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                Clock::now().time_since_epoch()).count());
+    };
+    auto state = providerRetryState_.load();
+    if (nowMs() < (state >> 3))
+        return failure(SuiteBridgeTransportStatus::Unavailable,
+            "suite bridge missing-plugin retry pending");
+
+    auto reply = executeRequest(requestText);
+    if (reply.transportSucceeded())
+    {
+        std::uint64_t next = 0;
+        if (reply.replyCode == 550)
+        {
+            // VDR's PLUG reply 550 reports a missing plugin. All four
+            // provider commands share that fact, not event-specific results.
+            const auto exponent = state & 7;
+            const auto delayMs = std::min<std::uint64_t>(5000ULL << exponent, 120000);
+            next = ((nowMs() + delayMs) << 3) | std::min<std::uint64_t>(exponent + 1, 5);
+        }
+        // A concurrent newer reply must not be overwritten by this one.
+        providerRetryState_.compare_exchange_strong(state, next);
+    }
+    return reply;
 }
 
 SuiteBridgeCommandReply SuiteBridgeSvdrpTransport::executeRequest(

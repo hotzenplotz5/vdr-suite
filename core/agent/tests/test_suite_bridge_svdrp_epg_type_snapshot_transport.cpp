@@ -9,6 +9,7 @@
 #include <thread>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 using namespace vdrsuite::agent;
 
@@ -33,8 +34,9 @@ void sendAll(int fd, const std::string& text)
 class Server
 {
 public:
-    explicit Server(std::string reply)
-        : reply_(std::move(reply))
+    explicit Server(std::string reply, std::string secondReply = {},
+                    std::string thirdReply = {})
+        : replies_{std::move(reply), std::move(secondReply), std::move(thirdReply)}
     {
         fd_ = socket(AF_INET, SOCK_STREAM, 0);
         assert(fd_ >= 0);
@@ -57,25 +59,31 @@ public:
         assert(listen(fd_, 1) == 0);
 
         worker_ = std::thread([this]() {
-            const int client = accept(fd_, nullptr, nullptr);
-            assert(client >= 0);
-            sendAll(client, "220 local-vdr ready\r\n");
-
-            char buffer[512];
-            while (request_.find('\n') == std::string::npos)
+            for (const auto& reply : replies_)
             {
-                const ssize_t received = recv(
-                    client,
-                    buffer,
-                    sizeof(buffer),
-                    0);
-                assert(received > 0);
-                request_.append(buffer, static_cast<std::size_t>(received));
-            }
+                if (reply.empty()) break;
+                const int client = accept(fd_, nullptr, nullptr);
+                assert(client >= 0);
+                sendAll(client, "220 local-vdr ready\r\n");
 
-            sendAll(client, reply_);
-            shutdown(client, SHUT_WR);
-            close(client);
+                std::string request;
+                char buffer[512];
+                while (request.find('\n') == std::string::npos)
+                {
+                    const ssize_t received = recv(
+                        client,
+                        buffer,
+                        sizeof(buffer),
+                        0);
+                    assert(received > 0);
+                    request.append(buffer, static_cast<std::size_t>(received));
+                }
+
+                requests_.push_back(request);
+                sendAll(client, reply);
+                shutdown(client, SHUT_WR);
+                close(client);
+            }
         });
     }
 
@@ -90,14 +98,15 @@ public:
     {
         if (worker_.joinable()) worker_.join();
     }
-    const std::string& request() const { return request_; }
+    const std::string& request() const { return requests_.front(); }
+    const auto& requests() const { return requests_; }
 
 private:
     int fd_ = -1;
     int port_ = 0;
     std::thread worker_;
-    std::string request_;
-    std::string reply_;
+    std::vector<std::string> requests_;
+    std::vector<std::string> replies_;
 };
 
 SuiteBridgeSvdrpTransportConfig configFor(const Server& server)
@@ -187,6 +196,37 @@ int main()
         assert(!page.payloadValid);
         assert(page.replyCode == 500);
         assert(page.items.empty());
+    }
+
+    {
+        Server server("550 Plugin suitebridge not found\r\n",
+            "250 native refresh accepted\r\n",
+            "250 1|0|0|1|\r\n");
+        SuiteBridgeSvdrpTransport transport(configFor(server));
+        const auto missing = transport.requestEpgTypeSnapshot(100, 300, 0, 64);
+        assert(!missing.transportSucceeded && missing.replyCode == 550);
+        for (int i = 0; i < 100; ++i)
+        {
+            assert(transport.requestMetadata("C-1", "9").transportStatus ==
+                SuiteBridgeReadTransportStatus::Unavailable);
+            assert(transport.requestArtwork("C-1", "9").transportStatus ==
+                SuiteBridgeReadTransportStatus::Unavailable);
+            assert(transport.requestRecordingMetadata(
+                "0123456789abcdef0123456789abcdef").transportStatus ==
+                SuiteBridgeReadTransportStatus::Unavailable);
+            assert(transport.requestEpgTypeSnapshot(100, 300, 0, 64).transportStatus ==
+                SuiteBridgeReadTransportStatus::Unavailable);
+        }
+        // Independent native operations must not be delayed by provider backoff.
+        const auto native = transport.execute(SuiteBridgeLocalCommand::UpdateRecordings);
+        assert(native.transportSucceeded() && native.replyCode == 250);
+        // The same transport recovers without restart or capability changes.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5100));
+        const auto recovered = transport.requestEpgTypeSnapshot(100, 300, 0, 64);
+        assert(recovered.transportSucceeded && recovered.payloadValid && recovered.done);
+        server.wait();
+        assert(server.requests().size() == 3);
+        assert(server.requests()[1] == "UPDR\r\n");
     }
 
     return 0;

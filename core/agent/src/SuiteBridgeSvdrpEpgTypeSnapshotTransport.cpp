@@ -19,7 +19,7 @@ SuiteBridgeSvdrpTransport::requestEpgTypeSnapshot(
         offset > 1000000 || limit == 0 || limit > 64)
         return page;
 
-    const SuiteBridgeCommandReply reply = executeRequest(
+    const SuiteBridgeCommandReply reply = executeProviderRequest(
         "PLUG suitebridge ETYPES " + std::to_string(fromTime) + " " +
         std::to_string(untilTime) + " " + std::to_string(offset) + " " +
         std::to_string(limit) + "\r\n");

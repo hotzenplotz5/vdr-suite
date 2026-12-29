@@ -1,5 +1,31 @@
 # VDR-Suite Current State
 
+## P0 – MLD VDR stability (P3f, 29.12.2026)
+
+- Report: missing SuiteBridge / repeated SVDRP 550, EPG warmup (180 channels,
+  51-hour window), repeated ETYPES/META, RESTfulAPI HTTP 500 after ~31 s,
+  watchdog and shutdown segfault. Reported source `05db5cd506` changes the
+  IPTV/MLD channel-map proposal only; temporal association is not a root-cause proof.
+- Source findings on `f3174243753543251953390a540e1a75d0274f18`:
+  ETYPES retries failed pages at one-second cadence; the existing handshake
+  recognizes plugin-missing 550 but background SVDRP provider commands did not
+  reuse it. Candidate: per-backend monotonic retry 5–120 s for failed pages
+  (no cursor advance; success resets); shared legacy provider missing-plugin
+  backoff across ETYPES/META/RMETA/ARTW, without suppressing local-control
+  preference, discovery or independent operations.
+- Shutdown: control-plane listener was closed/reassigned before accept-thread
+  join; queued workers could start more plugin calls after stop, and default
+  plugin destruction stopped the control plane only after dependent members.
+  Candidate: join before descriptor close, pair stop with wait mutexes,
+  reject queued work and stop control plane in plugin destructor while members
+  remain alive. Active commands still finish; no forced thread cancellation.
+- Local evidence: ETYPES/META socket regressions PASS (400 suppressed provider requests, native UPDR independent, recovery on the same connection owner); five focused architecture/foundation checks PASS. Control-plane test compiled but runtime blocked by executor AF_UNIX/SOCK_SEQPACKET EPERM; daemon syntax check blocked by missing sqlite3.h, full plugin build unavailable (no vdr.pc). Hosted CI and real VDR still NOT_VERIFIED.
+- **Open P0 / REAL-MLD NOT_VERIFIED:** exact journal and core backtrace, actual
+  process/package provenance, timing/locks during EPG warmup versus ETYPES/META
+  and RESTfulAPI, watchdog cause, shutdown and real retry rate after patch.
+  Do not remove the watchdog or weaken real-event lifetime locks on suspicion.
+  No installation or main integration authorized for this candidate.
+
 ## Aktueller Arbeitsstand – 13.12.2026
 
 | Bereich | Stand / nächster tatsächlicher Schritt |

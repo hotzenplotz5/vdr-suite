@@ -168,18 +168,25 @@ void SuiteBridgeControlPlane::Stop()
   if (!running_.exchange(false))
     return;
 
-  stopRequested_.store(true);
-  if (listenFd_ >= 0) {
-    shutdown(listenFd_, SHUT_RDWR);
-    close(listenFd_);
-    listenFd_ = -1;
+  {
+    // Pair the stop predicate with both condition-variable wait mutexes.
+    std::scoped_lock lock(queueMutex_, presentationEventMutex_);
+    stopRequested_.store(true);
   }
+  // Wake the accept thread without closing/reusing its descriptor while
+  // it may still be polling or accepting on it.
+  if (listenFd_ >= 0)
+    shutdown(listenFd_, SHUT_RDWR);
 
   for (auto &changed : queueChanged_)
     changed.notify_all();
 
   if (acceptThread_.joinable())
     acceptThread_.join();
+  if (listenFd_ >= 0) {
+    close(listenFd_);
+    listenFd_ = -1;
+  }
 
   presentationEventChanged_.notify_all();
   if (presentationEventThread_.joinable())
@@ -1054,11 +1061,12 @@ void SuiteBridgeControlPlane::workerLoop(
             !queues_[lane].empty();
       });
 
-      if (queues_[lane].empty()) {
-        if (stopRequested_.load())
-          break;
+      // Stop must reject queued (not yet dispatched) work, not start
+      // new provider/plugin calls while VDR is shutting down.
+      if (stopRequested_.load())
+        break;
+      if (queues_[lane].empty())
         continue;
-      }
 
       pending = std::move(queues_[lane].front());
       queues_[lane].pop_front();
