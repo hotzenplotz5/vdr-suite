@@ -6,6 +6,32 @@
 
 Maintainer approved this roadmap update on main. The former work/iptv-addon branch instructions and historical next-work list below are superseded; retain historical evidence. Continue from current main, no new branch without approval.
 
+### Current implementation / acceptance status — 29.12.2026
+
+Maintainer-requested status legend: 🟢 implemented and real acceptance documented; 🔵 implementation complete for the stated scope, real acceptance outstanding (other integration/CI evidence remains separately reported); 🟡 implementation or owner integration still open; 🔴 demonstrated blocking defect; ⚪ not started. A completed slice does not close its entire parent phase.
+
+| Scope | Status | Remaining work / evidence |
+| --- | --- | --- |
+| IPTV.0 native foundation | 🟡 | Partial native acceptance; remaining package/ABI and transport evidence. |
+| IPTV.1 add-on foundation | 🔵 | Existing manifest, API and frontend vertical implemented; installed activation acceptance open. |
+| IPTV.2a–e catalog, matching, logos, filters, alternatives and cache | 🔵 | Source-level implementation delivered; full daemon/provider/browser/VDR acceptance and individual logo rights evidence outstanding. |
+| IPTV.3 M3U and Xtream live catalog | 🔵 | Implemented live-source scope; installed provider acceptance open. VOD belongs to IPTV.8. |
+| IPTV.4 Web live playback/navigation/reconnect | 🔵 | Implemented web scope; real provider/device acceptance open. TV parity belongs to IPTV.12. |
+| IPTV.5 selected append-only native import and verified relay | 🔵 | Implemented supported TS scope; packaged native tune/recording acceptance open. |
+| IPTV.6a–c ExtEPG handoff, schedule and configured acquisition | 🔵 | Real ExtEPG/VDR round trip and installed schedule acceptance open. |
+| IPTV.6d provider configuration and mapping preview | 🔵 | Implemented preview scope; exact regional feed-ID publication remains separate open work. |
+| IPTV.6e configured HTTPS/local gzip acquisition | 🔵 | Real provider and installed schedule acceptance open; no claim of automatic provider scraping. |
+| IPTV.6f source contract analysis | 🟢 | Source review complete; installed owner evidence tracked in 6j/l. |
+| IPTV.6g/h common guide administration and backend integration | 🟡 | Remaining DVB administration and actual owner integration. |
+| IPTV.6i shared publication adapter | 🔵 | Source implementation and fixtures delivered; real acceptance open. |
+| IPTV.6j epgd publication and MLD owner integration | 🟡 | Actual owner adoption, effective rights, reload/import/readback remain open. |
+| IPTV.6k backend discovery, selection and explicit browser handoff | 🔵 | Delivered source-level UI scope; full daemon/SQLite and real target acceptance open. Parent backend integration remains partial. |
+| IPTV.6l recovery and native acceptance | 🟡 | Recovery fixtures exist; real owner coordination, native readback and acceptance outstanding. |
+| IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope; real timer/searchtimer/recording/playback and capacity acceptance open. |
+| IPTV.8–13 remaining VOD, downloads, archive, providers, client parity and final packaging | ⚪ | Dedicated remaining phases not closed; earlier package/client groundwork retained. |
+
+This status index supplements, not replaces, the detailed evidence below. Blue is not a claim of full production integration or CI success. No new gate or runtime change.
+
 ### IPTV.2 — optional channel catalog (next implementation priority)
 
 - IPTV.2a: inspect existing catalog owner and compare documented IPTV-org JSON with [iptvdb schema](https://github.com/Zabrimus/iptvdb/blob/master/README.md). Select a permitted optional input; first deliver a bounded read-only catalog adapter and fixtures, without mandatory external services or changes to user playlists.
