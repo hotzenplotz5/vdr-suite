@@ -61,6 +61,15 @@ state or signal epgd; no publication approval is emitted. Actual epgd
 owner integration and MLD/yaVDR acceptance remain open. See
 [EPGD-IMPORT-CONTRACT.md](EPGD-IMPORT-CONTRACT.md), section 11.
 
+### DVB provider mapping preview (local operator)
+
+The common XMLTV guide helper also supports explicit DVB channel IDs from a
+saved full authorized Public-v1 native channel catalog. Use
+`--dvb-mapping-preview` with a local XMLTV file and exact `--map` inputs;
+optionally inspect existing epgd channelmap rows. It is read-only, does not
+create an IPTV binding or change DVB EIT, and is not a native import or a
+live inventory verification. See [contract section 19](EPGD-IMPORT-CONTRACT.md#19-explicit-dvb-provider-key-mapping-preview-iptv6g) for the operator invocation and evidence semantics.
+
 ### Scoped XMLTV mapping preview
 
 The optional IPTV runtime stages the existing guide helper under

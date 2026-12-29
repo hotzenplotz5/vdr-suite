@@ -944,6 +944,107 @@ def epgd_map_row(line):
     return fields[0], fields[1], natives
 
 
+def dvb_inventory(data, backend):
+    """Validate an explicit full Public-v1 catalog snapshot, not live authority."""
+    check(re.fullmatch(r'[A-Za-z0-9._-]{1,128}', backend))
+    def unique_object(pairs):
+        result = dict(pairs)
+        check(len(result) == len(pairs))
+        return result
+    snapshot = json.loads(data, object_pairs_hook=unique_object)
+    items, page, meta, links = (snapshot[key] for key in ('items', 'page', 'meta', 'links'))
+    check(isinstance(items, list) and len(items) <= 50000)
+    check(page['hasMore'] is False and page['nextCursor'] is None
+          and type(page['limit']) is int and page['limit'] == max(1, len(items)))
+    check(meta['partial'] is False and meta['sources'] == [dict(backendId=backend, state='ok')])
+    check(links['self'] == '/api/v1/channels?backendId=' + backend + '&view=catalog'
+          and links['next'] is None)
+    seen, dvb = set(), set()
+    for item in items:
+        native = item['channelId']
+        check(item['backendId'] == backend and isinstance(native, str)
+              and re.fullmatch(r'[A-Za-z0-9._-]{1,256}', native) and native not in seen)
+        seen.add(native)
+        # VDR source letter and existing native IDs, not generated from names
+        # or channel numbers. Keep the optional RID component if present.
+        if re.fullmatch(r'[SCT][A-Za-z0-9.]*(-[0-9]+){3,4}', native):
+            dvb.add(native)
+    return dvb
+
+
+def dvb_mapping_preview(data, verified_inventory, backend, native_ids, overrides, shift, owner_map=None):
+    """Common XMLTV evidence for explicit DVB targets; never a publication plan."""
+    check(0 < len(native_ids) <= 100 and len(native_ids) == len(set(native_ids)))
+    check(set(native_ids) <= verified_inventory
+          and overrides.keys() <= set(native_ids))
+    wanted = set(native_ids)
+    owner_rows = {native: [] for native in native_ids}
+    if owner_map is not None:
+        for line in map_lines(owner_map):
+            parsed = epgd_map_row(line)
+            if parsed:
+                source, key, targets = parsed
+                for native in targets:
+                    if native in wanted:
+                        owner_rows[native].append((source, key))
+    # An existing XMLTV row is a hint, not proof it belongs to this provider.
+    # Do not silently use it, even when the offered key is present exactly.
+    hints = {}
+    for native, entries in owner_rows.items():
+        xmltv = [key for source, key in entries if source == 'xmltv']
+        if len(xmltv) == 1 and re.fullmatch(XMLTV_ID, xmltv[0]):
+            hints[native] = xmltv[0]
+    rows = mapping_preview(data, dict.fromkeys(native_ids, ''), overrides, shift, hints)
+    for row in rows:
+        native = row['nativeId']
+        entries = owner_rows[native]
+        row['requestedId'] = row.pop('currentId')
+        row['requestedState'] = row.pop('currentState')
+        row.pop('currentOrigin')
+        # Report only an XMLTV key with verified syntax (never arbitrary map
+        # contents, names, provider URLs or XML programme data).
+        row['ownerCandidateId'] = row.pop('catalogId')
+        candidate_state = row.pop('catalogState')
+        row['ownerCandidateState'] = {'confirmed': 'matches-request', 'suggested': 'available'}.get(
+            candidate_state, candidate_state)
+        row['ownerCandidateDiffers'] = row.pop('conflict')
+        row['ownerMap'] = ('not_checked' if owner_map is None else
+                           'external_present' if any(source != 'vdr' for source, _ in entries)
+                           else 'native_only' if entries else 'unmapped')
+        row['externalRows'] = (None if owner_map is None else
+                               sum(source != 'vdr' for source, _ in entries))
+    return dict(backend=backend, inventory='exported_snapshot', publication='not_available',
+                rows=rows)
+
+
+def dvb_preview_main(argv):
+    parser = argparse.ArgumentParser(description='Read-only DVB/XMLTV mapping evidence for a local operator')
+    parser.add_argument('--backend', required=True)
+    parser.add_argument('--inventory', required=True, type=Path,
+                        help='Saved complete Public-v1 channels view=catalog JSON (one backend)')
+    parser.add_argument('--xmltv', required=True, type=Path)
+    parser.add_argument('--native-id', action='append', default=[])
+    parser.add_argument('--map', action='append', default=[], metavar='VDR-ID=XMLTV-ID')
+    parser.add_argument('--minutes', type=int, default=0)
+    parser.add_argument('--epgd-map', type=Path, help='Optional existing owner channelmap, only read')
+    args = parser.parse_args(argv)
+    pairs = [value.split('=', 1) for value in args.map]
+    check(all(len(pair) == 2 and pair[1] for pair in pairs))
+    overrides = dict(pairs)
+    check(len(overrides) == len(args.map) and len(set(args.native_id)) == len(args.native_id))
+    native_ids = list(dict.fromkeys(args.native_id + list(overrides)))
+    check(0 < len(native_ids) <= 100 and abs(args.minutes) <= 1440)
+    inventory = owned_or_public_read(args.inventory, 64 << 20)
+    # Reject foreign/stale-in-snapshot targets before parsing guide or map.
+    verified_inventory = dvb_inventory(inventory, args.backend)
+    check(set(native_ids) <= verified_inventory)
+    data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
+    owner = owned_or_public_read(args.epgd_map, 16 << 20) if args.epgd_map else None
+    result = dvb_mapping_preview(data, verified_inventory, args.backend, native_ids, overrides, args.minutes, owner)
+    print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
+    return 0
+
+
 def epgd_owned_rows(fragment):
     """Only exact generated Suite rows may be claimed by the map owner."""
     rows = fragment.encode('ascii').splitlines()
@@ -1520,9 +1621,13 @@ if __name__ == '__main__':
     try:
         if sys.argv[1:2] == ['--discover-backends']:
             sys.exit(discovery_main(sys.argv[2:]))
+        if sys.argv[1:2] == ['--dvb-mapping-preview']:
+            sys.exit(dvb_preview_main(sys.argv[2:]))
         if sys.argv[1:2] == ['--inspect-epgd-owner']:
             sys.exit(owner_inspection_main(sys.argv[2:]))
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
+        if sys.argv[1:2] == ['--dvb-mapping-preview']:
+            sys.exit('DVB-EPG-Vorschau nicht bestätigt. Backend, Senderliste, Zuordnung und XMLTV prüfen.')
         sys.exit('IPTV-EPG nicht bestätigt. Quelle, Zuordnung, XMLTV und Extepg prüfen.')

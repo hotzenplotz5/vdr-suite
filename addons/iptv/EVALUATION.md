@@ -508,3 +508,7 @@ Independent integration review: patch and bundle resolve to the identical tree `
 ## IPTV.6g common native readback — 29.12.2026
 
 [Contract section 18](EPGD-IMPORT-CONTRACT.md#18-common-dvbiptv-native-epg-readback-iptv6g). Source-level common Settings native guide check uses the exact Public-v1 backend/channel pair (even identical DVB/IPTV names), bounded pages and separate now/next read. UNIT/CONTRACT: focused DOM including paging, empty, partial/foreign results, failed list retention, selection cancellation, disposal, existing IPTV/settings and i18n regression tests PASS. Existing EPG cache is the sole readback owner, no provider attribution or native import claim. Real browser, native DVB mapping and MLD/yaVDR acceptance NOT_VERIFIED.
+
+## IPTV.6g explicit DVB mapping input — 29.12.2026
+
+[Contract section 19](EPGD-IMPORT-CONTRACT.md#19-explicit-dvb-provider-key-mapping-preview-iptv6g). UNIT/CONTRACT: 18 guide tests, 23 epgd publication tests, 11 MLD owner tests (52 Python tests) and common native settings DOM PASS. The isolated CLI fixture uses a full synthetic authorized catalog shape, DVB S/C/T with exact native identity, regional XMLTV, gzip, duplicate/incomplete/DST input, multiple external rows and rejected partial/foreign/unknown/IPTV targets, and proves no fixture files changed. No live catalog or owner integration, write or real native readback claimed.

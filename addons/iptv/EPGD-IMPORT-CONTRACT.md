@@ -729,3 +729,41 @@ cache read does not diagnose the provider or change activation.
 Still open: verified DVB provider-key mapping input and owner publication
 coordination (6g/h/j), source-specific native import attribution and actual
 MLD/yaVDR acceptance (6l). No DVB mapping or publication mutation is claimed.
+
+## 19. Explicit DVB provider-key mapping preview (IPTV.6g)
+
+The same XMLTV evidence function used by IPTV now accepts an explicit DVB
+selection at the local operator boundary. Use the existing complete Public-v1
+channel catalog response (`GET /api/v1/channels?backendId=BACKEND&view=catalog`,
+existing authorization), saved as JSON, and a trusted local XMLTV file or
+bounded gzip XMLTV. The helper verifies the full, nonpartial single-backend
+envelope, unique exact channel IDs and requested DVB satellite/cable/terrestrial
+identities including optional RID. It never uses channel name or number as
+identity or constructs an IPTV binding for a DVB channel. The input is an
+**exported snapshot**, not proof of current native state.
+
+```sh
+python3 -I -B addons/iptv/extepg.py --dvb-mapping-preview \
+  --backend "$BACKEND_ID" --inventory "$CATALOG_JSON" --xmltv "$XMLTV" \
+  --map 'S19.2E-1-1019-10301=Example.de@HD'
+```
+
+Repeat `--map` for explicitly selected XMLTV identifiers or `--native-id`
+for selected DVB channels without an override (up to 100 unique targets).
+Use actual native IDs from the current authorized catalog, not the example.
+Optional `--minutes` uses the existing time correction; `--epgd-map` reads
+the operator-specified existing map through the existing conservative parser.
+A unique existing XMLTV row is a candidate only if its ID has the accepted
+syntax; exact provider evidence is reported separately. `matches-request`
+means the offered key equals the explicit requested key, not ownership or
+import verification. Multiple XMLTV rows for a target remain ambiguous;
+external source rows are counted, but not edited or treated as conflicts
+requiring an automatic change. No source precedence or default merge value
+is assigned. No raw foreign source identifiers or programme text are emitted.
+
+No file writes, activation, daemon contact, checkpoints, approval digest,
+publication, EIT changes, schedule, new grant or database schema. The CLI
+refuses publication arguments because it is a separate read-only preview.
+A browser/owner handoff must revalidate current native inventory and bind
+provider and mapping revisions before a future publish; installed owner
+coordination and native readback remain NOT_VERIFIED.

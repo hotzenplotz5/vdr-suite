@@ -133,6 +133,85 @@ class GuideTest(unittest.TestCase):
         self.assertEqual([(r['currentState'], r['currentId'], r['catalogState']) for r in rows],
                          [('valid', 'WDR.de@Koln', 'confirmed'), ('unsupported-id', None, 'missing')])
 
+    def test_dvb_mapping_preview(self):
+        sat, cable, terrestrial = 'S19.2E-1-1019-10301', 'C-1-2-3', 'T-1-2-3-4'
+        ids = [sat, cable, terrestrial, ID]
+        def inventory(items=ids, backend='local'):
+            return dict(items=[dict(backendId=backend, channelId=native,
+                                    channelNumber=i+1, name='Identical name') for i, native in enumerate(items)],
+                        page=dict(limit=max(1,len(items)), nextCursor=None, hasMore=False),
+                        meta=dict(partial=False,sources=[dict(backendId=backend,state='ok')]),
+                        links=dict(self='/api/v1/channels?backendId='+backend+'&view=catalog',next=None))
+        def encode(data):
+            return json.dumps(data).encode()
+        snapshot = encode(inventory())
+        verified = extepg.dvb_inventory(snapshot, 'local')
+        self.assertEqual(verified, {sat,cable,terrestrial})
+        guide = GUIDE.replace(b'One.de', b'One.de@HD')
+        owner = (f'vdr:0:0 = {sat}\nxmltv:One.de@HD:2 = {sat}\n'
+                 f'tvm:99:1 = {sat}\nxmltv:One.de@HD:1 = {cable},{terrestrial}\n'
+                 f'xmltv:Other:1 = {terrestrial}\n').encode()
+        result = extepg.dvb_mapping_preview(guide, verified, 'local',
+            [sat,cable,terrestrial], {sat:'One.de@HD', cable:'One.de'}, -60, owner)
+        self.assertEqual(result['publication'], 'not_available')
+        self.assertEqual(result['inventory'], 'exported_snapshot')
+        one, two, three = result['rows']
+        self.assertEqual((one['requestedId'],one['requestedState'],one['ownerCandidateState']),
+                         ('One.de@HD','valid','matches-request'))
+        self.assertEqual((one['ownerMap'],one['externalRows']),('external_present',2))
+        self.assertEqual((two['requestedState'],two['ownerCandidateState']),('missing','available'))
+        self.assertEqual((three['requestedState'],three['ownerCandidateId'],three['externalRows']),
+                         ('none',None,2))
+        self.assertNotIn('99', json.dumps(result))  # no foreign mapping keys
+        for altered, state in (
+            (guide.replace(b'<tv>', b'<tv><channel id="One.de@HD"/>'), 'ambiguous'),
+            (guide.replace(b'<programme ', b'<ignored ').replace(b'</programme>', b'</ignored>'), 'incomplete'),
+            (guide.replace(b'+0200', b'-0300'), 'invalid-programme'),
+        ):
+            row = extepg.dvb_mapping_preview(altered, verified, 'local',
+                [sat], {sat:'One.de@HD'}, 0, owner)['rows'][0]
+            self.assertEqual((row['requestedId'],row['requestedState']),(None,state))
+        duplicate_owner = extepg.dvb_mapping_preview(guide, verified, 'local', [sat],
+            {}, 0, f'xmltv:One.de@HD:1 = {sat},{sat}'.encode())['rows'][0]
+        self.assertEqual((duplicate_owner['ownerCandidateId'],duplicate_owner['externalRows']),(None,2))
+        bare = extepg.dvb_mapping_preview(guide, verified, 'local', [sat], {}, 0)['rows'][0]
+        self.assertEqual((bare['ownerMap'],bare['requestedState']),('not_checked','none'))
+        for target in (ID, 'C-9-9-9'):
+            with self.assertRaises(ValueError):
+                extepg.dvb_mapping_preview(guide, verified, 'local', [target], {}, 0)
+        for mutation in ('partial','foreign','duplicate','paged','wrong_link'):
+            value = inventory()
+            if mutation == 'partial': value['meta']['partial'] = True
+            if mutation == 'foreign': value['items'][0]['backendId'] = 'another'
+            if mutation == 'duplicate': value['items'][1]['channelId'] = sat
+            if mutation == 'paged': value['page']['hasMore'] = True
+            if mutation == 'wrong_link': value['links']['self'] = '/api/v1/channels?backendId=local&limit=4'
+            with self.assertRaises(ValueError, msg=mutation):
+                extepg.dvb_inventory(encode(value),'local')
+        with self.assertRaises(ValueError):
+            extepg.dvb_inventory(snapshot,'another')
+        # CLI exercises bounded gzip input, exact regional ID, owner hints and
+        # absence of any database, checkpoint, map, or programme mutation.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog, xml, channelmap = (root/name for name in ('catalog.json','guide.xml.gz','channelmap.conf'))
+            catalog.write_bytes(snapshot)
+            xml.write_bytes(gzip.compress(guide))
+            channelmap.write_bytes(owner)
+            before = {p.name:p.read_bytes() for p in root.iterdir()}
+            cmd = [sys.executable,'-I','-B',str(Path(extepg.__file__)), '--dvb-mapping-preview',
+                   '--backend','local','--inventory',str(catalog),'--xmltv',str(xml),
+                   '--epgd-map',str(channelmap),'--map',sat+'=One.de@HD','--native-id',cable]
+            completed = subprocess.run(cmd, capture_output=True, check=True)
+            rows = json.loads(completed.stdout)['rows']
+            self.assertEqual({row['nativeId'] for row in rows},{sat,cable})
+            for invalid in (['--map',ID+'=One.de@HD'], ['--publish','approval'],
+                            ['--map',sat+'=One.de'], ['--native-id','C-9-9-9']):
+                failed = subprocess.run(cmd+invalid,capture_output=True)
+                self.assertNotEqual(failed.returncode,0)
+                self.assertFalse(failed.stdout)
+            self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
+
     def test_local_gzip_bounds(self):
         self.assertEqual(extepg.decode_guide(gzip.compress(GUIDE)), GUIDE)
         self.assertEqual(extepg.decode_guide(GUIDE), GUIDE)
