@@ -70,6 +70,12 @@ optionally inspect existing epgd channelmap rows. It is read-only, does not
 create an IPTV binding or change DVB EIT, and is not a native import or a
 live inventory verification. See [contract section 19](EPGD-IMPORT-CONTRACT.md#19-explicit-dvb-provider-key-mapping-preview-iptv6g) for the operator invocation and evidence semantics.
 
+A validated mapping may also be exported as a portable operator-owned JSON
+file via `--dvb-mapping-export`. Reuse it with `--dvb-owner-preview` and
+the current catalog and guide to obtain the backend-specific XMLTV and map
+proposal without writing either native owner configuration. See
+[section 21](EPGD-IMPORT-CONTRACT.md#21-portable-dvb-mapping-and-owner-proposal-iptv6g).
+
 ### Scoped XMLTV mapping preview
 
 The optional IPTV runtime stages the existing guide helper under

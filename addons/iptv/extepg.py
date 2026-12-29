@@ -844,15 +844,20 @@ def epgd_external_id(backend, source, key):
     return 's' + digest[:9]
 
 
-def project_epgd(backend, source, mapping, body, merge):
-    """Pure projection of the common validated IPTV plan; no host writes.
+DVB_NATIVE_ID = r'[SCT][A-Za-z0-9.]*(-[0-9]+){3,4}'
+
+
+def project_epgd(backend, source, mapping, body, merge, *, dvb=False):
+    """Pure projection of the common validated guide plan; no host writes.
 
     Merge priorities are supplied by the mapping owner, not inferred from
     ExtEPG source order. The returned fragment is a proposal, not a map edit.
     """
     check(backend and re.fullmatch('[a-f0-9]{32}', source))
     check(mapping and merge.keys() == mapping.keys())
-    ids = {key: epgd_external_id(backend, source, key) for key in mapping.values()}
+    # Keep DVB proposal IDs distinct from existing IPTV source IDs.
+    namespace = 'dvb:' + source if dvb else source
+    ids = {key: epgd_external_id(backend, namespace, key) for key in mapping.values()}
     check(len(set(ids.values())) == len(ids))
     root = ET.fromstring(body)
     check(root.tag == 'tv')
@@ -861,8 +866,11 @@ def project_epgd(backend, source, mapping, body, merge):
     check({event.get('channel') for event in root.findall('programme')} == ids.keys())
     groups = {}
     for native, key in mapping.items():
-        check(re.fullmatch(r'I-1-[0-9]+-1', native))
-        check(10000 <= int(native.split('-')[2]) <= 65535)
+        if dvb:
+            check(re.fullmatch(DVB_NATIVE_ID, native))
+        else:
+            check(re.fullmatch(r'I-1-[0-9]+-1', native))
+            check(10000 <= int(native.split('-')[2]) <= 65535)
         priority = merge[native]
         check(type(priority) is int and priority in (0, 1, 2, 3))
         groups.setdefault((ids[key], priority), []).append(native)
@@ -967,7 +975,7 @@ def dvb_inventory(data, backend):
         seen.add(native)
         # VDR source letter and existing native IDs, not generated from names
         # or channel numbers. Keep the optional RID component if present.
-        if re.fullmatch(r'[SCT][A-Za-z0-9.]*(-[0-9]+){3,4}', native):
+        if re.fullmatch(DVB_NATIVE_ID, native):
             dvb.add(native)
     return dvb
 
@@ -1041,6 +1049,112 @@ def dvb_preview_main(argv):
     data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
     owner = owned_or_public_read(args.epgd_map, 16 << 20) if args.epgd_map else None
     result = dvb_mapping_preview(data, verified_inventory, args.backend, native_ids, overrides, args.minutes, owner)
+    print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
+    return 0
+
+
+def dvb_manifest(backend, source, target, mapping, minutes, priorities):
+    """Portable operator input, not a second runtime configuration owner."""
+    check(isinstance(backend, str) and re.fullmatch(r'[A-Za-z0-9._-]{1,128}', backend))
+    check(isinstance(source, str) and re.fullmatch('[a-f0-9]{32}', source))
+    check(target in ('extepg', 'epgd'))
+    check(type(minutes) is int and abs(minutes) <= 1440)
+    check(isinstance(mapping, dict) and 0 < len(mapping) <= 100)
+    check(isinstance(priorities, dict) and priorities.keys() == mapping.keys())
+    for native, key in mapping.items():
+        check(re.fullmatch(DVB_NATIVE_ID, native) and len(native) <= 256)
+        check(isinstance(key, str) and re.fullmatch(XMLTV_ID, key))
+        priority = priorities[native]
+        check(type(priority) is int and priority in (
+            (0, 1, 2, 3) if target == 'epgd' else (1, 2)))
+    return dict(version=1, backend=backend, source=source, target=target,
+                mapping=mapping, minutes=minutes, priorities=priorities)
+
+
+def dvb_owner_proposal(manifest, inventory, data, owner_map=None):
+    """Revalidate the saved intent and serialize an owner-ready proposal only."""
+    check(isinstance(manifest, dict) and type(manifest.get('version')) is int
+          and manifest['version'] == 1)
+    cfg = dvb_manifest(*(manifest[key] for key in
+        ('backend', 'source', 'target', 'mapping', 'minutes', 'priorities')))
+    check(cfg == manifest)
+    backend, source, target = (cfg[key] for key in ('backend', 'source', 'target'))
+    mapping = cfg['mapping']
+    verified = dvb_inventory(inventory, backend)
+    check(mapping.keys() <= verified)
+    actual, body = plan(data, dict.fromkeys(mapping, ''), mapping, cfg['minutes'])
+    check(actual == mapping)
+    check(len(body) <= LIMIT)
+    if target == 'epgd':
+        body, fragment = project_epgd(backend, source, actual, body, cfg['priorities'], dvb=True)
+        external_ids = {epgd_external_id(backend, 'dvb:' + source, key)
+                        for key in actual.values()}
+        owner = None
+        if owner_map is not None:
+            # Even an exact generated ID is not proof of ownership. Do not
+            # adopt, remove or replace any existing owner row.
+            owner = dict(existingExternalTargets=[], generatedIdRows=0)
+            targets = set()
+            for line in map_lines(owner_map):
+                row = epgd_map_row(line)
+                if row:
+                    kind, key, natives = row
+                    if kind != 'vdr':
+                        targets.update(set(natives) & actual.keys())
+                    if kind == 'xmltv' and key in external_ids:
+                        owner['generatedIdRows'] += 1
+            owner['existingExternalTargets'] = sorted(targets)
+        publication_source = 'xmltv'
+    else:
+        check(owner_map is None)
+        publication_source = 'dvb-' + source
+        # The operator explicitly chooses source position. Never emit a
+        # vdr row or reorder existing DVB EIT/native source configuration.
+        fragment = '\n'.join(f'{publication_source}:{key}:{cfg["priorities"][native]} = {native}'
+                             for native, key in actual.items())
+        owner = None
+    check(len(body) <= LIMIT)
+    return dict(backend=backend, target=target, source=publication_source,
+                inventory='exported_snapshot', publication='proposal_only',
+                ownerMap=owner, fragment=fragment, xmltv=body.decode('utf-8'),
+                xmlSha256=hashlib.sha256(body).hexdigest(),
+                manifestSha256=hashlib.sha256(json.dumps(
+                    cfg, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
+
+
+def dvb_manifest_main(argv, export):
+    parser = argparse.ArgumentParser(description='Portable DVB mapping and local native owner proposal')
+    parser.add_argument('--inventory', required=True, type=Path)
+    parser.add_argument('--xmltv', required=True, type=Path)
+    if export:
+        parser.add_argument('--backend', required=True)
+        parser.add_argument('--source', required=True, help='Stable operator-chosen 32-hex provider ID')
+        parser.add_argument('--target', required=True, choices=('extepg', 'epgd'))
+        parser.add_argument('--map', required=True, action='append', metavar='VDR-ID=XMLTV-ID')
+        parser.add_argument('--priority', required=True, action='append', metavar='VDR-ID=NUMBER')
+        parser.add_argument('--minutes', type=int, default=0)
+    else:
+        parser.add_argument('--mapping-file', required=True, type=Path)
+        parser.add_argument('--epgd-map', type=Path)
+    args = parser.parse_args(argv)
+    inventory = owned_or_public_read(args.inventory, 64 << 20)
+    data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
+    def unique_object(pairs):
+        result = dict(pairs)
+        check(len(result) == len(pairs))
+        return result
+    if export:
+        def pairs(values):
+            return unique_object([value.split('=', 1) for value in values])
+        mapping = pairs(args.map)
+        priorities = {native: int(value) for native, value in pairs(args.priority).items()}
+        manifest = dvb_manifest(args.backend, args.source, args.target, mapping, args.minutes, priorities)
+        dvb_owner_proposal(manifest, inventory, data)
+        result = manifest
+    else:
+        manifest = json.loads(owned_or_public_read(args.mapping_file, 1 << 20), object_pairs_hook=unique_object)
+        owner = owned_or_public_read(args.epgd_map, 16 << 20) if args.epgd_map else None
+        result = dvb_owner_proposal(manifest, inventory, data, owner)
     print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     return 0
 
@@ -1623,11 +1737,13 @@ if __name__ == '__main__':
             sys.exit(discovery_main(sys.argv[2:]))
         if sys.argv[1:2] == ['--dvb-mapping-preview']:
             sys.exit(dvb_preview_main(sys.argv[2:]))
+        if sys.argv[1:2] in (['--dvb-mapping-export'], ['--dvb-owner-preview']):
+            sys.exit(dvb_manifest_main(sys.argv[2:], sys.argv[1] == '--dvb-mapping-export'))
         if sys.argv[1:2] == ['--inspect-epgd-owner']:
             sys.exit(owner_inspection_main(sys.argv[2:]))
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
-        if sys.argv[1:2] == ['--dvb-mapping-preview']:
+        if sys.argv[1:2] in (['--dvb-mapping-preview'], ['--dvb-mapping-export'], ['--dvb-owner-preview']):
             sys.exit('DVB-EPG-Vorschau nicht bestätigt. Backend, Senderliste, Zuordnung und XMLTV prüfen.')
         sys.exit('IPTV-EPG nicht bestätigt. Quelle, Zuordnung, XMLTV und Extepg prüfen.')

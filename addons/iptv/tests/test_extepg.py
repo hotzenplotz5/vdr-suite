@@ -212,6 +212,92 @@ class GuideTest(unittest.TestCase):
                 self.assertFalse(failed.stdout)
             self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
 
+    def test_dvb_manifest_owner_handoff(self):
+        sat, cable = 'S19.2E-1-2-3-4', 'C-1-2-3'
+        mapping = {sat:'One.de', cable:'One.de'}
+        def snapshot(ids=(sat,cable), backend='local'):
+            return json.dumps(dict(
+                items=[dict(backendId=backend,channelId=n) for n in ids],
+                page=dict(limit=max(1,len(ids)),hasMore=False,nextCursor=None),
+                meta=dict(partial=False,sources=[dict(backendId=backend,state='ok')]),
+                links=dict(self='/api/v1/channels?backendId='+backend+'&view=catalog',next=None))).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog, xml, saved, owner = (root/name for name in
+                ('catalog.json','guide.xml.gz','mapping.json','channelmap.conf'))
+            catalog.write_bytes(snapshot())
+            xml.write_bytes(gzip.compress(GUIDE))
+            cli = [sys.executable,'-I','-B',str(Path(extepg.__file__))]
+            common = ['--inventory',str(catalog),'--xmltv',str(xml)]
+            def run(args):
+                return subprocess.run(cli+args+common,capture_output=True)
+            export = ['--dvb-mapping-export','--backend','local','--source',SOURCE,
+                      '--target','epgd','--map',sat+'=One.de','--map',cable+'=One.de',
+                      '--priority',sat+'=2','--priority',cable+'=3','--minutes','60']
+            result = run(export)
+            self.assertEqual(result.returncode,0,result.stderr)
+            manifest = json.loads(result.stdout)
+            self.assertEqual(manifest['mapping'],mapping)
+            saved.write_bytes(result.stdout)
+            preview = ['--dvb-owner-preview','--mapping-file',str(saved)]
+            external = extepg.epgd_external_id('local','dvb:'+SOURCE,'One.de')
+            self.assertNotEqual(external,extepg.epgd_external_id('local',SOURCE,'One.de'))
+            owner.write_text(f'vdr:0:0 = {sat}\nxmltv:{external}:2 = {sat}\n'
+                             f'tvm:99:1 = {cable}\n')
+            before = {p.name:p.read_bytes() for p in root.iterdir()}
+            proposal = run(preview+['--epgd-map',str(owner)])
+            self.assertEqual(proposal.returncode,0,proposal.stderr)
+            evidence = json.loads(proposal.stdout)
+            self.assertEqual(evidence['publication'],'proposal_only')
+            self.assertEqual(evidence['ownerMap'],dict(existingExternalTargets=sorted(mapping),
+                                                       generatedIdRows=1))
+            self.assertEqual(evidence['fragment'],f'xmltv:{external}:2 = {sat}\nxmltv:{external}:3 = {cable}')
+            body = evidence['xmltv'].encode()
+            self.assertEqual(evidence['xmlSha256'],hashlib.sha256(body).hexdigest())
+            self.assertIn(b'20261025014500 +0000',body)
+            self.assertIn(external.encode(),body)
+            self.assertNotIn(b'Other',body)
+            self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
+            absent = json.loads(run(preview).stdout)
+            self.assertIsNone(absent['ownerMap'])
+            self.assertEqual(absent['manifestSha256'],evidence['manifestSha256'])
+            # Explicit alternative backend produces its own proposal, never
+            # EIT lines or a silent backend switch.
+            ext = extepg.dvb_manifest('local',SOURCE,'extepg',mapping,60,{sat:2,cable:1})
+            saved.write_text(json.dumps(ext))
+            alternative = json.loads(run(preview).stdout)
+            self.assertEqual(alternative['source'],'dvb-'+SOURCE)
+            self.assertEqual(alternative['fragment'],
+                             f'dvb-{SOURCE}:One.de:2 = {sat}\ndvb-{SOURCE}:One.de:1 = {cable}')
+            self.assertNotIn('vdr:0:0',alternative['fragment'])
+            self.assertIn('One.de',alternative['xmltv'])
+            self.assertNotEqual(alternative['manifestSha256'],evidence['manifestSha256'])
+            self.assertNotEqual(run(preview+['--epgd-map',str(owner)]).returncode,0)
+            for changed in (snapshot((sat,)),snapshot(backend='other'),snapshot((sat,sat))):
+                catalog.write_bytes(changed)
+                failure = run(preview)
+                self.assertNotEqual(failure.returncode,0)
+                self.assertFalse(failure.stdout)
+            catalog.write_bytes(snapshot())
+            for value in (dict(ext,version=True),dict(ext,priorities={sat:2}),
+                          dict(ext,mapping={ID:'One.de'},priorities={ID:1}),
+                          dict(ext,source='https://invalid'),dict(ext,minutes=1441),
+                          dict(ext,priorities={sat:True,cable:2})):
+                saved.write_text(json.dumps(value))
+                failure = run(preview)
+                self.assertNotEqual(failure.returncode,0)
+                self.assertFalse(failure.stdout)
+            saved.write_text(json.dumps(ext).replace('"version": 1','"version": 1, "version": 1'))
+            self.assertNotEqual(run(preview).returncode,0)
+            saved.write_text(json.dumps(ext))
+            xml.write_bytes(gzip.compress(GUIDE.replace(b'One.de',b'Regional')))
+            self.assertNotEqual(run(preview).returncode,0)
+            self.assertNotEqual(run(export).returncode,0)
+            xml.write_bytes(gzip.compress(GUIDE))
+            self.assertNotEqual(run(export+['--map',sat+'=One.de']).returncode,0)
+            self.assertNotEqual(run(export+['--publish','approval']).returncode,0)
+            self.assertEqual(owner.read_bytes(),before[owner.name])
+
     def test_local_gzip_bounds(self):
         self.assertEqual(extepg.decode_guide(gzip.compress(GUIDE)), GUIDE)
         self.assertEqual(extepg.decode_guide(GUIDE), GUIDE)

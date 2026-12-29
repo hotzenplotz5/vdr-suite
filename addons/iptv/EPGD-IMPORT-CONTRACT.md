@@ -796,3 +796,60 @@ A future actual mapping handoff must use the existing native owner and
 recheck provider and native identity; no automatic change to DVB EIT,
 merge priorities, channelmap or existing IPTV publication. Real browser
 acceptance and native import remain NOT_VERIFIED.
+
+## 21. Portable DVB mapping and owner proposal (IPTV.6g)
+
+The local operator can retain a validated provider mapping independently of
+IPTV activation. The exported JSON is a portable input file, not a second
+runtime configuration store. Choose a stable, opaque 32-hex provider ID
+(keep it for successive exports of the same provider), one native backend,
+one target owner, exact native ID/provider key pairs, explicit per-channel
+priority and optional time correction. Export and proposal both require a
+complete backend-scoped Public-v1 catalog snapshot and local XMLTV (plain
+or gzip). Example with operator-selected paths and IDs:
+
+```sh
+# Use a new filename; do not overwrite an existing mapping accidentally.
+(
+  set -C
+  python3 -I -B addons/iptv/extepg.py --dvb-mapping-export \
+    --backend local --source 0123456789abcdef0123456789abcdef \
+    --target epgd --inventory catalog.json --xmltv guide.xml.gz \
+    --map 'S19.2E-1-2-3=One.de@HD' --priority 'S19.2E-1-2-3=2' \
+    > dvb-mapping.json
+)
+python3 -I -B addons/iptv/extepg.py --dvb-owner-preview \
+  --mapping-file dvb-mapping.json --inventory catalog.json \
+  --xmltv guide.xml.gz --epgd-map channelmap.conf
+```
+
+An unsuccessful export produces no JSON; discard the empty redirected
+file before retrying. Re-export to a new file to revise the mapping/target.
+Use the same provider identity for refreshed input, not a URL or secret.
+The manifest is not a publication approval and is not proof of provider
+identity, current native configuration or feed ownership. A fresh complete
+snapshot must be obtained externally; a local file cannot prove freshness.
+Changes to exact IDs or disappeared/ambiguous/incomplete programme data
+prevent proposal generation.
+
+For ExtEPG, choose target `extepg`, omit `--epgd-map` on proposal, and
+explicitly choose source position 1 (grid) or 2 (detail) for every native
+target. The proposal emits only rows for `dvb-<source-id>`, never
+`vdr:0:0` or IPTV bindings. It does not determine the appropriate position
+relative to existing native configuration. For epgd, choose merge 0–3
+explicitly. XMLTV IDs are rewritten in a separate DVB-qualified namespace
+using the existing compact deterministic algorithm. Other sources and
+existing owner rows are not changed. Optional owner-map inspection reports
+existing external rows for selected native targets and existing rows using
+generated IDs (even exact matches do not establish ownership); a null
+owner observation means not supplied, not conflict-free.
+
+The returned JSON includes filtered XMLTV, proposed mapping fragment,
+target, source and manifest/XML digests; it is intended for review by
+the existing native configuration owner and is not an executable
+publication command. No direct writes, new persisted runtime state,
+scheduler, backend switch, EIT modification or publication approval.
+The existing IPTV projection/publication is unchanged. Actual owner
+validation, native configuration merge and application, subsequent import
+and native readback, Settings export/import and installed acceptance
+remain open.
