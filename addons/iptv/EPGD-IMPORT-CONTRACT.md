@@ -905,6 +905,7 @@ Preview the import using the existing helper:
 
 ```sh
 python3 -I -B addons/iptv/extepg.py --dvb-owner-preview \
+  --database /path/to/suite.db \
   --mapping-file dvb-mapping.json --inventory catalog.json \
   --xmltv guide.xml.gz --extepg-map channelmap.conf --port 8080
 ```
@@ -926,6 +927,7 @@ one-shot command (replace the placeholder with the actual digest):
 
 ```sh
 python3 -I -B addons/iptv/extepg.py --dvb-extepg-publish \
+  --database /path/to/suite.db \
   --mapping-file dvb-mapping.json --inventory catalog.json \
   --xmltv guide.xml.gz --extepg-map channelmap.conf --port 8080 \
   --approval PREVIEW_SHA256
@@ -941,10 +943,9 @@ the ExtEPG channel mapping editor, using the proposed rows/positions,
 then export the map once more and check the new snapshot. For a failed
 or interrupted import, inspect the owner and explicitly preview again;
 no automatic recovery or signal is sent. The existing IPTV publication
-path and epgd owner are untouched; this slice does not switch backends,
-schedule refreshes, create a new persisted runtime state or change any
-rights. DVB epgd publication and actual native map/EPG acceptance remain
-open, including real yaVDR ExtEPG and MLD.
+path and epgd owner are untouched. Section 25 adds coordinated DVB
+backend withdrawal using the existing private checkpoint directory.
+Actual native map/EPG acceptance remains open.
 
 
 ## 24. Explicit DVB epgd publication (IPTV.6h)
@@ -1033,3 +1034,54 @@ merge, missing/duplicate/conflicting map rows, owner adoption, stale
 approval, interrupted write, concurrent IPTV update, and scoped
 withdrawal. Real epgd mapping reload, XMLTV import and native VDR
 readback, MLD and yaVDR acceptance remain NOT_VERIFIED.
+
+
+## 25. Coordinated DVB backend withdrawal and switch (IPTV.6k)
+
+Both local DVB publication paths now require the existing Suite database
+location to identify the same private checkpoint directory. No database
+access beyond resolving its location is needed. A source retains its
+stable provider ID and native backend ID when changing guide owners.
+The existing checkpoint fields and source lock record the chosen owner
+and target before mutating publication. Pending/failed publication
+also blocks publication to the other owner. Preview remains read-only;
+an explicit new preview and approval authorize the next publication.
+No scheduler, new schema, permission, native map writer or automatic
+recovery is introduced.
+
+To switch from ExtEPG, retain the old manifest, remove the source's
+mapping in the native ExtEPG owner UI and obtain a fresh export. Check
+withdrawal using the original port and database location:
+
+```sh
+python3 -I -B addons/iptv/extepg.py --dvb-extepg-remove \
+  --database /path/to/suite.db --mapping-file old-extepg.json \
+  --extepg-map channelmap.conf --port 8080
+```
+
+Only `withdrawn_in_export` releases that checkpoint. The export is
+operator-provided snapshot evidence, not proof of the live database.
+No HTTP deletion, signal or native mapping edit occurs. Then save a
+manifest with the same source ID and new epgd target/merge priorities
+and explicitly preview and publish as in section 24.
+
+To switch from epgd, use `--dvb-epgd-remove` with the original manifest,
+database and epgd paths. The source projection is withdrawn from the
+shared input/fragment; the checkpoint stays bound to epgd while any
+current or previously recorded compact external ID remains in its map.
+The native owner must apply the revised fragment; repeat the explicit
+remove until it reports `withdrawn`. Then use the new ExtEPG manifest,
+current native export, and database-bound preview/publish (section 23).
+Existing IPTV, EIT and foreign feed entries remain intact. Previously
+imported events can remain until expiry; no blanket event purge occurs.
+
+Untracked standalone ExtEPG imports predating this coordination cannot
+be discovered from the shared registry. The operator must verify and
+withdraw the previous owner before the first managed publication. If
+an explicit withdrawal observes legacy rows, the checkpoint blocks
+switching until their absence is confirmed. Existing epgd registry
+membership blocks ExtEPG regardless of the checkpoint. Do not use
+different checkpoint roots to bypass ownership.
+
+Real ExtEPG/epgd reload, import and native VDR readback are still
+NOT_VERIFIED; the MLD owner proposal has not been adopted.

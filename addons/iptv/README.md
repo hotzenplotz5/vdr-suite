@@ -83,7 +83,8 @@ owner-specific priorities and revalidation on save. See
 This is not a native EPG import.
 
 For ExtEPG, include a current native mapping export (`--extepg-map`)
-in the owner preview and explicitly use the returned digest with
+and the existing Suite database location (`--database`) in the owner
+preview and explicitly use the returned digest with
 `--dvb-extepg-publish`. This uses the existing loopback XMLTV endpoint
 for the isolated DVB source, not a second map writer. Configure mapping
 in ExtEPG's native UI; HTTP acceptance is not native VDR readback. See
@@ -95,6 +96,10 @@ the existing Suite database location and the same administrator-owned
 epgd paths as the IPTV publisher. The shared fragment must be adopted by
 the existing native map owner before XMLTV changes become publishable.
 See [section 24](EPGD-IMPORT-CONTRACT.md#24-explicit-dvb-epgd-publication-iptv6h).
+To switch either DVB backend, retain the original manifest and withdraw
+through its native owner first. Both publication commands use the same
+existing private checkpoint directory; an interrupted handoff blocks the
+other backend. See [section 25](EPGD-IMPORT-CONTRACT.md#25-coordinated-dvb-backend-withdrawal-and-switch-iptv6k).
 No MLD owner adoption or epgd runtime import is claimed.
 
 ### Scoped XMLTV mapping preview

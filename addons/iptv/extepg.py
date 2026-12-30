@@ -751,7 +751,7 @@ class EpgdPublication:
         return (plan['ready'] and fragment == plan['fragment'] and xml == plan['xml']
                 and target == plan['registry'])
 
-    def publish(self, validate=None, *, expected_plan_digest=None):
+    def publish(self, validate=None, *, expected_plan_digest=None, before_write=None):
         check(self.projection)
         with self.locked():
             target = epgd_registry(self.registry)
@@ -766,6 +766,8 @@ class EpgdPublication:
                 check(expected_plan_digest == epgd_plan_digest(plan))
                 check(plan['map_sha256'] == hashlib.sha256(
                     owned_or_public_read(self.map_path, 4 << 20)).hexdigest())
+            if before_write is not None:
+                before_write(target)
             # Persist the shared configuration before the first output write,
             # without advancing any source. A crash after XML replacement but
             # before saving applied state must not forget the foreign feed.
@@ -1153,6 +1155,29 @@ def dvb_owner_proposal(manifest, inventory, data, owner_map=None):
                     cfg, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
 
 
+def dvb_extepg_rows(data, source):
+    check(b'\0' not in data)
+    result = []
+    for raw in data.decode('utf-8-sig').splitlines():
+        line = raw.split('//', 1)[0].strip()
+        if not line:
+            continue
+        check(line.count('=') == 1)
+        left, right = (part.strip() for part in line.split('='))
+        name, sep, remainder = left.partition(':')
+        key, colon, order = remainder.rpartition(':')
+        check(sep and colon and name.strip() and key.strip() and
+              re.fullmatch(r'[0-9]+', order.strip()))
+        natives = [native.strip() for native in right.split(',')]
+        check(all(re.fullmatch(r'[A-Za-z][A-Za-z0-9.]*(-[0-9]+){3,4}', native)
+                  for native in natives))
+        # Other owner's source rows may use orders beyond 2 and
+        # arbitrary external IDs. Never interpret or change those.
+        if name.strip() == source:
+            result.extend((native, key.strip(), int(order)) for native in natives)
+    return Counter(result)
+
+
 def dvb_extepg_handoff(proposal, inventory, owner_export, port):
     """Bind the existing ExtEPG XMLTV import to a reviewed owner export.
 
@@ -1164,29 +1189,8 @@ def dvb_extepg_handoff(proposal, inventory, owner_export, port):
     """
     check(proposal['target'] == 'extepg' and 1 <= port <= 65535)
     source = proposal['source']
-    check(b'\0' not in owner_export)
-    def rows(data):
-        result = []
-        for raw in data.decode('utf-8-sig').splitlines():
-            line = raw.split('//', 1)[0].strip()
-            if not line:
-                continue
-            check(line.count('=') == 1)
-            left, right = (part.strip() for part in line.split('='))
-            name, sep, remainder = left.partition(':')
-            key, colon, order = remainder.rpartition(':')
-            check(sep and colon and name.strip() and key.strip() and
-                  re.fullmatch(r'[0-9]+', order.strip()))
-            natives = [native.strip() for native in right.split(',')]
-            check(all(re.fullmatch(r'[A-Za-z][A-Za-z0-9.]*(-[0-9]+){3,4}', native)
-                      for native in natives))
-            # Other owner's source rows may use orders beyond 2 and
-            # arbitrary external IDs. Never interpret or change those.
-            if name.strip() == source:
-                result.extend((native, key.strip(), int(order)) for native in natives)
-        return Counter(result)
-    expected = rows(proposal['fragment'].encode('utf-8'))
-    actual = rows(owner_export)
+    expected = dvb_extepg_rows(proposal['fragment'].encode('utf-8'), source)
+    actual = dvb_extepg_rows(owner_export, source)
     matched = sum((expected & actual).values())
     conflict = bool(actual - expected)
     state = ('conflict' if conflict else 'complete_in_export' if actual == expected
@@ -1204,6 +1208,82 @@ def unique_dvb_object(pairs):
     result = dict(pairs)
     check(len(result) == len(pairs))
     return result
+
+
+
+def dvb_guide_root(database):
+    root = database.resolve(strict=True).parent / 'secrets' / 'iptv'
+    info = root.lstat()
+    check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+          and stat.S_IMODE(info.st_mode) == 0o700)
+    return root
+
+
+def dvb_scope(cfg):
+    return hashlib.sha256(json.dumps([cfg['backend'], cfg['source']],
+                        separators=(',', ':')).encode()).hexdigest()
+
+
+def dvb_guide_state(root, cfg):
+    path = root / ('dvb-' + cfg['source'] + '.guide-state')
+    try:
+        state = json.loads(private(path, 16 << 20))
+    except FileNotFoundError:
+        return path, {}
+    check(isinstance(state, dict) and state.get('scope') == dvb_scope(cfg)
+          and state.get('backend') in ('extepg', 'epgd')
+          and isinstance(state.get('target'), str)
+          and type(state.get('pending')) is bool)
+    if state['backend'] == 'epgd':
+        check(isinstance(state.get('coverage'), dict) and all(
+            re.fullmatch(r's[a-z2-7]{9}', key) for key in state['coverage']))
+    return path, state
+
+
+def dvb_epgd_memberships(root, cfg):
+    suffix = '/dvb:' + cfg['source']
+    key = cfg['backend'] + suffix
+    membership = set()
+    for path in root.glob('epgd-*.sources'):
+        matches = [name for name in epgd_registry(path)['sources'] if name.endswith(suffix)]
+        check(all(name == key for name in matches))
+        if matches:
+            membership.add(path)
+    return membership
+
+
+@contextmanager
+def dvb_guide_lock(root, cfg):
+    lock = os.open(root / ('dvb-' + cfg['source'] + '.guide-lock'),
+                   os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(lock)
+
+
+def dvb_publication_state(root, cfg, target, *, registry=None):
+    path, state = dvb_guide_state(root, cfg)
+    check(not state or (state['backend'] == cfg['target'] and state['target'] == target))
+    members = dvb_epgd_memberships(root, cfg)
+    check(members <= ({registry} if registry else set()))
+    return path, state
+
+
+def dvb_checkpoint(cfg, target, previous, pending=True):
+    # Reuse the existing guide checkpoint fields. For epgd, preserve the
+    # last observed interval coverage of every projected external ID until
+    # the native owner has withdrawn its rows.
+    return dict(previous, scope=dvb_scope(cfg), backend=cfg['target'],
+                target=target, pending=pending)
+
+
+def dvb_extepg_approval(handoff, root, cfg, state):
+    if handoff['publicationDigest'] is None:
+        return None
+    return hashlib.sha256(json.dumps([handoff['publicationDigest'], str(root),
+        state], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def dvb_manifest_main(argv, export, publish=False):
@@ -1224,11 +1304,12 @@ def dvb_manifest_main(argv, export, publish=False):
         maps.add_argument('--extepg-map', type=Path,
                           help='Current channelmap export from the ExtEPG web interface')
         parser.add_argument('--port', type=int, default=8080, help='ExtEPG loopback port')
+        parser.add_argument('--database', type=Path, help='Existing Suite guide checkpoint owner')
         if publish:
             parser.add_argument('--approval', required=True, metavar='PREVIEW_SHA256')
     args = parser.parse_args(argv)
-    if publish and not args.extepg_map:
-        parser.error('--extepg-map is required for the explicit ExtEPG import')
+    if publish and not (args.extepg_map and args.database):
+        parser.error('--extepg-map and --database are required for coordinated ExtEPG import')
     inventory = owned_or_public_read(args.inventory, 64 << 20)
     data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
     if export:
@@ -1247,16 +1328,35 @@ def dvb_manifest_main(argv, export, publish=False):
             export_bytes = owned_or_public_read(args.extepg_map, 16 << 20)
             handoff = dvb_extepg_handoff(result, inventory, export_bytes, args.port)
             result['extepgHandoff'] = handoff
-        if publish:
-            check(args.extepg_map and handoff['publicationDigest'] and
-                  args.approval == handoff['publicationDigest'])
-            # A separate, explicitly approved one-shot import. The existing
-            # ExtEPG source namespace and HTTP owner handle all DB mutations.
-            # No map writes, signals, scheduling or implicit second backend.
-            send(args.port, result['source'], result['xmltv'].encode('utf-8'))
-            result = dict(backend=result['backend'], target='extepg', source=result['source'],
-                          publication='accepted', mapping=handoff['mapping'],
-                          nativeImport='not_verified')
+            if args.database:
+                root = dvb_guide_root(args.database)
+                target = '127.0.0.1:' + str(args.port)
+                path, state = dvb_publication_state(root, manifest, target)
+                if publish:
+                    with dvb_guide_lock(root, manifest):
+                        path, state = dvb_publication_state(root, manifest, target)
+                        check(args.approval == dvb_extepg_approval(handoff, root, manifest, state))
+                        check(handoff['publicationDigest'] is not None)
+                        # Recheck source inputs before the first mutating request.
+                        check(inventory == owned_or_public_read(args.inventory, 64 << 20)
+                              and data == decode_guide(owned_or_public_read(args.xmltv, LIMIT))
+                              and manifest == json.loads(owned_or_public_read(args.mapping_file, 1 << 20),
+                                                        object_pairs_hook=unique_dvb_object)
+                              and export_bytes == owned_or_public_read(args.extepg_map, 16 << 20))
+                        marker = dvb_checkpoint(manifest, target, state)
+                        save_state(path, marker)
+                        # Source-level HTTP acceptance may be uncertain if the
+                        # connection fails. Keep the pending owner in that case.
+                        send(args.port, result['source'], result['xmltv'].encode('utf-8'))
+                        save_state(path, dict(marker, pending=False))
+                    result = dict(backend=result['backend'], target='extepg', source=result['source'],
+                                  publication='accepted', mapping=handoff['mapping'],
+                                  nativeImport='not_verified')
+                else:
+                    handoff['publicationDigest'] = dvb_extepg_approval(handoff, root, manifest, state)
+            else:
+                handoff['publicationDigest'] = None
+                handoff['coordination'] = 'database_required'
     print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     return 0
 
@@ -1278,10 +1378,7 @@ def dvb_epgd_main(argv, action):
     args = parser.parse_args(argv)
     paths = (args.epgd_xml, args.epgd_map, args.epgd_fragment, args.epgd_foreign)
     check(all(path.is_absolute() for path in paths[:3]))
-    root = args.database.resolve(strict=True).parent / 'secrets' / 'iptv'
-    info = root.lstat()
-    check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
-          and stat.S_IMODE(info.st_mode) == 0o700)
+    root = dvb_guide_root(args.database)
     inputs = [(args.mapping_file, 1 << 20)]
     if action != 'remove':
         inputs.extend([(args.inventory, 64 << 20), (args.xmltv, LIMIT)])
@@ -1295,20 +1392,32 @@ def dvb_epgd_main(argv, action):
                      if action != 'remove' else ({}, b''))
     publication = EpgdPublication(paths, root, backend, source, mapping, body,
                                   dvb_priorities=cfg['priorities'])
-    def membership():
-        check(epgd_memberships(root, publication.key) <= {publication.registry})
+    def status():
+        return dvb_publication_state(root, cfg, publication.set_id, registry=publication.registry)
+
+    def marker_for(state, registry):
+        # All published and pending external IDs remain recorded until owner
+        # withdrawal, including IDs replaced by later mapping revisions.
+        observed = dict(state.get('coverage', {}))
+        entry = registry['sources'].get(publication.key, {})
+        for stored in (entry.get('wanted'), entry.get('applied')):
+            if stored:
+                observed.update(coverage(unpack(stored)[0]))
+        if publication.projection:
+            observed.update(coverage(publication.projection[0]))
+        return dict(dvb_checkpoint(cfg, publication.set_id, state), coverage=observed)
 
     def preview():
-        membership()
+        _, state = status()
         target = epgd_registry(publication.registry)
         fragment, _, _, _ = publication.read_outputs()
         proposed = publication.plan(target, publication.with_source(target['sources']),
                                     fragment, advance=True)
         plan_digest = epgd_plan_digest(proposed)
         digest = hashlib.sha256(json.dumps([
-            'dvb-epgd-v1', publication.target, plan_digest,
+            'dvb-epgd-v2', publication.target, plan_digest, state,
             *[hashlib.sha256(value).hexdigest() for value in snapshots]
-        ], separators=(',', ':')).encode()).hexdigest()
+        ], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         return dict(backend=backend, source=source, target='epgd', publication='proposal_only',
                     mapping='present_in_owner_file' if proposed['ready'] else 'owner_pending',
                     nativeImport='not_verified', fragment=publication.fragment,
@@ -1317,29 +1426,87 @@ def dvb_epgd_main(argv, action):
     if action == 'preview':
         result, _ = preview()  # No lock, output, checkpoint or owner mutation.
     else:
-        # Same existing per-source/target serialization, with a DVB-qualified
-        # key so that an identical IPTV source ID retains its own lifecycle.
-        lock = os.open(root / ('dvb-' + source + '.guide-lock'),
-                       os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            membership()
+        with dvb_guide_lock(root, cfg):
+            path, state = status()
             if action == 'remove':
-                publication.remove()
+                registry = epgd_registry(publication.registry)
+                # Record the IDs before the existing owner removes registry
+                # membership. This also covers a failed first publication.
+                marker = marker_for(state, registry)
+                had_member = publication.key in registry['sources']
+                if had_member or any(state.get('coverage', {}).values()):
+                    save_state(path, marker)
+                    publication.remove(allow_unrecorded=bool(state))
+                    # An interrupted output write is recoverable from the
+                    # recorded projection coverage. A legacy map-only claim
+                    # has no projection and must never mutate the XML.
+                    save_state(path, dict(marker, pending=False))
+                # Legacy untracked sources can be checked against their
+                # supplied manifest even when membership was already removed.
+                ids = set(marker['coverage']) | {
+                    epgd_external_id(backend, 'dvb:' + source, key)
+                    for key in cfg['mapping'].values()}
+                remaining = False
+                for line in map_lines(owned_or_public_read(publication.map_path, 4 << 20)):
+                    row = epgd_map_row(line)
+                    if row and row[0].casefold() == 'xmltv' and row[1].casefold() in ids:
+                        remaining = True
+                if remaining:
+                    # Keep the existing backend owner until the map owner
+                    # has actually adopted the withdrawn fragment.
+                    # An unrecorded legacy owner row is still a blocker.
+                    # Empty coverage for manifest-only IDs never authorizes
+                    # rewriting an unrecorded projection.
+                    marker['coverage'].update({key: [] for key in ids if key not in marker['coverage']})
+                    save_state(path, dict(marker, pending=False))
+                else:
+                    path.unlink(missing_ok=True)
                 result = dict(backend=backend, source=source, target='epgd',
-                              publication='withdrawn', nativeImport='not_verified')
+                              publication='owner_pending' if remaining else 'withdrawn',
+                              nativeImport='not_verified')
             else:
                 result, expected = preview()
                 check(args.approval == result['publicationDigest'])
                 def validate():
-                    membership()
+                    status()
                     check(snapshots == [owned_or_public_read(path, limit) for path, limit in inputs])
-                publication.publish(validate, expected_plan_digest=expected)
+                def before_write(registry):
+                    save_state(path, marker_for(state, registry))
+                publication.publish(validate, expected_plan_digest=expected, before_write=before_write)
+                _, checkpoint = dvb_guide_state(root, cfg)
+                save_state(path, dict(checkpoint, pending=publication.status!='sent'))
                 result = dict(backend=backend, source=source, target='epgd',
                               publication='published' if publication.status=='sent' else 'owner_pending',
                               nativeImport='not_verified')
-        finally:
-            os.close(lock)
+    print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
+    return 0
+
+
+def dvb_extepg_remove_main(argv):
+    parser = argparse.ArgumentParser(description='Confirm ExtEPG owner withdrawal from its mapping export')
+    parser.add_argument('--database', required=True, type=Path)
+    parser.add_argument('--mapping-file', required=True, type=Path)
+    parser.add_argument('--extepg-map', required=True, type=Path)
+    parser.add_argument('--port', type=int, default=8080)
+    args = parser.parse_args(argv)
+    check(1 <= args.port <= 65535)
+    root = dvb_guide_root(args.database)
+    cfg = validated_dvb_manifest(json.loads(owned_or_public_read(args.mapping_file, 1 << 20),
+                                           object_pairs_hook=unique_dvb_object))
+    check(cfg['target'] == 'extepg')
+    with dvb_guide_lock(root, cfg):
+        path, state = dvb_publication_state(root, cfg, '127.0.0.1:' + str(args.port))
+        remaining = dvb_extepg_rows(owned_or_public_read(args.extepg_map, 16 << 20),
+                                    'dvb-' + cfg['source'])
+        if not remaining:
+            path.unlink(missing_ok=True)
+        elif not state:
+            # Previously untracked native mapping, explicitly observed by
+            # this operator: keep the old owner until it is withdrawn.
+            save_state(path, dvb_checkpoint(cfg, '127.0.0.1:' + str(args.port), {}, pending=False))
+        result = dict(backend=cfg['backend'], source=cfg['source'], target='extepg',
+                      publication='owner_pending' if remaining else 'withdrawn_in_export',
+                      nativeImport='not_verified')
     print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     return 0
 
@@ -1927,6 +2094,8 @@ if __name__ == '__main__':
         if sys.argv[1:2] in (['--dvb-mapping-export'], ['--dvb-owner-preview'], ['--dvb-extepg-publish']):
             sys.exit(dvb_manifest_main(sys.argv[2:], sys.argv[1] == '--dvb-mapping-export',
                                        publish=sys.argv[1] == '--dvb-extepg-publish'))
+        if sys.argv[1:2] == ['--dvb-extepg-remove']:
+            sys.exit(dvb_extepg_remove_main(sys.argv[2:]))
         if sys.argv[1:2] in (['--dvb-epgd-preview'], ['--dvb-epgd-publish'], ['--dvb-epgd-remove']):
             sys.exit(dvb_epgd_main(sys.argv[2:], sys.argv[1].removeprefix('--dvb-epgd-')))
         if sys.argv[1:2] == ['--inspect-epgd-owner']:
@@ -1936,7 +2105,7 @@ if __name__ == '__main__':
             OverflowError, http.client.HTTPException):
         if sys.argv[1:2] in (['--dvb-epgd-preview'], ['--dvb-epgd-publish'], ['--dvb-epgd-remove']):
             sys.exit('DVB-epgd-Übergabe nicht bestätigt. Zuordnung, Eigentümerdateien und Vorschau prüfen.')
-        if sys.argv[1:2] == ['--dvb-extepg-publish']:
+        if sys.argv[1:2] in (['--dvb-extepg-publish'], ['--dvb-extepg-remove']):
             sys.exit('DVB-EPG-Übergabe nicht bestätigt. ExtEPG prüfen und erneut ausdrücklich freigeben.')
         if sys.argv[1:2] in (['--dvb-mapping-preview'], ['--dvb-mapping-export'], ['--dvb-owner-preview']):
             sys.exit('DVB-EPG-Vorschau nicht bestätigt. Backend, Senderliste, Zuordnung und XMLTV prüfen.')

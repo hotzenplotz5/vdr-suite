@@ -324,6 +324,11 @@ class GuideTest(unittest.TestCase):
             self.addCleanup(worker.join,2)
             try:
                 root = Path(tmp)
+                database = root / 'suite.db'
+                database.touch()
+                private_root = root / 'secrets' / 'iptv'
+                private_root.mkdir(parents=True, mode=0o700)
+                checkpoint = private_root / ('dvb-'+SOURCE+'.guide-state')
                 inventory, xml, saved, owner = (root/name for name in
                     ('catalog.json','guide.xml.gz','mapping.json','channelmap.conf'))
                 inventory.write_text(json.dumps(dict(
@@ -338,7 +343,7 @@ class GuideTest(unittest.TestCase):
                 owner.write_bytes(foreign)
                 cli = [sys.executable,'-I','-B',str(Path(extepg.__file__))]
                 common = ['--mapping-file',str(saved),'--inventory',str(inventory),'--xmltv',str(xml),
-                          '--extepg-map',str(owner),'--port',str(server.server_port)]
+                          '--extepg-map',str(owner),'--port',str(server.server_port),'--database',str(database)]
                 def run(action, extra=()):
                     return subprocess.run(cli+[action]+common+list(extra),capture_output=True,timeout=10)
                 def preview():
@@ -347,7 +352,7 @@ class GuideTest(unittest.TestCase):
                     return json.loads(result.stdout)
                 def publish(digest, extra=()):
                     return run('--dvb-extepg-publish',['--approval',digest,*extra])
-                before={p.name:p.read_bytes() for p in root.iterdir()}
+                before={p.name:p.read_bytes() for p in root.iterdir() if p.is_file()}
                 proposal=preview()
                 self.assertEqual(proposal['publication'],'proposal_only')
                 handoff=proposal['extepgHandoff']
@@ -365,7 +370,9 @@ class GuideTest(unittest.TestCase):
                 self.assertEqual(requests,[('/extepg/insertxmltvepg?src='+src,
                     'application/xml; charset=utf-8',proposal['xmltv'].encode())])
                 self.assertNotIn(b'Other',requests[0][2])
-                self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
+                self.assertEqual({p.name:p.read_bytes() for p in root.iterdir() if p.is_file()},before)
+                self.assertEqual(json.loads(checkpoint.read_text())['backend'],'extepg')
+                self.assertFalse(json.loads(checkpoint.read_text())['pending'])
                 # The native owner may now map the source's channels via
                 # its own UI. A new export verifies only that snapshot.
                 row1=f'{src}:One.de@HD:2 = {sat}\n'.encode()
@@ -411,9 +418,69 @@ class GuideTest(unittest.TestCase):
                 self.assertFalse(result.stdout)
                 self.assertEqual(len(requests),2)
                 self.assertEqual(owner.read_bytes(),foreign+row1+row2)
+                self.assertTrue(json.loads(checkpoint.read_text())['pending'])
                 response[0]=200
-                self.assertEqual(publish(complete['publicationDigest']).returncode,0)
+                self.assertNotEqual(publish(complete['publicationDigest']).returncode,0)
+                self.assertEqual(publish(preview()['extepgHandoff']['publicationDigest']).returncode,0)
                 self.assertEqual(len(requests),3)
+
+                # Contract-level two-way switch through both actual paths.
+                epgd_manifest, epgd_xml, epgd_fragment, epgd_map = (root/name for name in
+                    ('epgd.json','epgd.xml','rows.conf','epgd-map.conf'))
+                epgd_manifest.write_text(json.dumps(dict(manifest,target='epgd')))
+                epgd_xml.touch()
+                epgd_fragment.touch()
+                epgd_map.write_text(f'vdr:000:0:0 = {sat}\n')
+                epgd_args=['--database',str(database),'--mapping-file',str(epgd_manifest),
+                           '--epgd-xml',str(epgd_xml),'--epgd-fragment',str(epgd_fragment),
+                           '--epgd-map',str(epgd_map)]
+                def epgd(action, extra=()):
+                    return subprocess.run(cli+['--dvb-epgd-'+action]+epgd_args+
+                        ([] if action=='remove' else ['--xmltv',str(xml),'--inventory',str(inventory)])+
+                        list(extra),capture_output=True,timeout=10)
+                def ext_remove(extra=()):
+                    return subprocess.run(cli+['--dvb-extepg-remove','--database',str(database),
+                        '--mapping-file',str(saved),'--extepg-map',str(owner),
+                        '--port',str(server.server_port)]+list(extra),capture_output=True,timeout=10)
+                self.assertNotEqual(epgd('preview').returncode,0)
+                self.assertNotEqual(epgd('publish',['--approval','0'*64]).returncode,0)
+                self.assertNotEqual(ext_remove(['--port','1']).returncode,0)
+                self.assertEqual(json.loads(ext_remove().stdout)['publication'],'owner_pending')
+                self.assertTrue(checkpoint.exists())
+                self.assertNotEqual(epgd('preview').returncode,0)
+                # The native ExtEPG user withdraws mappings; only the exported
+                # evidence is observed, not a deletion of imported events.
+                owner.write_bytes(foreign)
+                self.assertEqual(json.loads(ext_remove().stdout)['publication'],'withdrawn_in_export')
+                self.assertFalse(checkpoint.exists())
+                ep=epgd('preview')
+                self.assertEqual(ep.returncode,0,ep.stderr)
+                ep_digest=json.loads(ep.stdout)['publicationDigest']
+                pending=epgd('publish',['--approval',ep_digest])
+                self.assertEqual(pending.returncode,0,pending.stderr)
+                self.assertEqual(json.loads(pending.stdout)['publication'],'owner_pending')
+                self.assertEqual(json.loads(checkpoint.read_text())['backend'],'epgd')
+                self.assertNotEqual(run('--dvb-owner-preview').returncode,0)
+                self.assertNotEqual(publish(digest).returncode,0)
+                # Simulate the existing native epgd owner applying its fragment.
+                native_map=epgd_map.read_bytes()
+                epgd_map.write_bytes(native_map+b'\n'.join(epgd_fragment.read_bytes().splitlines()[1:])+b'\n')
+                confirmed=epgd('preview')
+                self.assertEqual(confirmed.returncode,0,confirmed.stderr)
+                self.assertEqual(json.loads(epgd('publish',['--approval',
+                    json.loads(confirmed.stdout)['publicationDigest']]).stdout)['publication'],'published')
+                self.assertIn(b'News',epgd_xml.read_bytes())
+                withdrawal=epgd('remove')
+                self.assertEqual(withdrawal.returncode,0,withdrawal.stderr)
+                self.assertEqual(json.loads(withdrawal.stdout)['publication'],'owner_pending')
+                self.assertTrue(checkpoint.exists())
+                self.assertNotEqual(run('--dvb-owner-preview').returncode,0)
+                epgd_map.write_bytes(native_map)
+                self.assertEqual(json.loads(epgd('remove').stdout)['publication'],'withdrawn')
+                self.assertFalse(checkpoint.exists())
+                self.assertNotIn(b'News',epgd_xml.read_bytes())
+                self.assertEqual(publish(preview()['extepgHandoff']['publicationDigest']).returncode,0)
+                self.assertEqual(len(requests),4)
             finally:
                 server.shutdown()
 
