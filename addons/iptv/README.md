@@ -89,6 +89,14 @@ for the isolated DVB source, not a second map writer. Configure mapping
 in ExtEPG's native UI; HTTP acceptance is not native VDR readback. See
 [section 23](EPGD-IMPORT-CONTRACT.md#23-explicit-dvb-extepg-source-import-iptv6g).
 
+For epgd, use `--dvb-epgd-preview`, `--dvb-epgd-publish` with the
+returned digest, and `--dvb-epgd-remove` for explicit withdrawal. Supply
+the existing Suite database location and the same administrator-owned
+epgd paths as the IPTV publisher. The shared fragment must be adopted by
+the existing native map owner before XMLTV changes become publishable.
+See [section 24](EPGD-IMPORT-CONTRACT.md#24-explicit-dvb-epgd-publication-iptv6h).
+No MLD owner adoption or epgd runtime import is claimed.
+
 ### Scoped XMLTV mapping preview
 
 The optional IPTV runtime stages the existing guide helper under

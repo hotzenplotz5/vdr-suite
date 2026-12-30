@@ -20,10 +20,11 @@ suite_channelmap_fragment() {
             gsub(/[ \t\r]/, "", value)
             return split(value, out, ",")
         }
-        function suite_row(line,   parts) {
+        function suite_row(line,   parts, native) {
             sub(/\r$/, "", line)
             split(line, parts, ":")
-            return length(parts[2]) == 10 && line ~ /^xmltv:s[a-z2-7]+:[0-3] = I-[0-9]+-[0-9]+-[0-9]+(,I-[0-9]+-[0-9]+-[0-9]+)*$/
+            native = "(I-[0-9]+-[0-9]+-[0-9]+|[SCT][A-Za-z0-9.]*-[0-9]+-[0-9]+-[0-9]+(-[0-9]+)?)"
+            return length(parts[2]) == 10 && line ~ ("^xmltv:s[a-z2-7]+:[0-3] = " native "(," native ")*$")
         }
         function keep(line,   list, n, i) {
             print line

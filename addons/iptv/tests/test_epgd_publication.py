@@ -78,6 +78,139 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(self.fx.xml.stat().st_mode & 0o777, 0o644)
         self.assertEqual(self.fx.fragment.stat().st_mode & 0o777, 0o640)
 
+    def test_dvb_cli_shares_existing_iptv_epgd_owner(self):
+        fx = self.fx
+        database = fx.base / 'suite.db'
+        database.touch()
+        fx.root = database.parent / 'secrets' / 'iptv'
+        fx.root.mkdir(parents=True, mode=0o700)
+        foreign = fx.base / 'foreign.xml'
+        foreign.write_bytes(guide('Foreign','Foreign.de'))
+        # Same source ID and guide key deliberately used for IPTV and DVB.
+        # Their namespace and registry membership must remain independent.
+        iptv = fx.publication(ONE, title='IPTV News', foreign=foreign)
+        iptv.publish()
+        fx.apply()
+        iptv.publish()
+        self.assertTrue(iptv.unchanged())
+        sat, cable, terrestrial = 'S19.2E-1-2-3-4', 'C-7-8-9', 'T-1-2-3'
+        native = {sat:'One.de', cable:'One.de', terrestrial:'One.de'}
+        cfg = extepg.dvb_manifest('local',ONE,'epgd',native,60,{sat:2,cable:3,terrestrial:0})
+        inventory, xml, manifest = (fx.base/n for n in ('catalog.json','guide.xml','dvb.json'))
+        inventory.write_text(json.dumps(dict(
+            items=[dict(backendId='local',channelId=n) for n in native],
+            page=dict(limit=len(native),hasMore=False,nextCursor=None),
+            meta=dict(partial=False,sources=[dict(backendId='local',state='ok')]),
+            links=dict(self='/api/v1/channels?backendId=local&view=catalog',next=None))))
+        manifest.write_text(json.dumps(cfg))
+        xml.write_bytes(guide('DVB News'))
+        before_map = fx.map.read_bytes() + f'vdr:000:0:0 = {sat}\n'.encode()
+        fx.map.write_bytes(before_map)
+        target = ['--database',str(database),'--mapping-file',str(manifest),
+                  '--epgd-xml',str(fx.xml),'--epgd-map',str(fx.map),'--epgd-fragment',str(fx.fragment)]
+        inputs = ['--inventory',str(inventory),'--xmltv',str(xml)]
+        cli = [sys.executable,'-I','-B',str(ADDON/'extepg.py')]
+        def run(action, extra=(), *, profile=target):
+            return subprocess.run(cli+['--dvb-epgd-'+action]+profile+
+                (inputs if action!='remove' else [])+list(extra),capture_output=True,timeout=15)
+        def preview():
+            result=run('preview')
+            self.assertEqual(result.returncode,0,result.stderr)
+            return json.loads(result.stdout)
+        def publish(digest):
+            result=run('publish',['--approval',digest])
+            self.assertEqual(result.returncode,0,result.stderr)
+            return json.loads(result.stdout)
+        def files():
+            return fx.state(), iptv.registry.read_bytes()
+        original=files()
+        root_before={p.name for p in fx.root.iterdir()}
+        first=preview()
+        self.assertEqual(first['mapping'],'owner_pending')
+        self.assertEqual(files(),original)  # preview never writes lock or files
+        self.assertEqual({p.name for p in fx.root.iterdir()},root_before)
+        ext=extepg.epgd_external_id('local','dvb:'+ONE,'One.de')
+        self.assertNotEqual(ext,extepg.epgd_external_id('local',ONE,'One.de'))
+        self.assertIn(f'xmltv:{ext}:2 = {sat}',first['fragment'])
+        self.assertIn(f'xmltv:{ext}:3 = {cable}',first['fragment'])
+        self.assertIn(f'xmltv:{ext}:0 = {terrestrial}',first['fragment'])
+        self.assertNotEqual(run('publish',['--approval','0'*64]).returncode,0)
+        self.assertEqual(files(),original)
+        self.assertEqual(publish(first['publicationDigest'])['publication'],'owner_pending')
+        self.assertEqual(fx.map.read_bytes(),before_map)
+        self.assertIn(b'IPTV News',fx.xml.read_bytes())
+        self.assertIn(b'Foreign',fx.xml.read_bytes())
+        self.assertNotIn(b'DVB News',fx.xml.read_bytes())
+        state=extepg.epgd_registry(iptv.registry)
+        key='local/dvb:'+ONE
+        self.assertEqual(set(state['sources']),{'local/'+ONE,key})
+        self.assertIsNone(state['sources'][key]['applied'])
+        # The existing map owner adopts rows, not Suite. Preserve DVB EIT.
+        fx.apply()
+        adopted=fx.map.read_bytes()
+        self.assertIn(f'vdr:000:0:0 = {sat}'.encode(),adopted)
+        self.assertIn(f'xmltv:{ext}:3 = {cable}'.encode(),adopted)
+        self.assertNotEqual(run('publish',['--approval',first['publicationDigest']]).returncode,0)
+        second=preview()
+        self.assertEqual(second['mapping'],'present_in_owner_file')
+        # Interrupted XML publication remains pending; preview cannot resume it.
+        old_files=files()
+        with patch.object(extepg,'replace_owner_file',side_effect=OSError):
+            with self.assertRaises(OSError):
+                extepg.dvb_epgd_main(target+inputs+['--approval',second['publicationDigest']], 'publish')
+        self.assertEqual(files(),old_files)
+        self.assertEqual(preview()['publicationDigest'],second['publicationDigest'])
+        self.assertEqual(files(),old_files)
+        self.assertEqual(publish(second['publicationDigest'])['publication'],'published')
+        self.assertEqual(fx.map.read_bytes(),adopted)
+        combined=fx.xml.read_bytes()
+        for value in (b'IPTV News',b'DVB News',b'Foreign',ext.encode()):
+            self.assertIn(value,combined)
+        self.assertTrue(iptv.unchanged())
+        state=extepg.epgd_registry(iptv.registry)
+        self.assertEqual(state['sources'][key]['applied'],state['sources'][key]['wanted'])
+        self.assertEqual(fx.xml.stat().st_mode & 0o777,0o644)
+        self.assertEqual(fx.fragment.stat().st_mode & 0o777,0o640)
+        # Exact duplicate or unrelated manual mapping must not be adopted
+        # as ownership or overwrite the user's current map.
+        for extra in (f'xmltv:{ext}:2 = {sat}\n',f'xmltv:manual:1 = {sat}\n'):
+            fx.map.write_bytes(adopted+extra.encode())
+            conflict=files()
+            self.assertNotEqual(run('preview').returncode,0)
+            self.assertNotEqual(run('publish',['--approval',second['publicationDigest']]).returncode,0)
+            self.assertEqual(files(),conflict)
+        fx.map.write_bytes(adopted)
+        xml.write_bytes(guide('New DVB News'))
+        self.assertNotEqual(run('publish',['--approval',second['publicationDigest']]).returncode,0)
+        stale=preview()['publicationDigest']
+        iptv=fx.publication(ONE,title='Updated IPTV News',foreign=foreign)
+        iptv.publish()
+        concurrent=files()
+        self.assertNotEqual(run('publish',['--approval',stale]).returncode,0)
+        self.assertEqual(files(),concurrent)
+        self.assertEqual(publish(preview()['publicationDigest'])['publication'],'published')
+        self.assertIn(b'New DVB News',fx.xml.read_bytes())
+        self.assertIn(b'Updated IPTV News',fx.xml.read_bytes())
+        # A wrong-target removal must not remove membership on the real target.
+        other=fx.base / 'other.xml'
+        other.write_bytes(b'')
+        wrong=list(target)
+        wrong[wrong.index(str(fx.xml))]=str(other)
+        self.assertNotEqual(run('remove',profile=wrong).returncode,0)
+        self.assertIn(key,extepg.epgd_registry(iptv.registry)['sources'])
+        removed=run('remove')
+        self.assertEqual(removed.returncode,0,removed.stderr)
+        self.assertEqual(json.loads(removed.stdout)['publication'],'withdrawn')
+        self.assertEqual(fx.map.read_bytes(),adopted)
+        self.assertNotIn(b'New DVB News',fx.xml.read_bytes())
+        self.assertIn(b'Updated IPTV News',fx.xml.read_bytes())
+        self.assertIn(b'Foreign',fx.xml.read_bytes())
+        fx.apply()
+        self.assertNotIn(ext.encode(),fx.map.read_bytes())
+        self.assertTrue(iptv.unchanged())
+        self.assertEqual(set(extepg.epgd_registry(iptv.registry)['sources']),{'local/'+ONE})
+        self.assertEqual(foreign.read_bytes(),guide('Foreign','Foreign.de'))
+
     def test_checks_are_read_only_after_interruption(self):
         """Reproduced on the first candidate: unchanged() resumed a write."""
         real = extepg.replace_owner_file

@@ -11,8 +11,8 @@ import sys
 import tempfile
 
 HEADER = re.compile(rb'// vdr-suite set/[0-9a-f]{32}')
-ROW = re.compile(rb'xmltv:s[a-z2-7]{9}:[0-3] = I-[0-9]+-[0-9]+-[0-9]+'
-                 rb'(,I-[0-9]+-[0-9]+-[0-9]+)*')
+NATIVE = rb'(?:I-[0-9]+-[0-9]+-[0-9]+|[SCT][A-Za-z0-9.]*(-[0-9]+){3,4})'
+ROW = re.compile(rb'xmltv:s[a-z2-7]{9}:[0-3] = ' + NATIVE + rb'(,' + NATIVE + rb')*')
 FILTER = Path(__file__).with_name('mld-channelmap-fragment.sh')
 
 

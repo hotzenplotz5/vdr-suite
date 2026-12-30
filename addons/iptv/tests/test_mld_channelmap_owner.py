@@ -153,6 +153,34 @@ printf '%s\\n' 'vdr:000:0:0 = C-1-2-3' >> "$CHANNELMAP_CONF"
         self.run_owner()
         self.assertNotIn(b'xmltv:s', self.map.read_bytes())
 
+    def test_dvb_rows_share_existing_owner_and_respect_native_mapping(self):
+        sat, cable, terrestrial = 'S19.2E-1-2-3-4', 'C-7-8-9', 'T-1-2-3'
+        dvb_row = f'xmltv:szzzzzzzzz:2 = {sat},{terrestrial}\n'.encode()
+        conflict = f'xmltv:sddddddddd:3 = {cable}\n'.encode()
+        manual = f'vdr:000:0:0 = {sat}\nxmltv:manual:1 = {cable}\n'.encode()
+        self.map.write_bytes(MANUAL+manual+BLOCK)
+        self.fragment.write_bytes(HEADER+ROW+dvb_row+conflict)
+        self.run_owner()
+        adopted=self.map.read_bytes()
+        self.assertIn(manual,adopted)
+        self.assertIn(ROW,adopted)
+        self.assertIn(dvb_row,adopted)
+        self.assertNotIn(conflict,adopted)
+        # The same adapter handles a lost fragment, keeps adopted rows,
+        # and subsequently removes only explicit managed DVB rows.
+        self.fragment.unlink()
+        # The synthetic native updater appends its generated line on
+        # every run; simulate its regeneration without a duplicate.
+        self.map.write_bytes(adopted.replace(GENERATED,b''))
+        self.run_owner()
+        self.assertEqual(self.map.read_bytes(),adopted)
+        self.fragment.write_bytes(HEADER+ROW)
+        self.map.write_bytes(adopted.replace(GENERATED,b''))
+        self.run_owner()
+        self.assertNotIn(dvb_row,self.map.read_bytes())
+        self.assertIn(manual,self.map.read_bytes())
+        self.assertIn(ROW,self.map.read_bytes())
+
     def test_native_failure_is_not_published(self):
         with self.script.open('a') as f:
             f.write('exit 42\n')

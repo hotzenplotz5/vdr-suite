@@ -599,7 +599,7 @@ def epgd_memberships(root, key):
 
 
 class EpgdPublication:
-    """Publish IPTV sources to one epgd without ever writing the channelmap.
+    """Publish Suite guide sources to one epgd without ever writing the channelmap.
 
     The Suite owns two files the administrator created: the XMLTV input and a
     fragment naming the wanted map rows, both for all sources of this target.
@@ -610,7 +610,7 @@ class EpgdPublication:
     """
     name = 'epgd'
 
-    def __init__(self, paths, root, backend, source, mapping, body, wait=30):
+    def __init__(self, paths, root, backend, source, mapping, body, wait=30, *, dvb_priorities=None):
         self.xml_path, self.map_path, self.fragment_path, self.foreign_path = paths
         names = [os.path.realpath(n) for n in paths if n is not None]
         check(len(set(names)) == len(names))
@@ -619,11 +619,14 @@ class EpgdPublication:
         self.registry = root / f'epgd-{self.set_id}.sources'
         self.lock_path = root / f'epgd-{self.set_id}.lock'
         self.header = ('// vdr-suite set/' + self.set_id).encode('ascii')
-        self.key = backend + '/' + source
+        dvb = dvb_priorities is not None
+        self.dvb = dvb
+        self.key = backend + '/' + ('dvb:' if dvb else '') + source
         self.body = body
         self.wait = wait
         self.projection = (project_epgd(backend, source, mapping, body,
-                                        dict.fromkeys(mapping, 1)) if mapping else None)
+                                        dvb_priorities if dvb else dict.fromkeys(mapping, 1),
+                                        dvb=dvb) if mapping else None)
         self.fragment = self.projection[1] if self.projection else ''
         self.status = 'sent'
 
@@ -694,7 +697,13 @@ class EpgdPublication:
             for value in (entry['wanted'], entry['applied']):
                 if value:
                     ours.update(value[1].encode('ascii').split(b'\n'))
-        present = set(map_lines(current_map))
+        counts = Counter(map_lines(current_map))
+        # A duplicate in the DVB source's wanted rows is not evidence that
+        # the owner adopted an unambiguous mapping. Leave legacy IPTV
+        # publication behavior and other sources' applied rows unchanged.
+        if self.dvb and self.projection:
+            check(all(counts[row] <= 1 for row in epgd_owned_rows(self.fragment)))
+        present = set(counts)
         others = b'\n'.join(line for line in map_lines(current_map) if line not in ours)
         if projections:
             prepare_epgd_update(str(self.xml_path), others, b'', foreign, list(projections.values()))
@@ -720,7 +729,8 @@ class EpgdPublication:
         state = dict(foreign=foreign_path, sources=registry)
         check(len(json.dumps(state, separators=(',', ':'))) <= 16 << 20)
         return dict(fragment=fragment, xml=ET.tostring(root, encoding='utf-8'),
-                    included=len(included), ready=ready, registry=state)
+                    included=len(included), ready=ready, registry=state,
+                    map_sha256=hashlib.sha256(current_map).hexdigest())
 
     def with_source(self, committed):
         applied = committed.get(self.key, {}).get('applied')
@@ -741,7 +751,7 @@ class EpgdPublication:
         return (plan['ready'] and fragment == plan['fragment'] and xml == plan['xml']
                 and target == plan['registry'])
 
-    def publish(self, validate=None):
+    def publish(self, validate=None, *, expected_plan_digest=None):
         check(self.projection)
         with self.locked():
             target = epgd_registry(self.registry)
@@ -752,6 +762,10 @@ class EpgdPublication:
             # approved source/provider/target scope after planning, before writes.
             if validate is not None:
                 validate()
+            if expected_plan_digest is not None:
+                check(expected_plan_digest == epgd_plan_digest(plan))
+                check(plan['map_sha256'] == hashlib.sha256(
+                    owned_or_public_read(self.map_path, 4 << 20)).hexdigest())
             # Persist the shared configuration before the first output write,
             # without advancing any source. A crash after XML replacement but
             # before saving applied state must not forget the foreign feed.
@@ -786,6 +800,14 @@ class EpgdPublication:
             if fragment != plan['fragment']:
                 replace_owner_file(self.fragment_path, plan['fragment'], fragment_mode)
             save_state(self.registry, plan['registry'])
+
+
+def epgd_plan_digest(plan):
+    """Fingerprint the exact combined target update reviewed by the operator."""
+    hashes = [hashlib.sha256(plan[key]).hexdigest() for key in ('fragment', 'xml')]
+    registry = json.dumps(plan['registry'], sort_keys=True, separators=(',', ':')).encode()
+    return hashlib.sha256(json.dumps([plan['map_sha256'], *hashes,
+        hashlib.sha256(registry).hexdigest(), plan['ready']], separators=(',', ':')).encode()).hexdigest()
 
 
 def owned_or_public_read(path, limit):
@@ -1071,20 +1093,29 @@ def dvb_manifest(backend, source, target, mapping, minutes, priorities):
                 mapping=mapping, minutes=minutes, priorities=priorities)
 
 
-def dvb_owner_proposal(manifest, inventory, data, owner_map=None):
-    """Revalidate the saved intent and serialize an owner-ready proposal only."""
+def validated_dvb_manifest(manifest):
+    """Structural validation is shared by preview, publication and removal."""
     check(isinstance(manifest, dict) and type(manifest.get('version')) is int
           and manifest['version'] == 1)
     cfg = dvb_manifest(*(manifest[key] for key in
         ('backend', 'source', 'target', 'mapping', 'minutes', 'priorities')))
     check(cfg == manifest)
-    backend, source, target = (cfg[key] for key in ('backend', 'source', 'target'))
+    return cfg
+
+
+def dvb_validated_plan(cfg, inventory, data):
     mapping = cfg['mapping']
-    verified = dvb_inventory(inventory, backend)
-    check(mapping.keys() <= verified)
+    check(mapping.keys() <= dvb_inventory(inventory, cfg['backend']))
     actual, body = plan(data, dict.fromkeys(mapping, ''), mapping, cfg['minutes'])
-    check(actual == mapping)
-    check(len(body) <= LIMIT)
+    check(actual == mapping and len(body) <= LIMIT)
+    return actual, body
+
+
+def dvb_owner_proposal(manifest, inventory, data, owner_map=None):
+    """Revalidate the saved intent and serialize an owner-ready proposal only."""
+    cfg = validated_dvb_manifest(manifest)
+    backend, source, target = (cfg[key] for key in ('backend', 'source', 'target'))
+    actual, body = dvb_validated_plan(cfg, inventory, data)
     if target == 'epgd':
         body, fragment = project_epgd(backend, source, actual, body, cfg['priorities'], dvb=True)
         external_ids = {epgd_external_id(backend, 'dvb:' + source, key)
@@ -1169,6 +1200,12 @@ def dvb_extepg_handoff(proposal, inventory, owner_export, port):
                 owner='exported_snapshot', publicationDigest=None if conflict else fingerprint)
 
 
+def unique_dvb_object(pairs):
+    result = dict(pairs)
+    check(len(result) == len(pairs))
+    return result
+
+
 def dvb_manifest_main(argv, export, publish=False):
     parser = argparse.ArgumentParser(description='Portable DVB mapping and local native owner proposal')
     parser.add_argument('--inventory', required=True, type=Path)
@@ -1194,20 +1231,16 @@ def dvb_manifest_main(argv, export, publish=False):
         parser.error('--extepg-map is required for the explicit ExtEPG import')
     inventory = owned_or_public_read(args.inventory, 64 << 20)
     data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
-    def unique_object(pairs):
-        result = dict(pairs)
-        check(len(result) == len(pairs))
-        return result
     if export:
         def pairs(values):
-            return unique_object([value.split('=', 1) for value in values])
+            return unique_dvb_object([value.split('=', 1) for value in values])
         mapping = pairs(args.map)
         priorities = {native: int(value) for native, value in pairs(args.priority).items()}
         manifest = dvb_manifest(args.backend, args.source, args.target, mapping, args.minutes, priorities)
         dvb_owner_proposal(manifest, inventory, data)
         result = manifest
     else:
-        manifest = json.loads(owned_or_public_read(args.mapping_file, 1 << 20), object_pairs_hook=unique_object)
+        manifest = json.loads(owned_or_public_read(args.mapping_file, 1 << 20), object_pairs_hook=unique_dvb_object)
         owner = owned_or_public_read(args.epgd_map, 16 << 20) if args.epgd_map else None
         result = dvb_owner_proposal(manifest, inventory, data, owner)
         if args.extepg_map:
@@ -1228,12 +1261,97 @@ def dvb_manifest_main(argv, export, publish=False):
     return 0
 
 
+def dvb_epgd_main(argv, action):
+    parser = argparse.ArgumentParser(description='Explicit local DVB publication through the existing epgd owner')
+    parser.add_argument('--database', type=Path, required=True,
+                        help='Existing Suite database; reuse its private guide directory')
+    parser.add_argument('--mapping-file', type=Path, required=True)
+    parser.add_argument('--epgd-xml', type=Path, required=True)
+    parser.add_argument('--epgd-fragment', type=Path, required=True)
+    parser.add_argument('--epgd-map', type=Path, required=True)
+    parser.add_argument('--epgd-foreign', type=Path)
+    if action != 'remove':
+        parser.add_argument('--inventory', type=Path, required=True)
+        parser.add_argument('--xmltv', type=Path, required=True)
+    if action == 'publish':
+        parser.add_argument('--approval', required=True, metavar='PREVIEW_SHA256')
+    args = parser.parse_args(argv)
+    paths = (args.epgd_xml, args.epgd_map, args.epgd_fragment, args.epgd_foreign)
+    check(all(path.is_absolute() for path in paths[:3]))
+    root = args.database.resolve(strict=True).parent / 'secrets' / 'iptv'
+    info = root.lstat()
+    check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+          and stat.S_IMODE(info.st_mode) == 0o700)
+    inputs = [(args.mapping_file, 1 << 20)]
+    if action != 'remove':
+        inputs.extend([(args.inventory, 64 << 20), (args.xmltv, LIMIT)])
+    check(not {os.path.realpath(path) for path, _ in inputs}.intersection(
+        os.path.realpath(path) for path in (args.epgd_xml, args.epgd_fragment)))
+    snapshots = [owned_or_public_read(path, limit) for path, limit in inputs]
+    cfg = validated_dvb_manifest(json.loads(snapshots[0], object_pairs_hook=unique_dvb_object))
+    check(cfg['target'] == 'epgd')
+    backend, source = cfg['backend'], cfg['source']
+    mapping, body = (dvb_validated_plan(cfg, snapshots[1], decode_guide(snapshots[2]))
+                     if action != 'remove' else ({}, b''))
+    publication = EpgdPublication(paths, root, backend, source, mapping, body,
+                                  dvb_priorities=cfg['priorities'])
+    def membership():
+        check(epgd_memberships(root, publication.key) <= {publication.registry})
+
+    def preview():
+        membership()
+        target = epgd_registry(publication.registry)
+        fragment, _, _, _ = publication.read_outputs()
+        proposed = publication.plan(target, publication.with_source(target['sources']),
+                                    fragment, advance=True)
+        plan_digest = epgd_plan_digest(proposed)
+        digest = hashlib.sha256(json.dumps([
+            'dvb-epgd-v1', publication.target, plan_digest,
+            *[hashlib.sha256(value).hexdigest() for value in snapshots]
+        ], separators=(',', ':')).encode()).hexdigest()
+        return dict(backend=backend, source=source, target='epgd', publication='proposal_only',
+                    mapping='present_in_owner_file' if proposed['ready'] else 'owner_pending',
+                    nativeImport='not_verified', fragment=publication.fragment,
+                    publicationDigest=digest), plan_digest
+
+    if action == 'preview':
+        result, _ = preview()  # No lock, output, checkpoint or owner mutation.
+    else:
+        # Same existing per-source/target serialization, with a DVB-qualified
+        # key so that an identical IPTV source ID retains its own lifecycle.
+        lock = os.open(root / ('dvb-' + source + '.guide-lock'),
+                       os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            membership()
+            if action == 'remove':
+                publication.remove()
+                result = dict(backend=backend, source=source, target='epgd',
+                              publication='withdrawn', nativeImport='not_verified')
+            else:
+                result, expected = preview()
+                check(args.approval == result['publicationDigest'])
+                def validate():
+                    membership()
+                    check(snapshots == [owned_or_public_read(path, limit) for path, limit in inputs])
+                publication.publish(validate, expected_plan_digest=expected)
+                result = dict(backend=backend, source=source, target='epgd',
+                              publication='published' if publication.status=='sent' else 'owner_pending',
+                              nativeImport='not_verified')
+        finally:
+            os.close(lock)
+    print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
+    return 0
+
+
+
 def epgd_owned_rows(fragment):
     """Only exact generated Suite rows may be claimed by the map owner."""
     rows = fragment.encode('ascii').splitlines()
     check(len(rows) == len(set(rows)))
+    native = rb'(?:I-1-[0-9]+-1|' + DVB_NATIVE_ID.encode('ascii') + rb')'
     for row in rows:
-        check(re.fullmatch(rb'xmltv:s[a-z2-7]{9}:[0-3] = I-1-[0-9]+-1(?:,I-1-[0-9]+-1)*', row))
+        check(re.fullmatch(rb'xmltv:s[a-z2-7]{9}:[0-3] = ' + native + rb'(?:,' + native + rb')*', row))
     return set(rows)
 
 
@@ -1809,11 +1927,15 @@ if __name__ == '__main__':
         if sys.argv[1:2] in (['--dvb-mapping-export'], ['--dvb-owner-preview'], ['--dvb-extepg-publish']):
             sys.exit(dvb_manifest_main(sys.argv[2:], sys.argv[1] == '--dvb-mapping-export',
                                        publish=sys.argv[1] == '--dvb-extepg-publish'))
+        if sys.argv[1:2] in (['--dvb-epgd-preview'], ['--dvb-epgd-publish'], ['--dvb-epgd-remove']):
+            sys.exit(dvb_epgd_main(sys.argv[2:], sys.argv[1].removeprefix('--dvb-epgd-')))
         if sys.argv[1:2] == ['--inspect-epgd-owner']:
             sys.exit(owner_inspection_main(sys.argv[2:]))
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
+        if sys.argv[1:2] in (['--dvb-epgd-preview'], ['--dvb-epgd-publish'], ['--dvb-epgd-remove']):
+            sys.exit('DVB-epgd-Übergabe nicht bestätigt. Zuordnung, Eigentümerdateien und Vorschau prüfen.')
         if sys.argv[1:2] == ['--dvb-extepg-publish']:
             sys.exit('DVB-EPG-Übergabe nicht bestätigt. ExtEPG prüfen und erneut ausdrücklich freigeben.')
         if sys.argv[1:2] in (['--dvb-mapping-preview'], ['--dvb-mapping-export'], ['--dvb-owner-preview']):

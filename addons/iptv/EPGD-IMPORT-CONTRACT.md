@@ -945,3 +945,91 @@ path and epgd owner are untouched; this slice does not switch backends,
 schedule refreshes, create a new persisted runtime state or change any
 rights. DVB epgd publication and actual native map/EPG acceptance remain
 open, including real yaVDR ExtEPG and MLD.
+
+
+## 24. Explicit DVB epgd publication (IPTV.6h)
+
+For target `epgd`, the local operator reuses the existing IPTV epgd
+publisher from section 14 rather than adding a second XMLTV/map writer.
+The existing private guide directory beside the Suite database is used
+(`secrets/iptv`, existing owner/mode checks); the database is not opened
+or modified by this action. The existing target paths and owner-created
+output files must be used for both IPTV and DVB.
+
+The registry uses the same wanted/applied projection fields and already
+approved target lock. DVB entries have a distinct key
+`<backend>/dvb:<source-id>` and the DVB-qualified compact XMLTV IDs from
+section 21; IPTV entry keys, projections, priorities and checkpoint
+format stay unchanged. Per-channel merge values are read from the
+manifest. No new persisted state field, service, grant or table.
+The optional MLD owner's existing managed block grammar accepts the
+explicit generated DVB IDs (satellite, cable and terrestrial, including
+optional RID) as well as the existing IPTV rows. Manual/native external
+mappings retain precedence; EIT rows are not replaced.
+
+Use the current complete catalog and local XMLTV input as before. The
+database and epgd paths below are placeholders for the already
+configured target on the actual system; never guess them or change
+permissions. A separately managed foreign XMLTV feed, if already in
+use, is inherited from the same existing registry or supplied via
+`--epgd-foreign`.
+
+```sh
+python3 -I -B addons/iptv/extepg.py --dvb-epgd-preview \
+  --database /path/to/suite.db --mapping-file dvb-mapping.json \
+  --inventory catalog.json --xmltv guide.xml.gz \
+  --epgd-xml /path/to/shared.xml --epgd-fragment /path/to/suite-rows.conf \
+  --epgd-map /path/to/channelmap.conf
+```
+
+This checks existing owner files and the combined source projection,
+returns the exact wanted source fragment, `owner_pending` or
+`present_in_owner_file` and an approval digest, without creating a
+lock, editing any file, contacting the daemon or changing registry
+membership. The digest binds the source input files, target identity,
+actual owner map snapshot, combined planned outputs and registry
+projection. The existing target lock rechecks the approved plan and
+caller inputs before writing. A concurrent IPTV/foreign source update
+or owner map change requires another explicit preview; it is not
+overwritten by the stale plan. Duplicate exact DVB wanted rows or
+conflicting external rows are not treated as an adopted mapping.
+
+```sh
+python3 -I -B addons/iptv/extepg.py --dvb-epgd-publish \
+  --database /path/to/suite.db --mapping-file dvb-mapping.json \
+  --inventory catalog.json --xmltv guide.xml.gz \
+  --epgd-xml /path/to/shared.xml --epgd-fragment /path/to/suite-rows.conf \
+  --epgd-map /path/to/channelmap.conf --approval PREVIEW_SHA256
+```
+
+The first publish ordinarily returns `owner_pending`: the fragment is
+provided to the existing owner and the previous combined XML is
+preserved. The native owner must apply the rows (manual configuration
+or the optional MLD proposal once adopted by MLD). Obtain a fresh
+preview, then explicitly publish again. Only if the exact rows are
+present does the validated DVB projection advance into the combined
+XML; status `published` means the file was published, not that epgd
+reloaded the mapping, imported programmes or VDR received them.
+Existing IPTV and foreign feed projections are retained, and no
+read-only check resumes interrupted writes. On interruption, repeat
+the explicit preview/publish against the same target.
+
+For explicit withdrawal, use `--dvb-epgd-remove` with the same database,
+mapping file and three epgd paths (inventory/XMLTV input not needed).
+Only the matching DVB registry membership is withdrawn, other sources
+and EIT remain. The owner must adopt the changed fragment; already
+imported events can remain until expiry. A source recorded on a
+different target must be removed there first; this command does not
+change any ExtEPG configuration. Cross-backend switch coordination is
+not implemented by this slice: prior standalone DVB ExtEPG imports do
+not have a shared checkpoint, so the operator must withdraw the
+previous owner's mapping before deliberately choosing the other
+backend. No automatic migration or duplicate import is claimed.
+
+The MLD owner patch remains a proposal, not an installed or adopted
+distribution change. Focused fixtures cover mixed IPTV/DVB providers
+with identical provider ID/key, foreign feed, DVB EIT, per-channel
+merge, missing/duplicate/conflicting map rows, owner adoption, stale
+approval, interrupted write, concurrent IPTV update, and scoped
+withdrawal. Real epgd mapping reload, XMLTV import and native VDR
+readback, MLD and yaVDR acceptance remain NOT_VERIFIED.
