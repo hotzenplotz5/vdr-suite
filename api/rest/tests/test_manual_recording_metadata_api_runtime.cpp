@@ -28,6 +28,7 @@ public:
     int creditCalls = 0;
     int facetCalls = 0;
     int seasonCalls = 0;
+    int episodeCalls = 0;
     bool wrongSeasonParent = false;
     bool movieFacets(RecordingMetadataCandidate& movie) override {
         ++facetCalls; movie.facetsAvailable = true; movie.genres = {"Drama"};
@@ -203,6 +204,7 @@ public:
         int seasonNumber,
         int limit) override
     {
+        ++episodeCalls;
         lastSeriesId = seriesExternalId;
         lastSeason = seasonNumber;
         lastLimit = limit;
@@ -347,7 +349,7 @@ static void testMovieMatchCache()
     Cache cache;
     const auto now = Cache::Clock::time_point{};
     std::array<unsigned char, 32> credential{};
-    const Cache::Key key{"backend-a", "de-DE", credential, "Film", 2024};
+    const Cache::Key key{"backend-a", "de-DE", credential, "Film", 2024, RecordingMetadataCandidateKind::Movie};
     RecordingMetadataCandidate original, read;
     original.externalId = "42";
     original.overview = "metadata";
@@ -364,6 +366,9 @@ static void testMovieMatchCache()
     assert(!cache.get(foreign, read, now));
     foreign = key;
     std::get<4>(foreign) = 2025;
+    assert(!cache.get(foreign, read, now));
+    foreign = key;
+    std::get<5>(foreign) = RecordingMetadataCandidateKind::Series;
     assert(!cache.get(foreign, read, now));
     assert(cache.get(key, read, now + Cache::Lifetime - std::chrono::seconds(1)));
     auto enriched = original;
@@ -494,6 +499,33 @@ int main()
         assert(response.body.find("\"collectionId\":\"42\"") != std::string::npos);
         assert(runtime.resolveReadOnly("facet-test", request, "user:test-admin", response));
         assert(provider.facetCalls == 1 && provider.searchCalls == beforeFacetSearch);
+    }
+    // IPTV.8c: series title artwork uses the same Core matcher, never asks
+    // the provider for a made-up episode, and shares the bounded match cache.
+    {
+        ApiResponse first, warm, foreign, invalid, ambiguous, missing;
+        const int searches = provider.searchCalls, episodes = provider.episodeCalls;
+        const std::string request = R"({"title":"Foundation","kind":"series","year":2021,"seriesOnly":1})";
+        assert(runtime.resolveReadOnly("vod-backend", request, "user:test-admin", first));
+        assert(first.statusCode == 200 && first.body.find("\"mediaType\":\"series\"") != std::string::npos);
+        assert(first.body.find("\"externalId\":\"777\"") != std::string::npos);
+        assert(first.body.find("\"episode\":") == std::string::npos);
+        assert(first.headers.at("Cache-Control") == "no-store");
+        assert(runtime.resolveReadOnly("vod-backend", request, "user:test-admin", warm));
+        assert(warm.body == first.body && provider.searchCalls == searches + 1);
+        assert(runtime.resolveReadOnly("vod-other", request, "user:test-admin", foreign));
+        assert(foreign.statusCode == 200 && provider.searchCalls == searches + 2);
+        assert(runtime.resolveReadOnly("vod-backend", R"({"title":"Foundation","kind":"series","seriesOnly":1})", "user:test-admin", ambiguous));
+        assert(ambiguous.body.find("\"status\":\"ambiguous\"") != std::string::npos);
+        assert(runtime.resolveReadOnly("vod-backend", R"({"title":"Foundation","kind":"series","seriesOnly":1,"year":2022})", "user:test-admin", missing));
+        assert(missing.body.find("\"status\":\"not_found\"") != std::string::npos);
+        assert(runtime.resolveReadOnly("vod-backend", R"({"title":"Sherlock","kind":"series"})", "user:test-admin", invalid));
+        assert(invalid.statusCode == 400);
+        assert(runtime.resolveReadOnly("vod-backend", R"({"title":"Sherlock","kind":"series","seriesOnly":1,"seasonNumber":1,"episodeNumber":1})", "user:test-admin", invalid));
+        assert(invalid.statusCode == 400);
+        assert(runtime.resolveReadOnly("vod-backend", R"({"title":"Forrest Gump","kind":"movie","seriesOnly":1})", "user:test-admin", invalid));
+        assert(invalid.statusCode == 400);
+        assert(provider.episodeCalls == episodes && nativeUpdateCalls == 0);
     }
     // CORE1: one deterministic, read-only TMDb resolution shared by all
     // frontends. No metadata assignment, native writer or video import.

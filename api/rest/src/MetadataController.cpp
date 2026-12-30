@@ -415,7 +415,7 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     int episodeNumber,
     int releaseYear,
     const std::string& episodeTitle,
-    bool includeCast, bool includeFacets, bool includeSeason)
+    bool includeCast, bool includeFacets, bool includeSeason, bool seriesOnly)
 {
     auto outcome = [](const char* status) {
         ApiResponse response;
@@ -428,12 +428,15 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     if (title.size() < 2U || title.size() > 160U ||
         (kind != RecordingMetadataCandidateKind::Series &&
          kind != RecordingMetadataCandidateKind::Movie) ||
-        (kind == RecordingMetadataCandidateKind::Series &&
+        (seriesOnly && (kind != RecordingMetadataCandidateKind::Series ||
+            seasonNumber != 0 || episodeNumber != 0 || !episodeTitle.empty() ||
+            includeSeason || includeCast || includeFacets)) ||
+        (kind == RecordingMetadataCandidateKind::Series && !seriesOnly &&
          (seasonNumber < 1 || seasonNumber > 10000 ||
           episodeNumber < 1 || episodeNumber > 10000)) ||
         releaseYear < 0 || releaseYear > 9999)
         return errorResponse(400, "invalid_metadata_resolve_request",
-            "A series needs an exact season and episode; title is required");
+            "A title and exact episode or explicit series-only lookup are required");
 
     const auto config = providerConfig(backendId);
     TmdbRecordingMetadataCandidateProvider defaultProvider(
@@ -441,18 +444,19 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     IRecordingMetadataCandidateProvider& provider = candidateProvider_
         ? *candidateProvider_ : defaultProvider;
 
-    // Reuse only matched film identities inside the existing authenticated
-    // resolver. A revoked device must still pass the normal API gate.
-    std::optional<MovieMetadataMatchCache::Key> movieKey;
-    if (kind == RecordingMetadataCandidateKind::Movie &&
+    // Reuse matched film or series-root identities inside the same bounded
+    // cache. Episode matches depend on additional evidence; do not cache them
+    // as a root identity. A revoked device still passes the normal API gate.
+    std::optional<MovieMetadataMatchCache::Key> matchKey;
+    if ((kind == RecordingMetadataCandidateKind::Movie || seriesOnly) &&
         (candidateProvider_ || !config.readAccessToken.empty()))
     {
         std::array<unsigned char, 32> credentialDigest{};
         if (SHA256(reinterpret_cast<const unsigned char*>(
                        config.readAccessToken.data()),
                    config.readAccessToken.size(), credentialDigest.data()))
-            movieKey.emplace(backendId, config.language, credentialDigest,
-                             title, releaseYear);
+            matchKey.emplace(backendId, config.language, credentialDigest,
+                             title, releaseYear, kind);
     }
 
     const std::vector<std::string> queries =
@@ -463,8 +467,8 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     RecordingMetadataCandidate found;
     RecordingMetadataCandidate selectedEpisode;
     bool hasSelectedEpisode = false;
-    bool hasMatch = movieKey && movieMatches_.get(*movieKey, found);
-    const bool cachedMovie = hasMatch;
+    bool hasMatch = matchKey && titleMatches_.get(*matchKey, found);
+    const bool cachedMatch = hasMatch;
 
     // The same provider-identity and exact-coordinate validation is used
     // for ordinary episode lookup and for tie-breaking equal series titles.
@@ -605,8 +609,8 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     if (kind == RecordingMetadataCandidateKind::Movie &&
         includeFacets && !found.facetsAvailable)
         provider.movieFacets(found);
-    if (movieKey && (!cachedMovie || (includeFacets && found.facetsAvailable)))
-        movieMatches_.put(*movieKey, found);
+    if (matchKey && (!cachedMatch || (includeFacets && found.facetsAvailable)))
+        titleMatches_.put(*matchKey, found);
     ApiResponse response;
     response.statusCode = 200;
     response.contentType = "application/json";
@@ -655,6 +659,13 @@ ApiResponse MetadataController::resolveRecordingMetadata(
             response.body += "]";
         }
         response.body += "}";
+        return response;
+    }
+
+    if (seriesOnly)
+    {
+        response.body = "{\"status\":\"matched\",\"mediaType\":\"series\","
+            "\"series\":" + serializeCandidate(found) + "}";
         return response;
     }
 

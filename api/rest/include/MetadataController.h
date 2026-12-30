@@ -84,7 +84,8 @@ public:
         const std::string& episodeTitle = "",
         bool includeCast = false,
         bool includeFacets = false,
-        bool includeSeason = false);
+        bool includeSeason = false,
+        bool seriesOnly = false);
 
     ApiResponse getRecordingMetadataTrailer(
         const std::string& backendId,
@@ -151,5 +152,5 @@ private:
     MetadataRepository& metadataRepository_;
     IRecordingMetadataCandidateProvider* candidateProvider_;
     NativeInfoUpdate nativeInfoUpdate_;
-    MovieMetadataMatchCache movieMatches_;
+    MovieMetadataMatchCache titleMatches_;
 };

@@ -14,6 +14,23 @@ async function run(){
   assert.equal(calls.at(-1).url,'https://suite.invalid/vdr-suite/api/v1/addons/iptv/library?backendId=local');
   await api.getIptvSources(options);
   assert.equal(calls.at(-1).url,'https://suite.invalid/vdr-suite/api/v1/addons/iptv/sources?backendId=local');
+  const seriesId='vod_'+sourceId+'_s_p9';
+  for(const query of [
+    {sourceId,generation,vod:'movie',offset:5,limit:10,search:'Über',group:'Kino'},
+    {sourceId,generation,vod:'series',limit:20},
+    {sourceId,generation,vod:'seasons',seriesId,loadEpisodes:'1'},
+    {sourceId,generation,vod:'episode',seriesId,season:0,offset:0}
+  ]){
+    await api.getIptvChannels({...options,query});
+    for(const [key,value] of Object.entries(query))
+      assert.equal(new URL(calls.at(-1).url).searchParams.get(key),String(value));
+  }
+  for(const query of [{sourceId,generation,vod:'bogus'},{sourceId,generation,vod:'movie',loadEpisodes:'1'},
+    {sourceId,generation,vod:'episode',seriesId,season:-1},
+    {sourceId,generation,vod:'seasons',seriesId:'vod_'+generation+'_s_p9'},
+    {sourceId,generation,vod:'series',after:0},{sourceId,generation,vod:'movie',offset:500001},
+    {sourceId,generation,vod:'episode',seriesId,season:1,url:'https://private'}])
+    assert.throws(()=>api.getIptvChannels({...options,query}));
   await api.getIptvGroups({...options,query:{sourceId,generation,after:'',search:'A&B + ä',limit:100}});
   let url=new URL(calls.at(-1).url);
   assert.equal(url.searchParams.get('after'),'');

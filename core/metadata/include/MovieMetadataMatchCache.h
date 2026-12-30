@@ -16,9 +16,9 @@ class MovieMetadataMatchCache
 {
 public:
     using Clock = std::chrono::steady_clock;
-    // Backend, provider language, credential digest, exact title, release year.
+    // Backend, provider language, credential digest, exact title, release year, media kind.
     using Key = std::tuple<std::string, std::string,
-        std::array<unsigned char, 32>, std::string, int>;
+        std::array<unsigned char, 32>, std::string, int, RecordingMetadataCandidateKind>;
     static constexpr std::size_t MaximumEntries = 128;
     static constexpr std::size_t MaximumTextBytes = 16U * 1024U;
     static constexpr auto Lifetime = std::chrono::seconds(300);

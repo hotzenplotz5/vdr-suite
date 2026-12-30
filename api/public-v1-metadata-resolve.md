@@ -166,3 +166,43 @@ Status: Quellcode-Slice; produktive Laufzeitabnahme ausstehend.
 ## MP.10b – optionale Staffelmetadaten
 
 Bei einer bestätigten Serienepisode fordert `includeSeason: 1` zusätzlich optional `season` (bestehender Kandidatentyp `season`, Namespace `tv-season`) an. Nur dieselbe Serien-ID und exakte Staffelnummer sind zulässig; ein fehlender, mehrdeutiger oder nicht erreichbarer Staffelabruf lässt das bestätigte Episodenergebnis unberührt. Es gilt das vorhandene Providerlimit von 20 Staffeln; andernfalls Serienposter verwenden. Ohne Flag keine zusätzliche Providerabfrage. Keine Änderung an Grants, Matching, Speicherung oder bestehenden Clients. Artwork verwendet unverändert `/metadata/artwork` mit der bestätigten Kandidatenreferenz.
+
+
+## IPTV.8c — Serienwurzel und VOD-Artwork
+
+Für einen ausgewählten Film oder eine ausgewählte Serie aus dem VOD-Katalog
+wird derselbe Resolver aufgerufen. Eine Serie ohne ausgewählte Folge:
+
+```json
+{"title":"Foundation","kind":"series","year":2021,"seriesOnly":1}
+```
+
+Der optionale Modus liefert bei einem eindeutigen Match
+`{"status":"matched","mediaType":"series","series":{...}}` mit dem
+vorhandenen Kandidatenformat und seinen Posterreferenzen. Er benötigt keine
+fiktive Staffel-/Folgenidentität und ruft weder Staffeln noch Folgen ab.
+`seriesOnly: 1` ist nur für `kind: series` ohne Episodenkoordinaten oder
+episodenspezifische Zusatzoptionen gültig. Ohne Flag bleibt der bisherige
+Episodenvertrag unverändert. Mehrdeutige Titel bleiben `ambiguous`,
+Nichttreffer bleiben `not_found`, Providerprobleme bleiben HTTP 503.
+Der vorhandene begrenzte Treffer-Cache wird innerhalb desselben
+Backend-/Credential-/Sprachkontexts nach Film/Serie getrennt wiederverwendet.
+
+Der gemeinsame Referenzclient (auch Browser-Client) bietet
+`resolveIptvVodMetadata({backendId, item, series?, headers?, signal?})`:
+Filme und Serienwurzeln verwenden den normalisierten VOD-Titel und das
+bekannte Jahr, Episoden nur die exakte übergeordnete Serie und vorhandene
+positive Staffel-/Folgenkoordinaten. Specials ohne positive
+Staffelkoordinate können das bereits aufgelöste Serienposter verwenden.
+`getMetadataArtworkImage({backendId,candidate,headers?,signal?})` liest
+das Bild über die bestehende geschützte Suite-Artwork-Route; kein direkter
+TMDb-Zugriff des Clients. Die bestehende `recordings.view`-Autorisierung
+bleibt unverändert. IPTV-Katalogzugriff allein ist keine neue
+Metadatenberechtigung.
+
+Kein vollständiger Katalogscan, keine implizite Provideranfrage durch
+IPTV-Browse, keine zweite Artwork-Persistenz, keine Aufnahmezuweisung.
+Die spätere VOD-Oberfläche entscheidet anhand sichtbarer/fokussierter
+Auswahl und bestehender Lade-/Abbruch-Lifecycle-Regeln, welche Metadaten
+angefordert werden; bei fehlender Berechtigung, nicht eindeutigem Treffer
+oder Providerfehler bleibt der originale VOD-Katalog verwendbar.

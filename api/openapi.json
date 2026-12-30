@@ -8534,8 +8534,8 @@
           "actorRequired": true,
           "authorization": "authenticated Actor and existing recordings.view@backendId; exact requested backend scope, no new metadata mutation grant"
         },
-        "summary": "Resolve an exact movie or series episode using the existing TMDb provider",
-        "description": "Read-only POST. Reuses the existing Metadata Core candidate provider and the recordings.view permission for the authorized backend. Never imports, assigns, or overwrites a Recording. A matched episode includes its canonical series candidate; ambiguous/no-match responses do not claim a selected identity.",
+        "summary": "Resolve a movie, series root or series episode using the existing TMDb provider",
+        "description": "Read-only POST. Reuses the existing Metadata Core candidate provider and the recordings.view permission for the authorized backend. Never imports, assigns, or overwrites a Recording. A matched episode includes its canonical series candidate; seriesOnly=1 resolves only the series based on title and optional first-air year. Ambiguous/no-match responses do not claim a selected identity.",
         "parameters": [
           {
             "name": "backendId",
@@ -8572,6 +8572,11 @@
                       "movie"
                     ]
                   },
+                  "seriesOnly": {
+                    "type": "integer",
+                    "enum": [0, 1],
+                    "description": "Set to 1 with kind=series and no episode coordinates to resolve the series root without fetching episodes."
+                  },
                   "seasonNumber": {
                     "type": "integer",
                     "minimum": 1,
@@ -8604,6 +8609,14 @@
                     "episodeNumber": 4
                   }
                 },
+                "seriesRoot": {
+                  "value": {
+                    "kind": "series",
+                    "title": "Foundation",
+                    "year": 2021,
+                    "seriesOnly": 1
+                  }
+                },
                 "movie": {
                   "value": {
                     "kind": "movie",
@@ -8617,7 +8630,7 @@
         },
         "responses": {
           "200": {
-            "description": "status matched (with exact candidate series/episode or movie), not_found, or ambiguous; never writes metadata.",
+            "description": "status matched (with series root, exact series/episode or movie), not_found, or ambiguous; never writes metadata.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8638,6 +8651,7 @@
                       "type": "string",
                       "enum": [
                         "episode",
+                        "series",
                         "movie"
                       ]
                     },

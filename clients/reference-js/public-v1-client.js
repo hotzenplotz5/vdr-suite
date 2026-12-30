@@ -921,13 +921,36 @@
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
     const selection=resource==='sources'&&Object.keys(query).length>0;
-    const allowed=selection?['sourceId','generation','guidePreview','guideDiscovery','publicationPreview','expectedRevision','guideVersion','providerVersion','nativeIds']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
+    const vod=resource==='channels'&&Object.prototype.hasOwnProperty.call(query,'vod');
+    const allowed=vod?['sourceId','generation','vod','seriesId','season','loadEpisodes','offset','limit','search','group']:selection?['sourceId','generation','guidePreview','guideDiscovery','publicationPreview','expectedRevision','guideVersion','providerVersion','nativeIds']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','nativeOnly','catalogQuery','catalogBrowse','catalogCountry','catalogLanguage','catalogCategory','catalogOffset']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
     if(paged||selection) {
       for(const field of ['sourceId','generation']) {
         if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
         pairs.push(field+'='+query[field]);
+      }
+      if(vod){
+        if(!['movie','series','seasons','episode'].includes(query.vod))throw new Error('Invalid IPTV VOD type');
+        const series=query.vod==='seasons'||query.vod==='episode';
+        if(series?(typeof query.seriesId!=='string'||query.seriesId.length>128||
+           !query.seriesId.startsWith('vod_'+query.sourceId+'_s_')||!/^[A-Za-z0-9_]+$/.test(query.seriesId)):
+           (query.seriesId!==undefined||query.loadEpisodes!==undefined))
+          throw new Error('Invalid IPTV VOD series');
+        if(query.vod==='episode'?(!Number.isSafeInteger(query.season)||query.season<0||query.season>9999):query.season!==undefined)
+          throw new Error('Invalid IPTV VOD season');
+        if(query.loadEpisodes!==undefined&&query.loadEpisodes!=='1')throw new Error('Invalid IPTV episode expansion');
+        for(const key of ['offset','limit']){
+          if(query[key]!==undefined&&(!Number.isSafeInteger(query[key])||query[key]<(key==='limit'?1:0)||
+             query[key]>(key==='limit'?100:500000)))throw new Error('Invalid IPTV VOD page');
+        }
+        for(const key of ['search','group']){
+          if(query[key]!==undefined&&(typeof query[key]!=='string'||query[key].includes('\0')||query[key].length>(key==='search'?256:4096)))
+            throw new Error('Invalid IPTV VOD text filter');
+        }
+        for(const key of ['vod','seriesId','season','loadEpisodes','offset','limit','search','group'])
+          if(query[key]!==undefined)pairs.push(key+'='+encodeURIComponent(query[key]));
+        return '/api/v1/addons/iptv/channels?'+pairs.join('&');
       }
       if(selection&&Object.prototype.hasOwnProperty.call(query,'guideDiscovery')){
         if(query.guideDiscovery!=='1'||!Number.isSafeInteger(query.expectedRevision)||query.expectedRevision<1||
@@ -1361,12 +1384,17 @@
           typeof o.title !== 'string' || o.title.length < 2 ||
           o.title.length > 160)
         throw new Error('Metadata resolve requires kind and title');
-      if (o.kind === 'series' &&
+      if (o.seriesOnly === true &&
+          (o.kind !== 'series' || o.seasonNumber !== undefined ||
+           o.episodeNumber !== undefined || o.episodeTitle !== undefined))
+        throw new Error('Series-only metadata does not take episode coordinates');
+      if (o.kind === 'series' && o.seriesOnly !== true &&
           (!Number.isInteger(o.seasonNumber) || o.seasonNumber < 1 ||
            !Number.isInteger(o.episodeNumber) || o.episodeNumber < 1))
         throw new Error('Metadata episode resolve requires season and episode');
       const payload = {kind: o.kind, title: o.title};
-      if (o.kind === 'series') {
+      if (o.seriesOnly === true) payload.seriesOnly = 1;
+      else if (o.kind === 'series') {
         payload.seasonNumber = o.seasonNumber;
         payload.episodeNumber = o.episodeNumber;
         if (typeof o.episodeTitle === 'string' && o.episodeTitle.length)
@@ -1393,6 +1421,48 @@
           return data;
         });
       });
+    }
+
+    // Map one already selected VOD projection to the existing resolver.
+    // No implicit catalog-wide enrichment, private locator, or provider ID
+    // is sent to TMDb; the existing Core matcher owns identity decisions.
+    function requestIptvVodMetadata(options) {
+      const o=options&&typeof options==='object'?options:{};
+      const item=o.item;
+      const identity=item&&typeof item.id==='string'&&item.id.match(/^vod_([a-f0-9]{32})_([mse])_[A-Za-z0-9_]+$/);
+      if(!identity||item.id.length>128)throw new Error('Invalid IPTV VOD identity');
+      const input={backendId:o.backendId,headers:o.headers,credentials:o.credentials,signal:o.signal};
+      const type=identity[2];
+      if(type==='e'){
+        const series=o.series;
+        if(!series||series.id!==item.seriesId||typeof series.id!=='string'||
+           !series.id.startsWith('vod_'+identity[1]+'_s_')||
+           !Number.isSafeInteger(item.season)||item.season<1||
+           !Number.isSafeInteger(item.episode)||item.episode<1)
+          throw new Error('IPTV episode metadata requires the exact parent series and coordinates');
+        input.kind='series';input.title=series.title;
+        input.seasonNumber=item.season;input.episodeNumber=item.episode;
+        if(typeof item.title==='string'&&item.title.length)input.episodeTitle=item.title;
+        if(Number.isInteger(series.year)&&series.year>=1900&&series.year<=9999)input.year=series.year;
+      }else{
+        input.kind=type==='m'?'movie':'series';input.title=item.title;
+        if(type==='s')input.seriesOnly=true;
+        if(Number.isInteger(item.year)&&item.year>=1900&&item.year<=9999)input.year=item.year;
+      }
+      return requestMetadataResolve(input);
+    }
+
+    function requestMetadataArtwork(options) {
+      const o=options&&typeof options==='object'?options:{};
+      const c=o.candidate;
+      if(!c||c.providerId!=='tmdb'||!['movie','tv','tv-season','tv-episode'].includes(c.externalNamespace)||
+         typeof c.externalId!=='string'||!/^[0-9]{1,16}$/.test(c.externalId)||
+         typeof c.posterReference!=='string'||!/^\/[A-Za-z0-9_.-]{5,255}$/.test(c.posterReference)||
+         c.posterReference.includes('..'))
+        throw new Error('Metadata artwork requires a valid TMDb candidate');
+      const path=mediaImportPath(o,'metadata/artwork')+'?externalNamespace='+encodeURIComponent(c.externalNamespace)+
+        '&externalId='+encodeURIComponent(c.externalId)+'&posterReference='+encodeURIComponent(c.posterReference);
+      return requestArtworkImage(path,o);
     }
 
     function requestMediaImport(options) {
@@ -3627,6 +3697,12 @@
       },
       resolveMetadata(options) {
         return requestMetadataResolve(options);
+      },
+      resolveIptvVodMetadata(options) {
+        return requestIptvVodMetadata(options);
+      },
+      getMetadataArtworkImage(options) {
+        return requestMetadataArtwork(options);
       },
       submitMediaImport(options) {
         return requestMediaImport(options);
