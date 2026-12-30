@@ -1174,6 +1174,67 @@ Existing IPTV and foreign inputs remain preserved. No new recovery
 mechanism or persistent fields.
 
 
+### Paired native observations (IPTV.6l)
+
+For controlled acceptance, capture two complete read-only LSTE replies
+on the same VDR, for the same channel and **fixed** Unix timestamp
+before and after the separately approved owner handoff/import. Choose
+an airing in the original XMLTV file, not a moving current-time query.
+Keep the private raw replies locally (titles/descriptions are not
+redacted there), and record the original guide file's SHA-256 before
+handoff. Do not overwrite that guide or select a different generation
+between the observations. No automatic import, wait loop or retry is
+part of this procedure.
+
+Example from the repository root, with the original variables from the
+single-readback example above set in the operator's shell:
+
+```sh
+# Before the separately controlled publication/import:
+EVIDENCE=$(mktemp -d)
+sha256sum -- "$GUIDE"
+(umask 077; timeout 15s svdrpsend LSTE "$CHANNEL" AT "$AT" > "$EVIDENCE/before.txt")
+# Check the command succeeded before continuing; then observe actual
+# provider-side mapping and import through the existing owner's controls.
+
+# After the independently observed owner import, reuse the same AT:
+(umask 077; timeout 15s svdrpsend LSTE "$CHANNEL" AT "$AT" > "$EVIDENCE/after.txt")
+# Check the capture succeeded, then compare:
+python3 -I -B addons/iptv/extepg.py --native-readback \
+  --native-id "$CHANNEL" --xmltv-id "$KEY" --xmltv "$GUIDE" \
+  --minutes "$MINUTES" --at "$AT" \
+  --before-svdrp-output "$EVIDENCE/before.txt" \
+  --svdrp-output "$EVIDENCE/after.txt"
+```
+
+The optional earlier reply reuses the exact existing bounded parser and
+one prepared XMLTV airing. The result retains both comparison states,
+counts and matching native event IDs, the corrected comparison scope,
+and the SHA-256 of the original XMLTV bytes (including compression).
+Compare this hash with the recorded pre-handoff hash. No programme
+title, description, file path, source name, credential or raw reply is
+printed. Results are classified as follows:
+
+| Transition | Meaning |
+| --- | --- |
+| became_exact | No exact match before; exact title and interval observed after (exit 0). |
+| already_exact | Exact before and after, even if the native event ID changed. |
+| lost_exact | Exact before, no exact match after. |
+| no_exact_observed | Neither complete reply contains an exact match. |
+| inconclusive | Ambiguous airing/event or no expected airing. |
+
+All other valid observations exit 2, malformed or unreadable inputs
+exit 1 without a comparison. The original single-reply output and
+exit-code contract remain unchanged. The caller supplies the order and
+scope of saved replies; their chronology or authentication is not
+verified by the helper. Even `became_exact` is an observed difference,
+not proof of the importing backend, causation, fresh owner adoption
+or complete guide coverage. Retain owner import evidence separately;
+`sourceAttribution=not_verified` and `importVerified=false` remain
+mandatory. Timer, recording and playback acceptance are separate.
+
+
+
 ## 27. Authorized DVB worker handoff adapter (IPTV.6g/6k)
 
 The existing local DVB ExtEPG and epgd publishers now expose a bounded

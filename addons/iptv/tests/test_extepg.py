@@ -87,6 +87,75 @@ class GuideTest(unittest.TestCase):
             self.assertEqual(snapshot.read_bytes(),reply(ID))
             self.assertEqual(set(Path(root).iterdir()),{guide,snapshot})
 
+    def test_native_readback_pair_transition(self):
+        start = int(extepg.stamp('20261025024500 +0200').timestamp()) + 600
+        end = int(extepg.stamp('20261025021500 +0100').timestamp()) + 600
+        at = start + 60
+        def reply(native, title='News', event_id=123, duplicate=False):
+            event = f'215-E {event_id} {start} {end-start} 4E 01\n215-T {title}\n215-e\n'
+            return (f'215-C {native} Test\n' + event +
+                    (event.replace(f'E {event_id} ', 'E 456 ') if duplicate else '') +
+                    '215-c\n215 End of EPG data\n').encode()
+        empty = b'215 End of EPG data\n'
+        for native in (ID, 'S19.2E-1-2-3-4', 'C-1-2-3', 'T-1-2-3'):
+            exact, other = reply(native), reply(native, 'Unrelated')
+            for before, after, transition in (
+                    (empty, exact, 'became_exact'), (other, exact, 'became_exact'),
+                    (exact, exact, 'already_exact'), (exact, reply(native, event_id=789), 'already_exact'),
+                    (exact, empty, 'lost_exact'), (exact, other, 'lost_exact'),
+                    (empty, other, 'no_exact_observed'), (other, empty, 'no_exact_observed'),
+                    (reply(native, duplicate=True), exact, 'inconclusive'),
+                    (exact, reply(native, duplicate=True), 'inconclusive')):
+                with self.subTest(native=native, transition=transition):
+                    result = extepg.native_readback_pair(GUIDE, native, 'One.de', 10, at, before, after)
+                    self.assertEqual(result['transition'], transition)
+                    self.assertEqual(result['nativeId'], native)
+                    self.assertEqual(result['at'], at)
+                    self.assertEqual(result['minutes'], 10)
+                    self.assertFalse(result['importVerified'])
+                    self.assertEqual(result['sourceAttribution'], 'not_verified')
+                    self.assertNotIn('News', json.dumps(result))
+                    self.assertNotIn('Unrelated', json.dumps(result))
+                    for key, raw in (('before', before), ('after', after)):
+                        single = extepg.native_readback(GUIDE, native, 'One.de', 10, at, raw)
+                        self.assertEqual(result[key]['comparison'], single['comparison'])
+                        self.assertEqual(result[key].get('eventId'), single.get('eventId'))
+            missing = extepg.native_readback_pair(GUIDE, native, 'One.de', 10, end, empty, empty)
+            self.assertEqual(missing['transition'], 'inconclusive')
+            for broken in (reply('I-1-10002-1'), exact[:-16], b'550 denied\n', b'x' * ((1 << 20) + 1)):
+                for before, after in ((broken, exact), (exact, broken)):
+                    with self.assertRaises((ValueError, UnicodeError)):
+                        extepg.native_readback_pair(GUIDE, native, 'One.de', 10, at, before, after)
+        with tempfile.TemporaryDirectory() as root:
+            guide, before, after = (Path(root)/name for name in ('guide.gz', 'before.txt', 'after.txt'))
+            original = gzip.compress(GUIDE)
+            guide.write_bytes(original)
+            before.write_bytes(empty)
+            after.write_bytes(reply(ID))
+            cmd = [sys.executable, '-I', '-B', str(Path(extepg.__file__)), '--native-readback',
+                   '--native-id', ID, '--xmltv-id', 'One.de', '--xmltv', str(guide),
+                   '--minutes', '10', '--at', str(at), '--before-svdrp-output', str(before)]
+            for suffix, payload in ((['--svdrp-output', str(after)], b''), ([], reply(ID))):
+                run = subprocess.run(cmd+suffix, input=payload, capture_output=True, timeout=10)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                result = json.loads(run.stdout)
+                self.assertEqual(result['transition'], 'became_exact')
+                self.assertEqual(result['guideSha256'], hashlib.sha256(original).hexdigest())
+                self.assertFalse(result['importVerified'])
+            self.assertEqual(guide.read_bytes(), original)
+            self.assertEqual(before.read_bytes(), empty)
+            self.assertEqual(after.read_bytes(), reply(ID))
+            self.assertEqual(set(Path(root).iterdir()), {guide, before, after})
+            before.write_bytes(reply(ID))
+            run = subprocess.run(cmd, input=reply(ID), capture_output=True, timeout=10)
+            self.assertEqual(run.returncode, 2, run.stderr)
+            self.assertEqual(json.loads(run.stdout)['transition'], 'already_exact')
+            before.write_bytes(b'550 denied\n')
+            run = subprocess.run(cmd, input=reply(ID), capture_output=True, timeout=10)
+            self.assertEqual(run.returncode, 1)
+            self.assertFalse(run.stdout)
+            self.assertNotIn(b'denied', run.stderr)
+
     def test_provider(self):
         for url in ['http://example.org/a', 'https://user:pass@example.org/',
                     'https://example.org:8080/a', 'https://example.org/a#token']:

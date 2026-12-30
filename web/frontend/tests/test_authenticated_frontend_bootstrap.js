@@ -13,6 +13,14 @@ const end = appSource.indexOf('// Phase 58.90b:', start);
 assert(start >= 0 && end > start, 'authenticated frontend bootstrap source block must be discoverable');
 
 const bootstrapSource = appSource.slice(start, end);
+// Include the real native-EPG session owner and operation registry, rather
+// than hiding logout cleanup behind a stub in this isolated source fixture.
+const guideStart = appSource.indexOf('let nativeGuideSettings = null;');
+const guideEnd = appSource.indexOf('// Browser-local DVB mapping evidence.', guideStart);
+const registryStart = appSource.indexOf('const dvbGuideOperations = new Map();');
+const registryEnd = appSource.indexOf('\n', registryStart);
+assert(guideStart >= 0 && guideEnd > guideStart && registryStart >= 0 && registryEnd > registryStart);
+const guideLifecycle = appSource.slice(guideStart, guideEnd) + appSource.slice(registryStart, registryEnd);
 assert(bootstrapSource.includes('window.VdrSuiteBrowserSession'));
 assert(bootstrapSource.includes('session.subscribe(synchronizeBrowserSessionFrontend)'));
 assert(bootstrapSource.includes('session.restore()'));
@@ -51,6 +59,7 @@ let closeHomeHevcStreamCalls = 0;
 let resetImageGalleryCalls = 0;
 let resetMusicCalls = 0;
 let resetIptvCalls = 0;
+let disposedGuideCalls = 0;
 let lastFetchOptions = null;
 
 const session = {
@@ -98,6 +107,7 @@ const context = {
   resetMusicVisibility() {
     resetMusicCalls += 1;
   },
+  disposeGuideFixture() { disposedGuideCalls += 1; },
   resetIptvVisibility() {
     resetIptvCalls += 1;
   },
@@ -150,6 +160,9 @@ var searchTimerReadInFlight = {};
 var searchTimerLivePending = true;
 var currentRecordings = {recordings: [1]};
 var currentRecordingsBackendId = 'default';
+${guideLifecycle}
+nativeGuideSettings = {dispose: disposeGuideFixture};
+dvbGuideOperations.set('default', {id: 'op_initial'});
 ${bootstrapSource}`,
   context,
   {filename: 'authenticated-frontend-bootstrap.js'}
@@ -175,6 +188,9 @@ async function flush() {
   assert.strictEqual(resetImageGalleryCalls, 1, 'anonymous bootstrap must clear the gallery');
   assert.strictEqual(resetMusicCalls, 1, 'anonymous bootstrap must clear private music state');
   assert.strictEqual(resetIptvCalls, 1, 'anonymous bootstrap must clear private IPTV state');
+  assert.strictEqual(disposedGuideCalls, 1);
+  assert.strictEqual(vm.runInContext('nativeGuideSettings', context), null);
+  assert.strictEqual(vm.runInContext('dvbGuideOperations.size', context), 0);
   assert.strictEqual(detailMetaElement.textContent,
     'Bitte anmelden, um VDR-Suite zu verwenden.');
   assert.strictEqual(detailDataElement.children.length, 1);
@@ -210,12 +226,17 @@ async function flush() {
   assert.strictEqual(backendFetches, 1,
     'repeated authenticated notifications must not duplicate Home bootstrap');
 
+  vm.runInContext("nativeGuideSettings = {dispose: disposeGuideFixture}; dvbGuideOperations.set('default', {id:'op_pending'});", context);
   sessionListener({authenticated: false, expiresAt: '', reason: 'logout'});
   assert.strictEqual(closeHomeHevcStreamCalls, 2,
     'logout must close any Home HEVC preview');
   assert.strictEqual(resetImageGalleryCalls, 2, 'logout must clear private picture state');
   assert.strictEqual(resetMusicCalls, 2, 'logout must clear private music state');
   assert.strictEqual(resetIptvCalls, 2, 'logout must clear private IPTV state');
+  assert.strictEqual(disposedGuideCalls, 2, 'logout must dispose the native EPG owner');
+  assert.strictEqual(vm.runInContext('nativeGuideSettings', context), null);
+  assert.strictEqual(vm.runInContext('dvbGuideOperations.size', context), 0,
+    'logout must clear all prior DVB operation references');
   assert.strictEqual(backendsElement.children.length, 0,
     'logout must remove visible backend choices');
   assert.strictEqual(additionalSections.children.length, 0,

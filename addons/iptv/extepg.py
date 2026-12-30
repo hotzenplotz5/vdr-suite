@@ -1206,8 +1206,8 @@ def native_epg_events(data, native, at):
     return events
 
 
-def native_readback(data, native, key, shift, at, reply):
-    """Compare exact title and UTC airing interval, never attribute the source."""
+def native_readback_expected(data, native, key, shift, at):
+    """Prepare the exact guide airing once for the selected channel and instant."""
     check(len(native) <= 256 and re.fullmatch(
         r'(?:I-[0-9]+-[0-9]+-[0-9]+(?:-[0-9]+)?|' + DVB_NATIVE_ID + r')', native))
     check(type(at) is int and 0 < at < 1 << 63 and abs(shift) <= 1440)
@@ -1217,6 +1217,10 @@ def native_readback(data, native, key, shift, at, reply):
         start, end = (int(stamp(event.get(k)).timestamp()) for k in ('start', 'stop'))
         if start <= at < end:
             expected.append((start, end, event.findtext('title')))
+    return expected
+
+
+def native_readback_observation(expected, native, at, reply):
     actual = native_epg_events(reply, native, at)
     state = ('ambiguous' if len(expected) > 1 or len(actual) > 1 else
              'no_expected_programme' if not expected else
@@ -1232,6 +1236,35 @@ def native_readback(data, native, key, shift, at, reply):
     return result
 
 
+def native_readback(data, native, key, shift, at, reply):
+    """Compare exact title and UTC airing interval, never attribute the source."""
+    expected = native_readback_expected(data, native, key, shift, at)
+    return native_readback_observation(expected, native, at, reply)
+
+
+def native_readback_pair(data, native, key, shift, at, before, after):
+    """Compare two explicitly supplied replies against the same airing."""
+    expected = native_readback_expected(data, native, key, shift, at)
+    old = native_readback_observation(expected, native, at, before)
+    new = native_readback_observation(expected, native, at, after)
+    first, last = old['comparison'], new['comparison']
+    exact = 'exact_in_native_reply'
+    if first in ('ambiguous', 'no_expected_programme') or last in ('ambiguous', 'no_expected_programme'):
+        transition = 'inconclusive'
+    elif first == exact:
+        transition = 'already_exact' if last == exact else 'lost_exact'
+    elif last == exact:
+        transition = 'became_exact'
+    else:
+        transition = 'no_exact_observed'
+    # The input order is supplied by the operator. Even a changed exact
+    # airing does not establish backend attribution or observed import.
+    return dict(nativeId=native, at=at, minutes=shift, transition=transition,
+                before={k: old[k] for k in ('comparison', 'expected', 'observed', 'eventId') if k in old},
+                after={k: new[k] for k in ('comparison', 'expected', 'observed', 'eventId') if k in new},
+                sourceAttribution='not_verified', importVerified=False)
+
+
 def native_readback_main(argv):
     parser = argparse.ArgumentParser(description='Read-only XMLTV versus native VDR LSTE snapshot')
     parser.add_argument('--native-id', required=True)
@@ -1240,10 +1273,22 @@ def native_readback_main(argv):
     parser.add_argument('--minutes', type=int, default=0)
     parser.add_argument('--at', type=int, required=True)
     parser.add_argument('--svdrp-output', default='-', help='Saved LSTE reply, or - for stdin')
+    parser.add_argument('--before-svdrp-output', type=Path,
+                        help='Optional saved earlier LSTE reply for the same channel and instant')
     args = parser.parse_args(argv)
-    data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
+    raw = owned_or_public_read(args.xmltv, LIMIT)
+    guide_sha256 = hashlib.sha256(raw).hexdigest() if args.before_svdrp_output is not None else None
+    data = decode_guide(raw)
+    del raw
     reply = (sys.stdin.buffer.read((1 << 20) + 1) if args.svdrp_output == '-' else
              owned_or_public_read(Path(args.svdrp_output), 1 << 20))
+    if args.before_svdrp_output is not None:
+        before = owned_or_public_read(args.before_svdrp_output, 1 << 20)
+        result = native_readback_pair(data, args.native_id, args.xmltv_id,
+                                      args.minutes, args.at, before, reply)
+        result['guideSha256'] = guide_sha256
+        print(json.dumps(result, separators=(',', ':')))
+        return 0 if result['transition'] == 'became_exact' else 2
     result = native_readback(data, args.native_id, args.xmltv_id, args.minutes, args.at, reply)
     print(json.dumps(result, separators=(',', ':')))
     return 0 if result['comparison'] == 'exact_in_native_reply' else 2
