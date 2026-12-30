@@ -1220,9 +1220,44 @@ tables**; test first epgd fragment/owner adoption, explicit publish from
 restaged identical private snapshots, ExtEPG handoff, profile or content
 change, foreign inventory, actor/permission and generation revocation
 within the publication lock and CLI result redaction. Source-level
-evidence only. The existing Core worker must still reserve a durable
-DVB-scoped operation without an IPTV SourceMetadata dependency, recheck
-local backend writability and current native inventory, and connect the
-authenticated admin/CSRF API and Settings preview/publish. C++ route,
-worker integration, live uploads and real native owner acceptance are
-NOT_VERIFIED; no productive deployment performed.
+evidence only. Section 28 implements durable DVB-scoped reservation without an IPTV
+SourceMetadata dependency. The caller must still recheck local backend
+writability and current native inventory and connect the authenticated
+admin/CSRF API and Settings preview/publish. C++ HTTP route, live uploads
+and real native owner acceptance remain NOT_VERIFIED; no productive
+deployment performed.
+
+
+
+## 28. Durable DVB worker reservation (IPTV.6g/6k)
+
+The existing C++ refresh worker accepts a DVB publication callback via
+`startDvbGuide`. It shares the existing single worker, busy handling,
+durable mutation journal and notification mechanism, but uses resource
+`DvbGuide` and action family `dvb.guide.publish`. It does not read or
+create an IPTV source row and does not invalidate the IPTV catalog.
+No database migration, new service, grant or persistent payload is used.
+
+The caller supplies a canonical 32-character lowercase hexadecimal DVB
+source ID, 64-character approval and request digests, actor, backend,
+backend generation, idempotency key and live admission callback. The
+request digest must bind the exact intended private inputs; no raw XMLTV,
+mapping, credentials or profile contents enter the journal. Same-scope
+replay rechecks admission and returns the original operation only when
+the approval, request and generation match. It never schedules a second
+callback. Existing IPTV scopes remain distinct even with the same ID/key.
+
+The worker checks admission before dispatch and passes a live admission
+check to the callback. A sent or owner-pending result confirms handoff
+only, not native import; an ambiguous result or exception after dispatch
+is recorded as outcome unknown. Startup recovery marks accepted/queued
+DVB operations as failed before dispatch and dispatching/executed-unverified
+operations as outcome unknown. No publication is retried automatically.
+
+The focused C++ lifecycle fixture with SQLite 3.46.1 covers existing IPTV
+operations and DVB reservation, replay, changed inputs/generation,
+revocation, shared contention, callback exception and startup recovery.
+The future HTTP caller must still own input staging, bounds, native
+inventory, admin/CSRF and backend checks and connect the Python adapter.
+Full daemon integration, browser actions and installed owner acceptance
+are not verified by this fixture.

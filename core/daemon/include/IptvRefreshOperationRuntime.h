@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 class Database;
@@ -25,6 +26,7 @@ public:
     using Import=std::function<NativeImportResult(const SourceMetadata&,const Admission&)>;
     enum class GuideResult { sent, pending, notDispatched, unknown };
     using Guide=std::function<GuideResult(const SourceMetadata&,const Admission&)>;
+    using DvbGuide=std::function<GuideResult(const Admission&)>;
     using Notify=std::function<void(const std::string&)>;
     IptvRefreshOperationRuntime(Database& database,operations::MutationOperationRepository& operations,
         IptvCatalogRepository& repository,M3uSourceRuntime& sourceRuntime,Notify notify,
@@ -34,6 +36,13 @@ public:
         const std::string& sourceId,std::int64_t revision,std::uint64_t backendGeneration,
         const std::string& idempotencyKey,Admission admission,
         Import importTask={},std::string fingerprint={},Guide guideTask={});
+    // DVB uses its approved plan and a digest of the request bytes, not a
+    // fabricated IPTV source/revision. Payloads remain in the caller's
+    // temporary staging lifetime; only digests reach the existing journal.
+    RefreshSubmission startDvbGuide(const std::string& backend,const std::string& actor,
+        const std::string& sourceId,std::uint64_t backendGeneration,const std::string& idempotencyKey,
+        const std::string& approvalDigest,const std::string& requestDigest,
+        Admission admission,DvbGuide task);
     using Check=std::function<std::uint64_t(const PlaylistSchedule&)>;
     void schedule(std::string backend,Check check);
     void runDue(const std::string& backend,const Check& check);
@@ -50,7 +59,12 @@ private:
     using State=operations::MutationOperationState;
     bool recover(const std::string& family);
     bool advance(Operation& op,State next,const std::string& result={});
-    void execute(Operation op,const SourceMetadata& source,const Admission& admission,const Import& importTask,const Guide& guideTask);
+    RefreshSubmission startOperation(const std::string& backend,const std::string& actor,
+        const std::string& sourceId,std::int64_t revision,std::uint64_t backendGeneration,
+        const std::string& key,std::string expected,Admission admission,Import importTask,
+        std::string fingerprint,Guide guideTask,DvbGuide dvbTask);
+    void execute(Operation op,const std::optional<SourceMetadata>& source,const Admission& admission,
+        const Import& importTask,const Guide& guideTask,const DvbGuide& dvbTask);
     void interrupted(const std::string& id);
     Database& database_;
     operations::MutationOperationRepository& operations_;
@@ -64,6 +78,6 @@ private:
     std::condition_variable wake_;
     bool catalogRequested_=false;
     std::atomic<bool> stopping_{false},running_{false};
-    bool available_=false,guideAvailable_=false;
+    bool available_=false,guideAvailable_=false,dvbGuideAvailable_=false;
 };
 }

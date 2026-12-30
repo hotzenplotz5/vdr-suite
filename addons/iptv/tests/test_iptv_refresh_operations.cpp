@@ -1,9 +1,11 @@
 #include "IptvRefreshOperationRuntime.h"
 #include "Database.h"
+#include "MutationOperationIdentity.h"
 #include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -115,6 +117,85 @@ int main() {
         guideDone.resultReference=="iptv_guide_owner_pending");
     assert(publishGuide("approval-a").operation.operationId==guideDone.operationId&&guideCalls==1);
     assert(publishGuide("approval-b").statusCode==409);
+    // DVB has its own provider identity, not an IPTV playlist row. It
+    // shares the same worker/journal and stores only approval/request digests.
+    using GuideResult=IptvRefreshOperationRuntime::GuideResult;
+    const std::string dvbId(32,'d'),approval(64,'a'),request(64,'b');
+    assert(!repository.read("backend",dvbId));
+    std::atomic<int> dvbCalls{0};
+    const auto dvbTask=[&](const IptvRefreshOperationRuntime::Admission& allowed) {
+        assert(allowed());++dvbCalls;return GuideResult::pending;
+    };
+    const auto submitDvb=[&](const std::string& key,const std::string& digest,
+        const std::string& body,const std::uint64_t generation=1) {
+        return worker.startDvbGuide("backend","actor",dvbId,generation,key,digest,body,
+            []{return true;},dvbTask);
+    };
+    assert(submitDvb("bad","not-a-digest",request).statusCode==422);
+    auto dvb=submitDvb("guide-key",approval,request);
+    for(int i=0;i<100&&dvb.statusCode==409;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));dvb=submitDvb("guide-key",approval,request);
+    }
+    assert(dvb.statusCode==202);
+    const auto dvbDone=wait(dvb.operation.operationId);
+    assert(dvbDone.state==MutationOperationState::succeeded&&dvbDone.resourceType=="DvbGuide"&&
+        dvbDone.resourceId==dvbId&&dvbDone.actionFamily=="dvb.guide.publish"&&
+        dvbDone.expectedRevision==approval&&dvbDone.expectedResourceFingerprint==approval&&
+        dvbDone.requestFingerprint=="dvb.guide.v1:"+approval+":"+request&&
+        dvbDone.resultReference=="dvb_guide_owner_pending"&&dvbCalls==1);
+    assert(submitDvb("guide-key",approval,request).operation.operationId==dvbDone.operationId);
+    assert(submitDvb("guide-key",approval,std::string(64,'c')).statusCode==409);
+    assert(submitDvb("guide-key",std::string(64,'c'),request).statusCode==409);
+    assert(submitDvb("guide-key",approval,request,2).statusCode==409);
+    assert(worker.startDvbGuide("backend","actor",dvbId,1,"guide-key",approval,request,
+        []{return false;},dvbTask).statusCode==409);
+    assert(dvbCalls==1&&!repository.read("backend",dvbId));
+    // Same provider ID/key as an IPTV operation must not collide with it.
+    assert(source->sourceId.size()==32);
+    RefreshSubmission distinct;
+    for(int i=0;i<100;++i) {
+        distinct=worker.startDvbGuide("backend","actor",source->sourceId,1,"guide-key",approval,request,
+            []{return true;},[](const auto& allowed){assert(allowed());return GuideResult::sent;});
+        if(distinct.statusCode==202)break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(distinct.statusCode==202&&distinct.operation.operationId!=guideDone.operationId);
+    assert(wait(distinct.operation.operationId).resultReference=="dvb_guide_sent");
+    // Authorization is checked again by the worker and passed to the actual
+    // publisher. Revocation between reservation and dispatch must not publish.
+    std::atomic<int> dvbChecks{0},deniedCalls{0};
+    RefreshSubmission denied;
+    for(int i=0;i<100;++i) {
+        denied=worker.startDvbGuide("backend","actor",dvbId,1,"revoked",approval,request,
+            [&]{return ++dvbChecks<2;},[&](const auto&){++deniedCalls;return GuideResult::sent;});
+        if(denied.statusCode==202)break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(denied.statusCode==202);
+    assert(wait(denied.operation.operationId).state==MutationOperationState::failedBeforeDispatch&&deniedCalls==0);
+    // A publisher that cannot confirm whether it sent data is not retried.
+    RefreshSubmission uncertain;
+    for(int i=0;i<100;++i) {
+        uncertain=worker.startDvbGuide("backend","actor",dvbId,1,"unknown",approval,request,
+            []{return true;},[](const auto&){return GuideResult::unknown;});
+        if(uncertain.statusCode==202)break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(uncertain.statusCode==202);
+    const auto unknown=wait(uncertain.operation.operationId);
+    assert(unknown.state==MutationOperationState::outcomeUnknown&&unknown.resultReference=="dvb_guide_outcome_unknown");
+    assert(submitDvb("unknown",approval,request).operation.operationId==unknown.operationId&&dvbCalls==1);
+    RefreshSubmission crashed;
+    for(int i=0;i<100;++i) {
+        crashed=worker.startDvbGuide("backend","actor",dvbId,1,"exception",approval,request,
+            []{return true;},[](const auto&)->GuideResult{throw std::runtime_error("fixture");});
+        if(crashed.statusCode==202)break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(crashed.statusCode==202);
+    const auto crash=wait(crashed.operation.operationId);
+    assert(crash.state==MutationOperationState::outcomeUnknown&&crash.resultReference=="dvb_guide_interrupted");
+    assert(submitDvb("exception",approval,request).operation.operationId==crash.operationId&&dvbCalls==1);
     const auto before=*repository.read("backend",source->sourceId);
     PlaylistSchedule plan;
     plan.actor="actor";plan.activation=7;plan.hours=6;
@@ -156,6 +237,7 @@ int main() {
     for(int i=0;i<200&&!reading;++i)std::this_thread::sleep_for(std::chrono::milliseconds(5));
     assert(reading&&!worker.startRead([]{}));
     assert(worker.start("backend","actor",source->sourceId,1,1,"while-preview",[]{return true;}).statusCode==409);
+    assert(submitDvb("busy",approval,request).statusCode==409);
     releaseRead=true;
     worker.stop();  // cancels the hanging load
     assert(notifications>=5&&!worker.startRead([]{}));
@@ -166,7 +248,42 @@ int main() {
     readyCatalog->release=true;
     runtime.setCatalog(readyCatalog);
     std::atomic<int> catalogEvents{0};
+    // Simulate process interruption in the existing journal. Startup
+    // recovers DVB independently without reading/creating an IPTV source.
+    const auto interruptedDvb=[&](const std::string& key,MutationOperationState state) {
+        MutationOperation op;
+        op.operationId=generateMutationOperationId();
+        op.actorId="actor";op.backendId="backend";op.backendGeneration=1;
+        op.resourceType="DvbGuide";op.resourceId=dvbId;op.actionFamily="dvb.guide.publish";
+        op.idempotencyKey=key;op.expectedRevision=approval;op.expectedResourceFingerprint=approval;
+        op.requestFingerprint="dvb.guide.v1:"+approval+":"+request;
+        op.requestedAt=op.updatedAt=1;
+        const auto reserved=ops.reserve(op);assert(reserved.ok());
+        auto saved=reserved.operation;
+        if(state!=MutationOperationState::accepted) {
+            const auto dispatched=ops.transition(saved.operationId,saved.operationRevision,saved.state,
+                MutationOperationState::dispatching,"",2);
+            assert(dispatched.ok());saved=dispatched.operation;
+            if(state==MutationOperationState::executedUnverified) {
+                const auto executed=ops.transition(saved.operationId,saved.operationRevision,saved.state,state,
+                    "dvb_guide_sent",3);
+                assert(executed.ok());saved=executed.operation;
+            }
+        }
+        return saved.operationId;
+    };
+    const auto acceptedId=interruptedDvb("crash-before",MutationOperationState::accepted);
+    const auto dispatchId=interruptedDvb("crash-during",MutationOperationState::dispatching);
+    const auto executedId=interruptedDvb("crash-after",MutationOperationState::executedUnverified);
     IptvRefreshOperationRuntime readyWorker(db,ops,repository,runtime,{},[&]{++catalogEvents;});
+    for(const auto& id:{acceptedId,dispatchId,executedId}) {
+        const auto recovered=ops.findById(id);assert(recovered.ok());
+        assert(recovered.operation.state==(id==acceptedId?MutationOperationState::failedBeforeDispatch:MutationOperationState::outcomeUnknown));
+        assert(recovered.operation.resultReference=="dvb_guide_interrupted");
+        const auto replayDvb=readyWorker.startDvbGuide("backend","actor",dvbId,1,
+            recovered.operation.idempotencyKey,approval,request,[]{return true;},dvbTask);
+        assert(replayDvb.statusCode==202&&replayDvb.operation.operationId==id&&dvbCalls==1);
+    }
     readyWorker.schedule("backend",allow);
     readyWorker.requestCatalog();
     for(int i=0;i<1000&&catalogEvents.load()<1;++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));

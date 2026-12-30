@@ -106,7 +106,9 @@ other backend. See [section 25](EPGD-IMPORT-CONTRACT.md#25-coordinated-dvb-backe
 The worker-facing DVB preview/publish adapter reuses these paths and the
 existing private owner profile with a durable admin/generation check.
 See [section 27](EPGD-IMPORT-CONTRACT.md#27-authorized-dvb-worker-handoff-adapter-iptv6g6k).
-Direct browser upload and Core dispatch are not connected yet.
+The existing C++ worker can now reserve a DVB-scoped operation without an IPTV
+source row ([section 28](EPGD-IMPORT-CONTRACT.md#28-durable-dvb-worker-reservation-iptv6g6k)).
+Direct browser upload and Core-to-helper invocation are not connected yet.
 No MLD owner adoption or epgd runtime import is claimed.
 
 For native EPG acceptance on either DVB or IPTV, compare a fresh
