@@ -72,6 +72,15 @@ int main(int argc, char** argv) {
     q.limit = 0;
     assert(pageVodMovies(many, q).items.empty() && !pageVodMovies(many, q).nextOffset);
 
+    assert(foldSearch("ÄÖÜ ẞ ŠŁ ΟΔΟΣ ЁЖ") == "äöü ß šł οδοσ ёж");
+    assert(foldSearch("straße ×÷") == "straße ×÷");
+    assert(foldSearch("\xc3") == "\xc3" && foldSearch("\xff A") == "\xff a");
+    VodCatalog unicode;
+    VodItem umlaut;
+    umlaut.title = "Über den Wölken";
+    unicode.movies.push_back(umlaut);
+    assert(pageVodMovies(unicode, {"üBER DEN WÖ", "", 0, 50}).total == 1);
+
     assert(argc == 2);
     XtreamAccount account;
     account.state = XtreamAccount::State::Active;

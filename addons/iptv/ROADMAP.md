@@ -31,6 +31,7 @@ Maintainer-requested status legend: 🟢 implemented and real acceptance documen
 | IPTV.6l recovery and native acceptance | 🟡 | Read-only exact native DVB/IPTV airing comparison, paired before/after observations and interrupted first DVB publication fixture implemented; real owner coordination, installed readback, timer/recording/playback and acceptance outstanding. |
 | IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope, optional native event identity and position-specific A/V sample check; real timer/searchtimer/recording/playback and capacity acceptance open. |
 | IPTV.8a VOD catalog | 🔵 | Source-level catalog model and Xtream/M3U projection with loopback tests; not persisted, routed or visible. Installed-provider acceptance open. See the IPTV.8a section. |
+| IPTV.8b VOD persistence and search | 🟡 | Limited Unicode case folding in catalog search implemented (🔵 for search scope); stable hierarchical persistence, refresh and backend wiring remain open pending schema approval. |
 | IPTV.8–13 remaining VOD, downloads, archive, providers, client parity and final packaging | ⚪ | Dedicated remaining phases not closed; earlier package/client groundwork retained. |
 
 This status index supplements, not replaces, the detailed evidence below. Blue is not a claim of full production integration or CI success. No new gate or runtime change.
@@ -674,3 +675,37 @@ Open for the next slice:
 - Refresh wiring, backend route, UI, artwork/TMDB (provider image URLs are not taken over), collections, progress, next episode and playback.
 - Search folds ASCII case only; offsets are valid for one catalog snapshot.
 - Real Xtream panel and M3U acceptance: NOT_VERIFIED.
+
+## IPTV.8b — VOD persistence and search (30.12.2026)
+
+Implemented: `IptvSearchFold.h` folds ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic for entry, group and VOD search. No accent stripping, `ss`/`ß` equivalence or Unicode normalization. 100,000 rows, one-hit search: 74 ms against 72 ms before (one local run reported by the patch author). Focused VOD and SQLite catalog repository tests PASS on the imported candidate; full daemon, real provider and browser acceptance remain NOT_VERIFIED.
+
+Already durable without change: M3U VOD entries as flat `kind=vod` rows with search, groups, paging and last-good generations.
+
+Not implemented: persisting movies, series, seasons, episodes and their metadata. The existing tables have no columns for them; packing them into name, hint or classification fields is rejected. AGENTS requires explicit approval first.
+
+Proposal for approval (two tables, no new service or database):
+
+```sql
+CREATE TABLE iptv_vod_state (
+  backend_id TEXT NOT NULL, source_id TEXT NOT NULL,
+  revision INTEGER NOT NULL, generation TEXT NOT NULL,
+  PRIMARY KEY (backend_id, source_id));
+CREATE TABLE iptv_vod_entries (
+  backend_id TEXT NOT NULL, source_id TEXT NOT NULL, generation TEXT NOT NULL,
+  vod_id TEXT NOT NULL, type TEXT NOT NULL, series_id TEXT NOT NULL,
+  season INTEGER NOT NULL, episode INTEGER NOT NULL, title TEXT NOT NULL,
+  search_title TEXT NOT NULL, category TEXT NOT NULL, year INTEGER NOT NULL,
+  rating INTEGER NOT NULL, language TEXT NOT NULL, quality TEXT NOT NULL,
+  plot TEXT NOT NULL, container TEXT NOT NULL, provider_id INTEGER NOT NULL,
+  PRIMARY KEY (backend_id, source_id, generation, vod_id));
+CREATE INDEX iptv_vod_browse ON iptv_vod_entries
+  (backend_id, source_id, generation, type, search_title, vod_id);
+CREATE INDEX iptv_vod_episodes ON iptv_vod_entries
+  (backend_id, source_id, generation, series_id, season, episode, vod_id);
+```
+
+- A separate VOD generation keeps a VOD failure from blocking or replacing the live catalog. Publication is revision-fenced; a failed refresh keeps the previous generation.
+- The existing source refresh operation and schedule drive it. No second scheduler.
+- Xtream episodes are loaded per series on demand, written into the active generation and carried into the next one for series that still exist.
+- No URL or credential column; stream locators stay in the existing private files.

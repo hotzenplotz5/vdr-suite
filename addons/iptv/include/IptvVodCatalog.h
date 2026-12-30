@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../../../core/addons/include/IptvSearchFold.h"
 #include "M3uSourceCatalog.h"
 #include <algorithm>
 #include <cstdint>
@@ -215,7 +216,7 @@ inline VodCatalog vodFromM3u(const std::string& sourceId, const M3uCatalog& inpu
 }
 
 struct VodQuery {
-    std::string search, category; // ASCII case-insensitive search; exact category
+    std::string search, category; // case-folded search; exact category
     std::size_t offset = 0, limit = 50; // limit is capped at 100
 };
 template<class T> struct VodPage {
@@ -227,10 +228,10 @@ namespace vod_detail {
 template<class T, class Keep, class Less>
 VodPage<T> page(const std::vector<T>& rows, const VodQuery& q, Keep keep, Less less) {
     std::vector<const T*> selected;
-    const auto search = lower(q.search);
+    const auto search = foldSearch(q.search);
     for (const auto& row : rows)
         if (keep(row) && (q.category.empty() || row.category == q.category) &&
-            (search.empty() || lower(row.title).find(search) != std::string::npos))
+            (search.empty() || foldSearch(row.title).find(search) != std::string::npos))
             selected.push_back(&row);
     std::sort(selected.begin(), selected.end(), [&](const T* a, const T* b) { return less(*a, *b); });
     VodPage<T> result;
@@ -242,7 +243,7 @@ VodPage<T> page(const std::vector<T>& rows, const VodQuery& q, Keep keep, Less l
     return result;
 }
 inline bool byTitle(const VodItem& a, const VodItem& b) {
-    return std::make_tuple(lower(a.title), a.year, a.id) < std::make_tuple(lower(b.title), b.year, b.id);
+    return std::make_tuple(foldSearch(a.title), a.year, a.id) < std::make_tuple(foldSearch(b.title), b.year, b.id);
 }
 }
 // Offsets are valid only for the same catalog snapshot.

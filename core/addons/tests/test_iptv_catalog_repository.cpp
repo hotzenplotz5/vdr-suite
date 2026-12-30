@@ -82,6 +82,16 @@ int main() {
     const auto reopened = repo.read("a",a->sourceId);
     assert(reopened && reopened->activeGeneration==*large && reopened->revision==2);
     assert(repo.page(*reopened,{},199,100)->at(0).entryId=="entry200");
+    // Unicode case folding in entry and group search, after a reconnect.
+    const auto unicode = repo.begin(*reopened);
+    assert(unicode && repo.append(*reopened,*unicode,{{"u1","ÜBER DEN WOLKEN","Ärzte","vod","",0},
+        {"u2","Plain","Group","vod","",1}}) && repo.publish(*reopened,*unicode,2));
+    const auto folded = repo.read("a",a->sourceId);
+    std::int64_t matches = 0;
+    assert(folded && repo.page(*folded,{},-1,50,"über den",false,{},&matches)->size()==1 && matches==1);
+    assert(repo.page(*folded,{},-1,50,"ärZTE")->at(0).entryId=="u1");
+    assert(repo.groups(*folded,{},50,"über")->at(0).name=="Ärzte");
+    assert(repo.groups(*folded,std::string("A"),50,"ÄRZ")->size()==1);
     db.close();
     std::filesystem::remove_all(folder);
     std::cout << "IPTV SQLite catalog repository: PASS\n";

@@ -1,5 +1,6 @@
 #include "IptvCatalogRepository.h"
 #include "Database.h"
+#include "IptvSearchFold.h"
 
 #include <sqlite3.h>
 #include <algorithm>
@@ -33,6 +34,19 @@ public:
 private:
     sqlite3_stmt* s_ = nullptr;
 };
+// SQLite's lower() folds ASCII only. Deterministic, connection local, no schema.
+void foldFunction(sqlite3_context* context, int, sqlite3_value** values) {
+    const auto* p = sqlite3_value_text(values[0]);
+    const auto folded = foldSearch(p ? std::string(reinterpret_cast<const char*>(p),
+        static_cast<std::size_t>(sqlite3_value_bytes(values[0]))) : std::string{});
+    sqlite3_result_text(context, folded.data(), static_cast<int>(folded.size()), SQLITE_TRANSIENT);
+}
+// Per query, so a reopened connection needs no schema initialization. A busy
+// re-registration keeps the existing function; a missing one fails the prepare.
+void registerFold(Database& db) {
+    if (db.handle()) sqlite3_create_function_v2(db.handle(), "iptv_fold", 1,
+        SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, foldFunction, nullptr, nullptr, nullptr);
+}
 class Transaction {
 public:
     explicit Transaction(Database& db) : db_(db), active_(!db.transactionActive() && db.execute("BEGIN IMMEDIATE;")) {}
@@ -510,9 +524,10 @@ std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceM
     const auto where=predicate(db_,e,filtered);
     if(!where)return {};
     if(entryIds.size()>100)return {};
+    registerFold(db_);
     std::string scope=" FROM iptv_catalog_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 ";
     if(group)scope+="AND group_name=?6 ";
-    scope+="AND (?7='' OR instr(lower(name),lower(?7))>0 OR instr(lower(group_name),lower(?7))>0) ";
+    scope+="AND (?7='' OR instr(iptv_fold(name),?7)>0 OR instr(iptv_fold(group_name),?7)>0) ";
     scope+=*where;
     const int nativeRevisionParameter=8+static_cast<int>(entryIds.size());
     if(nativeOnly)scope+=" AND kind='live' AND EXISTS (SELECT 1 FROM iptv_native_binding b "
@@ -527,7 +542,7 @@ std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceM
     }
     auto bindScope=[&](Statement& query){
         if(!key(query,e)||!query.text(3,e.activeGeneration)||(group&&!query.text(6,*group))||
-           !query.text(7,search)||(nativeOnly&&!query.number(nativeRevisionParameter,current->revision)))return false;
+           !query.text(7,foldSearch(search))||(nativeOnly&&!query.number(nativeRevisionParameter,current->revision)))return false;
         for(std::size_t i=0;i<entryIds.size();++i)
             if(!query.text(static_cast<int>(8+i),entryIds[i]))return false;
         return true;
@@ -569,16 +584,17 @@ std::optional<std::vector<CatalogGroup>> IptvCatalogRepository::groups(const Sou
     if (e.activeGeneration.empty()) return result;
     const auto where=predicate(db_,e,filtered);
     if(!where)return {};
+    registerFold(db_);
     const std::string sql=std::string(after ?
         "SELECT group_name,count(*) FROM iptv_catalog_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 "
-        "AND group_name>?4 AND (?6='' OR instr(lower(name),lower(?6))>0 OR instr(lower(group_name),lower(?6))>0) "
+        "AND group_name>?4 AND (?6='' OR instr(iptv_fold(name),?6)>0 OR instr(iptv_fold(group_name),?6)>0) "
         :
         "SELECT group_name,count(*) FROM iptv_catalog_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 "
-        "AND (?6='' OR instr(lower(name),lower(?6))>0 OR instr(lower(group_name),lower(?6))>0) "
+        "AND (?6='' OR instr(iptv_fold(name),?6)>0 OR instr(iptv_fold(group_name),?6)>0) "
         ) + *where + " GROUP BY group_name ORDER BY group_name LIMIT ?5;";
     Statement s(db_,sql.c_str());
     if (!key(s,e) || !s.text(3,e.activeGeneration) || (after && !s.text(4,*after)) ||
-        !s.number(5,std::min<std::int64_t>(100,limit)) || !s.text(6,search)) return std::nullopt;
+        !s.number(5,std::min<std::int64_t>(100,limit)) || !s.text(6,foldSearch(search))) return std::nullopt;
     int rc;
     while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.integer(1)});
     if (rc!=SQLITE_DONE) return std::nullopt;
