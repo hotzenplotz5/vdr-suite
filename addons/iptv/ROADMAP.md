@@ -29,7 +29,7 @@ Maintainer-requested status legend: 🟢 implemented and real acceptance documen
 | IPTV.6j MLD owner adoption and epgd integration | 🟡 | MLD has not adopted the hook; installed script, rights, reload/import/readback open ([needed information](EPGD-IMPORT-CONTRACT.md#16-concrete-optional-mld-channelmap-owner-hook-iptv6j)). |
 | IPTV.6k backend discovery, selection and explicit browser handoff | 🔵 | Delivered source-level IPTV UI and coordinated local DVB withdrawal/switch and Settings catalog export; authorized DVB helper, source-independent durable worker submission and Core-to-helper process bridge and authenticated DVB HTTP preview/publication routes implemented; Settings preview, explicit publication and SSE status implemented; daemon runtime and real target acceptance open. Parent backend integration remains partial. |
 | IPTV.6l recovery and native acceptance | 🟡 | Read-only exact native DVB/IPTV airing comparison, paired before/after observations and interrupted first DVB publication fixture implemented; real owner coordination, installed readback, timer/recording/playback and acceptance outstanding. |
-| IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope; real timer/searchtimer/recording/playback and capacity acceptance open. |
+| IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope, optional native event identity and position-specific A/V sample check; real timer/searchtimer/recording/playback and capacity acceptance open. |
 | IPTV.8–13 remaining VOD, downloads, archive, providers, client parity and final packaging | ⚪ | Dedicated remaining phases not closed; earlier package/client groundwork retained. |
 
 This status index supplements, not replaces, the detailed evidence below. Blue is not a claim of full production integration or CI success. No new gate or runtime change.
@@ -589,6 +589,38 @@ second also checks the recording info channel and uses ffmpeg to decode a
 short video and audio sample from 00001.ts. It cannot certify full duration,
 end-to-end playback or tuner availability. No timer or service changes.
 Real VDR acceptance and provider-specific concurrency limits remain open.
+
+**IPTV.7b follow-up 30.12.2026 (native recording evidence):** the same
+operator-only diagnostic optionally checks the exact native EPG event ID,
+Unix start and duration in the recording's `info` E record (take these
+values from the selected native EPG event, not the recording's own metadata
+or the XMLTV/provider ID). It also supports a user-selected numbered
+native TS segment and an offset *within that segment*. The old default
+still checks the first segment without requiring an E record; the new
+checks are not an application or recording availability gate.
+
+```sh
+python3 -B addons/iptv/check_recording.py \
+  --channel "$VDR_CHANNEL_ID" --recording "$VDR_RECORDING_DIR" \
+  --event-id "$NATIVE_EVENT_ID" --event-start "$NATIVE_EVENT_START" \
+  --event-duration "$NATIVE_EVENT_DURATION" --sample-segment 1 --seek-seconds 10
+```
+
+Choose an offset known to be within the selected completed segment.
+A successful result confirms the expected channel and recorded EPG
+metadata plus decoded video/audio frames in the short local sample
+following FFmpeg's seek. It does not assert exact frame placement,
+full recording integrity, VDR index correctness, timer causation,
+search timer fulfillment, browser playback or free devices. Missing
+metadata, mismatching events, unavailable/short segments or a failed
+decoder are diagnostic observations, not reasons to mutate or reschedule
+anything. The 17.12.2026 native recording can be checked without repeating
+the recording (omit event arguments if the original native event was not
+captured). Unit/contract and real FFmpeg synthetic MPEG-TS audio/video
+and offset tests PASS; installed VDR, real EPG event-recording correlation
+and actual playback/seek remain NOT_VERIFIED. No new services, gates,
+permissions, packages or runtime dependencies.
+
 
 ### IPTV browser update (21.12.2026)
 

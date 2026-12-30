@@ -118,8 +118,11 @@ No MLD owner adoption or epgd runtime import is claimed.
 For native EPG acceptance on either DVB or IPTV, compare a fresh
 `svdrpsend LSTE` reply against the exact XMLTV airing using the read-only
 `--native-readback` helper; optional `--before-svdrp-output` compares the same fixed airing before and after handoff without claiming source attribution. See [section 26](EPGD-IMPORT-CONTRACT.md#26-native-vdr-airing-readback-and-interrupted-first-publication-iptv6l).
+
 An exact match confirms the supplied native event snapshot, not EPG
 provider attribution or a newly completed import.
+
+For read-only recording acceptance, the existing `check_recording.py` optionally compares native EPG identity, start and duration with the recording metadata and samples the audio/video at a selected native TS segment offset. See [IPTV.7b](ROADMAP.md#iptv7b--recording-status-and-capacity-evidence); this does not certify playback, timer causation or full recording integrity.
 
 ### Scoped XMLTV mapping preview
 
