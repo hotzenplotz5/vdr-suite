@@ -47,7 +47,12 @@ cPluginSuiteBridge::cPluginSuiteBridge()
 {
 }
 
-cPluginSuiteBridge::~cPluginSuiteBridge() = default;
+cPluginSuiteBridge::~cPluginSuiteBridge()
+{
+  // Control-plane handlers capture this and access members declared after
+  // controlPlane_. Join them before member destruction, even if Stop was missed.
+  controlPlane_.Stop();
+}
 
 const char *cPluginSuiteBridge::Version(void)
 {

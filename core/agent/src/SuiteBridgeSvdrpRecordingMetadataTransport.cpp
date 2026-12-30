@@ -17,7 +17,7 @@ SuiteBridgeSvdrpTransport::requestRecordingMetadata(
         return result;
     }
 
-    const SuiteBridgeCommandReply reply = executeRequest(
+    const SuiteBridgeCommandReply reply = executeProviderRequest(
         "PLUG suitebridge RMETA " + recordingKey + "\r\n");
 
     result.replyCode = reply.replyCode;

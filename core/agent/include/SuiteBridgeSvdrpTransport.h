@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <sstream>
+#include <atomic>
 #include <string>
 
 namespace vdrsuite::agent
@@ -317,6 +318,11 @@ private:
     SuiteBridgeCommandReply executeRequest(
         const std::string& requestText);
 
+    // Only the optional background-provider compatibility path shares the
+    // missing-plugin retry state. Native commands and discovery remain independent.
+    SuiteBridgeCommandReply executeProviderRequest(const std::string& requestText);
+    // Low 3 bits: backoff exponent; upper bits: monotonic deadline in ms.
+    std::atomic<std::uint64_t> providerRetryState_{0};
     SuiteBridgeSvdrpTransportConfig config_;
 };
 

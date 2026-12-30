@@ -40,10 +40,18 @@ bool processEpgTypeSnapshotPages(
         !context.epgTypeSnapshotSupported ||
         context.epgTypeSnapshotComplete ||
         context.epgTypeSnapshotUntil <= context.epgTypeSnapshotFrom ||
-        maximumPages <= 0)
+        maximumPages <= 0 ||
+        std::chrono::steady_clock::now() < context.epgTypeSnapshotRetryAt)
     {
         return true;
     }
+
+    const auto scheduleRetry = [&context] {
+        context.epgTypeSnapshotRetryAt = std::chrono::steady_clock::now() +
+            context.epgTypeSnapshotRetryDelay;
+        context.epgTypeSnapshotRetryDelay = std::min(
+            context.epgTypeSnapshotRetryDelay * 2, std::chrono::seconds(120));
+    };
 
     for (int pageIndex = 0; pageIndex < maximumPages; ++pageIndex)
     {
@@ -82,6 +90,7 @@ bool processEpgTypeSnapshotPages(
                     << page.replyCode
                     << std::endl;
             }
+            scheduleRetry();
             return false;
         }
 
@@ -95,6 +104,7 @@ bool processEpgTypeSnapshotPages(
                 << ", offset="
                 << context.epgTypeSnapshotOffset
                 << std::endl;
+            scheduleRetry();
             return false;
         }
 
@@ -110,9 +120,12 @@ bool processEpgTypeSnapshotPages(
                 << ", scanned="
                 << page.scanned
                 << std::endl;
+            scheduleRetry();
             return false;
         }
 
+        context.epgTypeSnapshotRetryAt = {};
+        context.epgTypeSnapshotRetryDelay = std::chrono::seconds(5);
         context.epgTypeSnapshotOffset = page.nextOffset;
         context.epgTypeSnapshotComplete = page.done;
 
@@ -279,10 +292,11 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
                 const auto completed = epgTypeSnapshotCompletedAt.find(context->backendId);
                 const bool valid = context->epgTypeSnapshotFrom > 0 &&
                     context->epgTypeSnapshotUntil > context->epgTypeSnapshotFrom;
-                due = std::min(due, !valid || !context->epgTypeSnapshotComplete ||
+                due = std::min(due, std::max(context->epgTypeSnapshotRetryAt,
+                    !valid || !context->epgTypeSnapshotComplete ||
                     completed == epgTypeSnapshotCompletedAt.end()
                     ? lastEpgContinuation : completed->second +
-                        std::chrono::seconds(EpgTypeSnapshotRefreshSeconds));
+                        std::chrono::seconds(EpgTypeSnapshotRefreshSeconds)));
             }
             // Keep the existing one-second pacing only while work is due.
             return std::max(due, lastEpgContinuation +

@@ -1174,6 +1174,47 @@ int main()
   assert(!server.Running());
   assert(access(path.c_str(), F_OK) != 0);
 
+  // Shutdown joins the active provider but must not dispatch another
+  // queued native call while VDR is tearing its plugins down.
+  {
+    SuiteBridgeControlPlane stopping(path);
+    std::promise<void> entered, release;
+    auto released = release.get_future().share();
+    std::atomic<int> executions{0};
+    assert(stopping.Start([&](Operation, const std::string&) {
+      if (++executions == 1) {
+        entered.set_value();
+        released.wait();
+      }
+      return SuiteBridgeCommandResult{true, 250, "{}"};
+    }));
+    auto active = std::async(std::launch::async, [&] {
+      return transact(path, Operation::EpgTypeSnapshot, 1,
+          monotonicNowNanoseconds() + 5000000000ULL, "100 300 0 64");
+    });
+    assert(entered.get_future().wait_for(std::chrono::seconds(2)) ==
+        std::future_status::ready);
+    auto queued = std::async(std::launch::async, [&] {
+      return transact(path, Operation::EpgTypeSnapshot, 2,
+          monotonicNowNanoseconds() + 5000000000ULL, "100 300 64 64");
+    });
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (stopping.SnapshotMetrics().queueHighWaterByClass[3] < 1 ||
+           stopping.SnapshotMetrics().admittedByOperation[
+               static_cast<unsigned>(Operation::EpgTypeSnapshot)-1] < 2) {
+      assert(std::chrono::steady_clock::now() < until);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    auto shutdown = std::async(std::launch::async, [&] { stopping.Stop(); });
+    assert(queued.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    assert(queued.get().result == Result::ProviderUnavailable);
+    release.set_value();
+    assert(active.get().result == Result::Success);
+    shutdown.get();
+    assert(executions == 1 && !stopping.Running());
+    assert(access(path.c_str(), F_OK) != 0);
+  }
+
   // Actual socket metadata reads must finish without a VDR main-thread hook.
   // Expiration cancels the exact native request; a new request can follow.
   {

@@ -382,3 +382,13 @@ receiver may already hold TS bytes. Missing/declining provider, timeout
 or failed retry retains the ordinary receiver-unavailable response. Existing 50 s release and native LocalView
 are unchanged. The transport target covers nomination and native recheck;
 provider queue tests cover bounded request/dispatch. Hardware A/B pending.
+
+
+## P0 shutdown regression (29.12.2026)
+
+`make -C vdr-plugin-suite-bridge test-control-plane` includes a queued ETYPES
+request during shutdown: the active request may finish, queued work is rejected
+without calling the provider, all threads are joined, and the listener path is
+removed. The VDR plugin destructor also joins the control plane before its
+callback dependencies are destroyed. This standalone Unix-socket test is not
+a substitute for real VDR shutdown/backtrace acceptance.

@@ -1,5 +1,32 @@
 # VDR-Suite Current State
 
+## P0 – MLD VDR stability (P3f, 29.12.2026)
+
+- Report: missing SuiteBridge / repeated SVDRP 550, EPG warmup (180 channels,
+  51-hour window), repeated ETYPES/META, RESTfulAPI HTTP 500 after ~31 s,
+  watchdog and shutdown segfault. Reported source `05db5cd506` changes the
+  IPTV/MLD channel-map proposal only; temporal association is not a root-cause proof.
+- Source findings on `f3174243753543251953390a540e1a75d0274f18`:
+  ETYPES retries failed pages at one-second cadence; the existing handshake
+  recognizes plugin-missing 550 but background SVDRP provider commands did not
+  reuse it. Fix: per-backend monotonic retry 5–120 s for failed pages
+  (no cursor advance; success resets); shared legacy provider missing-plugin
+  backoff across ETYPES/META/RMETA/ARTW, without suppressing local-control
+  preference, discovery or independent operations.
+- Shutdown: control-plane listener was closed/reassigned before accept-thread
+  join; queued workers could start more plugin calls after stop, and default
+  plugin destruction stopped the control plane only after dependent members.
+  Fix: join before descriptor close, pair stop with wait mutexes,
+  reject queued work and stop control plane in plugin destructor while members
+  remain alive. Active commands still finish; no forced thread cancellation.
+- Integration 30.12.2026: maintainer approved P0 / [PR #583](https://github.com/hotzenplotz5/vdr-suite/pull/583) on top of current main `e4c13be6` (P1.1–P1.4 preserved). Product files of P0 match tested PR head `f94e1cb9`. Repeated focused SVDRP ETYPES/META/RMETA/ARTW and general transport tests PASS (400 suppressed provider reads, native UPDR independent, recovery); runtime wiring/architecture, daemon shutdown cancellation and EPG-cache translation-unit syntax PASS. P1 Media Tools frontend regression PASS. Standalone control-plane compiled locally but executor denies AF_UNIX/SOCK_SEQPACKET; the identical control-plane test actually passed in hosted [VDR-Suite CI #14367, fast-regression job](https://github.com/hotzenplotz5/vdr-suite/actions/runs/52624286533/job/162846340605). The [Experimental SuiteBridge package #2041](https://github.com/hotzenplotz5/vdr-suite/actions/runs/52624286478) passed, including VDR 2.8.4 plugin build and daemon/agent/package checks. Previous full CI and R2 CI failed in the pre-existing frontend test `disposeNativeGuideSettings is not defined`; same failure reproduced on unchanged main during P1.4. Final-head hosted CI and real MLD acceptance remain separate; no productive installation/restart or released-package claim.
+- **Open P0 / REAL-MLD NOT_VERIFIED:** exact journal and core backtrace, actual
+  process/package provenance, timing/locks during EPG warmup versus ETYPES/META
+  and RESTfulAPI, watchdog cause, shutdown and real retry rate after patch.
+  Do not remove the watchdog or weaken real-event lifetime locks on suspicion.
+  Use the main-based package built from the integrated source to perform the
+  real acceptance; package publication and exact installed SHA must be checked.
+
 ## Aktueller Arbeitsstand – 13.12.2026
 
 | Bereich | Stand / nächster tatsächlicher Schritt |

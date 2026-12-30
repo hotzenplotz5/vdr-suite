@@ -31,7 +31,7 @@ SuiteBridgeMetadataCommandReply SuiteBridgeSvdrpTransport::requestMetadata(
         return metadataReply;
     }
 
-    const SuiteBridgeCommandReply reply = executeRequest(
+    const SuiteBridgeCommandReply reply = executeProviderRequest(
         "PLUG suitebridge META " + channelId + " " + eventId + "\r\n");
     metadataReply.replyCode = reply.replyCode;
     metadataReply.payload = reply.payload;
