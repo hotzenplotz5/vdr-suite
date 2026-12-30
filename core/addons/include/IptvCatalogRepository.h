@@ -1,5 +1,6 @@
 #pragma once
 
+#include "IptvVodTypes.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -120,6 +121,19 @@ public:
     std::optional<std::vector<CatalogGroup>> groups(const SourceMetadata& source,
         const std::optional<std::string>& after = {}, std::int64_t limit = 50,
         const std::string& search = {}, bool filtered = false);
+    // Independent VOD metadata generation; no private URLs or locators.
+    std::optional<VodState> vodState(const SourceMetadata& source);
+    bool publishVod(const SourceMetadata& source, const VodState& expected,
+        const VodCatalog& catalog, bool carryEpisodes = false,
+        const std::function<bool()>& mayPublish = {});
+    std::optional<VodPage<VodItem>> vodPage(const SourceMetadata&,const VodState&,
+        const std::string& type,const VodQuery&);
+    std::optional<VodPage<VodEpisode>> vodEpisodes(const SourceMetadata&,const VodState&,
+        const std::string& seriesId,int season,const VodQuery&);
+    std::optional<std::vector<int>> vodSeasons(const SourceMetadata&,const VodState&,const std::string& seriesId);
+    std::optional<VodItem> vodSeries(const SourceMetadata&,const VodState&,const std::string& seriesId);
+    bool saveVodEpisodes(const SourceMetadata&,const VodState&,const std::string& seriesId,
+        const std::vector<VodEpisode>& episodes,const std::function<bool()>& mayPublish = {});
 private:
     Database& db_;
 };

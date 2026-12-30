@@ -162,6 +162,17 @@ int main(int argc,char** argv) {
     assert(repo.page(m,{},-1,50,"",true)->at(0).name=="Three");
     assert(repo.saveSelection(m,4,"*|*|*",{}));
     assert(repo.page(m,{},-1,50,"",true)->size()==4);
+    const std::string vodPlaylist="#EXTM3U\n#EXTINF:-1 tvg-type=\"movie\",Film (2024)\nhttp://example.test/movie/u/p/17.mp4\n"
+        "#EXTINF:-1 tvg-type=\"series\",Show S01E01 One\nhttp://example.test/series/u/p/19.mkv\n";
+    const auto vd=reopened.create("a","Vod","m3u-file",vodPlaylist);
+    assert(vd&&reopened.refresh(*vd).state==PersistentRefreshState::published);
+    const auto vsource=*repo.read("a",vd->sourceId);const auto vstate=*repo.vodState(vsource);
+    const auto vpage=repo.vodPage(vsource,vstate,"movie",{});
+    assert(vpage&&vpage->total==1&&vpage->items[0].title=="Film");
+    const auto vseries=repo.vodPage(vsource,vstate,"series",{});
+    assert(vseries&&vseries->total==1&&repo.vodSeasons(vsource,vstate,vseries->items[0].id)==std::vector<int>{1});
+    assert(reopened.refresh(vsource).state==PersistentRefreshState::published);
+    assert(repo.vodPage(vsource,*repo.vodState(vsource),"movie",{})->items[0].id==vpage->items[0].id);
     if(argc==2){
         const auto url=std::string(argv[1])+"/get.php?username=u&password=p&type=m3u_plus&output=ts";
         assert(!reopened.create("a","Invalid","xtream",std::string(argv[1])+"/valid"));
@@ -170,6 +181,11 @@ int main(int argc,char** argv) {
         const auto xt=reopened.create("a","Provider","xtream",url);
         assert(xt&&reopened.accounts().json(*xt)=="null");
         assert(reopened.refresh(*xt).state==PersistentRefreshState::published);
+        const auto nativeState=*repo.vodState(*xt);
+        assert(!nativeState.generation.empty()&&repo.vodPage(*xt,nativeState,"movie",{})->total==1);
+        const auto series=repo.vodPage(*xt,nativeState,"series",{})->items[0].id;
+        assert(reopened.refreshVodEpisodes(*xt,nativeState,series));
+        assert(repo.vodEpisodes(*xt,nativeState,series,1,{})->total==1);
         const auto status=reopened.accounts().json(*xt);
         assert(status.find(R"("state":"active")")!=std::string::npos);
         assert(status.find(R"("categoryCount":1)")!=std::string::npos);

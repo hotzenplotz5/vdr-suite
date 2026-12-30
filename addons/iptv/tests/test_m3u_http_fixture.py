@@ -30,6 +30,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 live = (b'[{"stream_id":12,"category_id":"1","name":"Sport","stream_type":"live","direct_source":"https://ignored.invalid/"},'
                         b'{"stream_id":"15","category_id":2,"name":"Two","language":"en","country":"GB"},{"stream_type":"movie"}]')
                 self.reply(live.replace(b'"15"', b'"12"') if REQUESTS.count(self.path) == 3 else live)
+            elif self.path.endswith('&action=get_vod_streams'):
+                self.reply(b'[{"stream_id":7,"name":"Movie","category_id":1}]')
+            elif self.path.endswith('&action=get_series'):
+                self.reply(b'[{"series_id":9,"name":"Series","category_id":1}]')
+            elif '&action=get_series_info&series_id=9' in self.path:
+                self.reply(b'{"episodes":{"1":[{"id":11,"episode_num":1,"title":"First"}]}}')
             elif '&action=' in self.path:
                 self.reply(b'[{"category_id":"1","category_name":"DE | SPORT"}]')
             else:
@@ -79,7 +85,9 @@ if __name__ == '__main__':
                     export = '/get.php?username=u&password=p&type=m3u_plus&output=ts'
                     account = '/player_api.php?username=u&password=p'
                     native = [account, account + '&action=get_live_categories', account + '&action=get_live_streams']
-                    expected = [export, account, account + '&action=get_live_categories', export] + native * 4 + expected
+                    vod = [account + '&action=' + action for action in ('get_vod_categories', 'get_vod_streams', 'get_series_categories', 'get_series')]
+                    episodes = [account, account + '&action=get_live_categories', account + '&action=get_series_info&series_id=9']
+                    expected = [export, account, account + '&action=get_live_categories', export] + vod + episodes + (native + vod) * 4 + expected
                 assert REQUESTS == expected, REQUESTS
             else:
                 assert '/slow' in REQUESTS and '/never' not in REQUESTS

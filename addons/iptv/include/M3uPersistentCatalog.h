@@ -10,6 +10,7 @@ struct PersistentRefreshResult {
     M3uRefreshResult acquisition = M3uRefreshResult::stale;
     long httpStatus = 0;
     std::string publishedGeneration{};
+    bool vodPublished=false;
 };
 
 // Internal composition of the existing acquisition and durable catalog owners.

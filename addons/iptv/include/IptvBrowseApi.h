@@ -27,6 +27,9 @@ struct BrowseRequest {
     std::vector<std::string> nativeIds;
     CatalogBrowseQuery catalogFilter;
     std::string catalogQuery, logoName;
+    std::string vodType, vodSeries;
+    int vodSeason=0;
+    bool loadVodEpisodes=false;
 };
 using CatalogSuggest = std::function<CatalogView(
     const SourceMetadata&, const std::vector<CatalogRow>&, const std::string&, bool details)>;
@@ -255,6 +258,23 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     std::string value;
     if(take("limit",value)&&(!decimal(value,100,q.limit)||q.limit==0))return false;
     if(take("search",value)&&!decode(value,q.search,256))return false;
+    if(take("vod",q.vodType)) {
+        if(q.endpoint!=BrowseEndpoint::Channels||
+            (q.vodType!="movie"&&q.vodType!="series"&&q.vodType!="seasons"&&q.vodType!="episode"))return false;
+        if(q.vodType=="episode"||q.vodType=="seasons") {
+            if(!take("seriesId",q.vodSeries)||!token(q.vodSeries,128)||q.vodSeries.rfind("vod_"+q.sourceId+"_s_",0)!=0)return false;
+            if(q.vodType=="episode") {
+                std::int64_t season=0;
+                if(!take("season",value)||!decimal(value,9999,season))return false;
+                q.vodSeason=static_cast<int>(season);
+            }
+            if(take("loadEpisodes",value)) {if(value!="1")return false;q.loadVodEpisodes=true;}
+        }
+        if(take("offset",value)&&!decimal(value,500000,q.after))return false;
+        if(take("group",value)) {std::string group;if(!decode(value,group,4096))return false;q.group=std::move(group);}
+        if(!args.empty())return false;
+        out=std::move(q);return true;
+    }
     if(take("entries",value)){
         std::string ids;
         if(q.endpoint!=BrowseEndpoint::Channels||!decode(value,ids,3299))return false;
@@ -367,6 +387,11 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             body+="{\"sourceId\":"+quote(source.sourceId)+",\"name\":"+quote(source.name)+",\"kind\":"+quote(source.kind)+
                 ",\"generation\":"+quote(source.activeGeneration)+",\"catalogCurrent\":"+
                 (!source.activeGeneration.empty()&&source.revision==source.activeRevision?"true":"false");
+            if(enabled) {
+                const auto vod=repository->vodState(source);
+                body+=",\"vodGeneration\":"+quote(vod?vod->generation:std::string{})+
+                    ",\"vodCurrent\":"+(vod&&!vod->generation.empty()&&vod->revision==source.revision?"true":"false");
+            }
             if(inventory)body+=",\"revision\":"+std::to_string(source.revision);
             if(inventory && enabled && accounts && (source.kind=="xtream"||source.kind=="xtream-live"))
                 body+=",\"account\":"+accounts->json(source);
@@ -378,6 +403,42 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     }
     const auto source=repository->read(q.backendId,q.sourceId);
     if(!source)return error(404,"iptv_source_unavailable");
+    if(!q.vodType.empty()) {
+        const auto state=repository->vodState(*source);
+        if(!state||state->generation!=q.generation)return error(409,"iptv_catalog_changed");
+        std::string response="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+
+            ",\"current\":"+(state->revision==source->revision?"true":"false")+",\"items\":[";
+        bool first=true;
+        if(q.vodType=="seasons") {
+            const auto seasons=repository->vodSeasons(*source,*state,q.vodSeries);
+            if(!seasons)return error(409,"iptv_catalog_read_failed");
+            for(const auto season:*seasons){if(!first)response+=',';first=false;response+=std::to_string(season);}
+            return json(200,response+"]}");
+        }
+        const VodQuery query{q.search,q.group.value_or(""),static_cast<std::size_t>(std::max<std::int64_t>(0,q.after)),static_cast<std::size_t>(q.limit)};
+        const auto append=[&](const VodItem& item,const std::string& extra) {
+            if(!first)response+=',';
+            first=false;
+            response+="{\"id\":"+quote(item.id)+",\"title\":"+quote(item.title)+",\"category\":"+quote(item.category)+
+                ",\"year\":"+std::to_string(item.year)+",\"rating\":"+std::to_string(item.rating)+
+                ",\"language\":"+quote(item.language)+",\"quality\":"+quote(item.quality)+",\"plot\":"+quote(item.plot)+
+                ",\"container\":"+quote(item.container)+extra+'}';
+        };
+        std::string tail;
+        const auto paging=[&](const auto& page){tail="],\"total\":"+std::to_string(page.total)+",\"nextOffset\":"+(page.nextOffset?std::to_string(*page.nextOffset):"null")+'}';};
+        if(q.vodType=="episode") {
+            const auto page=repository->vodEpisodes(*source,*state,q.vodSeries,q.vodSeason,query);
+            if(!page)return error(409,"iptv_catalog_read_failed");
+            for(const auto& item:page->items)append(item,",\"seriesId\":"+quote(item.seriesId)+",\"season\":"+std::to_string(item.season)+",\"episode\":"+std::to_string(item.episode));
+            paging(*page);
+        } else {
+            const auto page=repository->vodPage(*source,*state,q.vodType,query);
+            if(!page)return error(409,"iptv_catalog_read_failed");
+            for(const auto& item:page->items)append(item,{});
+            paging(*page);
+        }
+        return json(200,response+tail);
+    }
     if(source->activeGeneration!=q.generation)return error(409,"iptv_catalog_changed");
     if(q.catalogBrowse) {
         const auto view=catalogBrowse?catalogBrowse(q.backendId,q.catalogFilter):CatalogBrowseView{};

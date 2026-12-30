@@ -31,6 +31,10 @@ public:
         const std::string& kind, std::string_view input);
     PersistentRefreshResult refresh(const SourceMetadata& expected, const M3uLimits& limits = {},
         const M3uCancellationCheck& cancellation = {}, const std::function<bool()>& mayPublish = {});
+    // Explicit, backend-only on-demand expansion; call from the existing worker.
+    // The generation and source revision are checked again after provider I/O.
+    bool refreshVodEpisodes(const SourceMetadata&,const VodState&,const std::string& seriesId,
+        const M3uCancellationCheck& cancellation={},const std::function<bool()>& mayPublish={});
     std::optional<std::string> resolve(const SourceMetadata& expected, const std::string& entryId);
     // Optional catalog, set once before workers start.
     void setCatalog(std::shared_ptr<ICatalogSuggestions> catalog) { suggestions_=std::move(catalog); }

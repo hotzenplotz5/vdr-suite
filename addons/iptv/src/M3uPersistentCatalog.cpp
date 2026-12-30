@@ -1,5 +1,6 @@
 #include "M3uPersistentCatalog.h"
 #include "IptvClassification.h"
+#include "IptvVodCatalog.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -184,9 +185,16 @@ PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& sourc
             batch.clear();
         }
     }
-    return repository_.publish(source,generation,static_cast<std::int64_t>(catalog.entries.size()),
-        [&]{return !stopped()&&(!mayPublish||mayPublish());}) ?
-        PersistentRefreshState::published : PersistentRefreshState::repositoryFailed;
+    const auto allowed=[&]{return !stopped()&&(!mayPublish||mayPublish());};
+    if(!repository_.publish(source,generation,static_cast<std::int64_t>(catalog.entries.size()),allowed))
+        return PersistentRefreshState::repositoryFailed;
+    // M3U shares the original acquisition; never fetch the playlist a second time.
+    // Xtream uses the provider VOD lists in M3uSourceRuntime instead.
+    if(source.kind=="m3u-file"||source.kind=="m3u-url")try {
+        const auto state=repository_.vodState(source);
+        if(state&&allowed())repository_.publishVod(source,*state,vodFromM3u(source.sourceId,catalog),false,allowed);
+    } catch(...) { /* VOD failure must not change the published live result. */ }
+    return PersistentRefreshState::published;
 }
 std::optional<std::string> M3uPersistentCatalog::resolve(const SourceMetadata& source,const std::string& entryId) {
     const auto row=repository_.resolveActive(source,entryId);

@@ -50,6 +50,9 @@ int main(int argc, char** argv) {
     const auto twins = vodFromM3u(source, parse(a + b + a));
     assert(twins.movies.size() == 2 && twins.movies[0].id != twins.movies[1].id && twins.skipped == 1);
 
+    assert(vodFromM3u(source, parse(a)).movies[0].id == twins.movies[0].id);
+    assert(vodFromM3u(source, parse(b)).movies[0].id == twins.movies[1].id);
+
     VodCatalog many;
     for (int i = 0; i < 250; ++i) {
         VodItem item;

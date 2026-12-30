@@ -289,6 +289,7 @@ void IptvRefreshOperationRuntime::execute(Operation op,const std::optional<Sourc
     }
     const auto result=sourceRuntime_.refresh(source,{},[this]{return stopping_.load();},admission);
     if(result.state!=PersistentRefreshState::published) {
+        if(result.vodPublished)try {if(catalogChanged_)catalogChanged_();} catch (...) {}
         advance(op,State::failedVerified,stopping_.load()?"iptv_refresh_cancelled":"iptv_refresh_not_published");
         return;
     }

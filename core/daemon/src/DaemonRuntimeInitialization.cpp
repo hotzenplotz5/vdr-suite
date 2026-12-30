@@ -8444,6 +8444,57 @@ bool DaemonRuntime::initialize()
                     },*deferred))return {};
                 return browse_detail::error(409,"iptv_guide_preview_busy");
             }
+            // Explicit series expansion uses the same admitted channel read and
+            // optional IPTV worker. Ordinary VOD browsing stays strictly local.
+            if(q.loadVodEpisodes&&enabled&&repository) {
+                const auto source=repository->read(q.backendId,q.sourceId);
+                const auto state=source?repository->vodState(*source):std::nullopt;
+                if(!source||!state||state->generation!=q.generation)
+                    return browse_detail::error(409,"iptv_catalog_changed");
+                if(source->kind=="xtream"||source->kind=="xtream-live") {
+                    if(state->revision!=source->revision||!repository->vodSeries(*source,*state,q.vodSeries))
+                        return browse_detail::error(409,"iptv_catalog_changed");
+                    auto* worker=iptvRefreshOperations_.get();
+                    auto* runtime=iptvSourceRuntime_.get();
+                    if(!worker||!runtime||!deferred)
+                        return browse_detail::error(503,"iptv_provider_busy");
+                    const auto currentScope=[q,iptvAdmission,repository,revision,source,state] {
+                        bool currentEnabled=false;std::int64_t currentRevision=0;
+                        IptvCatalogRepository* current=nullptr;
+                        if(iptvAdmission(q,currentEnabled,currentRevision,current)||!currentEnabled||
+                            current!=repository||currentRevision!=revision)return false;
+                        const auto updated=current->read(q.backendId,q.sourceId);
+                        const auto vod=updated?current->vodState(*updated):std::nullopt;
+                        return updated&&vod&&updated->revision==source->revision&&
+                            vod->revision==state->revision&&vod->generation==state->generation;
+                    };
+                    const auto acquireEpisodes=[this,q,source,state,repository,runtime,worker,currentScope] {
+                        if(worker->stopRequested()||!currentScope())
+                            return browse_detail::error(409,"iptv_catalog_changed");
+                        const bool saved=runtime->refreshVodEpisodes(*source,*state,q.vodSeries,
+                            [worker]{return worker->stopRequested().load();},currentScope);
+                        if(!currentScope())return browse_detail::error(409,"iptv_catalog_changed");
+                        if(saved)recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);
+                        auto result=browseApi(q,true,repository);
+                        if(!saved&&result.statusCode==200&&!result.body.empty()&&result.body.back()=='}') {
+                            result.body.pop_back();
+                            result.body+=",\"episodeRefreshFailed\":true}";
+                        }
+                        return result;
+                    };
+                    const CacheRefreshScheduler schedule=[this,worker](const std::string&,std::function<void()> read) {
+                        return worker->startRead([this,read=std::move(read)] {
+                            read();recordingCompletionWakeup_.notify();
+                        });
+                    };
+                    if(tryDeferProviderRead<ApiResponse>(schedule,q.backendId,acquireEpisodes,
+                        [currentScope](ApiResponse result){
+                            if(!currentScope())return browse_detail::error(409,"iptv_catalog_changed");
+                            return result;
+                        },*deferred))return {};
+                    return browse_detail::error(503,"iptv_provider_busy");
+                }
+            }
             if (!repository || (!enabled && !inventory)) return browseApi(q,enabled,repository);
             // Bounded local read, no provider work and no public static path.
             if (q.endpoint==BrowseEndpoint::Logo)

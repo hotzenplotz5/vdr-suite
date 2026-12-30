@@ -103,13 +103,30 @@ bool IptvCatalogRepository::ensureSchema() {
         "UNIQUE(backend_id,source_id,generation,position),"
         "FOREIGN KEY(backend_id,source_id) REFERENCES iptv_sources(backend_id,source_id));"
         "CREATE INDEX IF NOT EXISTS iptv_catalog_group_page ON iptv_catalog_entries"
-        "(backend_id,source_id,generation,group_name,position);"))return false;
+        "(backend_id,source_id,generation,group_name,position);"
+        "CREATE TABLE IF NOT EXISTS iptv_vod_state (backend_id TEXT NOT NULL,source_id TEXT NOT NULL,"
+        "revision INTEGER NOT NULL,generation TEXT NOT NULL,PRIMARY KEY(backend_id,source_id));"
+        "CREATE TABLE IF NOT EXISTS iptv_vod_entries (backend_id TEXT NOT NULL,source_id TEXT NOT NULL,"
+        "generation TEXT NOT NULL,vod_id TEXT NOT NULL,type TEXT NOT NULL,series_id TEXT NOT NULL,"
+        "season INTEGER NOT NULL,episode INTEGER NOT NULL,title TEXT NOT NULL,search_title TEXT NOT NULL,"
+        "category TEXT NOT NULL,year INTEGER NOT NULL,rating INTEGER NOT NULL,language TEXT NOT NULL,"
+        "quality TEXT NOT NULL,plot TEXT NOT NULL,container TEXT NOT NULL,provider_id INTEGER NOT NULL,"
+        "PRIMARY KEY(backend_id,source_id,generation,vod_id));"
+        "CREATE INDEX IF NOT EXISTS iptv_vod_browse ON iptv_vod_entries"
+        "(backend_id,source_id,generation,type,search_title,vod_id);"
+        "CREATE INDEX IF NOT EXISTS iptv_vod_episodes ON iptv_vod_entries"
+        "(backend_id,source_id,generation,series_id,season,episode,vod_id);"))return false;
     // Existing generations have no derived metadata until their next refresh.
     Statement columns(db_,"SELECT count(*) FROM pragma_table_info('iptv_catalog_entries') WHERE name='classification'");
     if(columns.step()!=SQLITE_ROW)return false;
     const bool present=columns.integer(0)!=0;
     if(columns.step()!=SQLITE_DONE)return false;
-    return (present||db_.execute("ALTER TABLE iptv_catalog_entries ADD COLUMN classification TEXT NOT NULL DEFAULT 'ZZot:xx:'"))&&tx.commit();
+    // Schema initialization precedes worker startup. Discard invisible staging
+    // generations left by an interrupted VOD refresh, never the active snapshot.
+    return (present||db_.execute("ALTER TABLE iptv_catalog_entries ADD COLUMN classification TEXT NOT NULL DEFAULT 'ZZot:xx:'"))&&
+        db_.execute("DELETE FROM iptv_vod_entries WHERE NOT EXISTS (SELECT 1 FROM iptv_vod_state s "
+            "WHERE s.backend_id=iptv_vod_entries.backend_id AND s.source_id=iptv_vod_entries.source_id "
+            "AND s.generation=iptv_vod_entries.generation)")&&tx.commit();
 }
 std::optional<std::string> IptvCatalogRepository::allocateSourceId() {
     auto lease = db_.acquireTransactionLease();
@@ -598,6 +615,174 @@ std::optional<std::vector<CatalogGroup>> IptvCatalogRepository::groups(const Sou
     int rc;
     while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.integer(1)});
     if (rc!=SQLITE_DONE) return std::nullopt;
+    return result;
+}
+namespace {
+constexpr const char* VodInsert = "INSERT INTO iptv_vod_entries(backend_id,source_id,generation,vod_id,type,series_id,season,episode,title,search_title,category,year,rating,language,quality,plot,container,provider_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)";
+constexpr const char* VodColumns = "vod_id,title,category,year,rating,language,quality,plot,container,provider_id,series_id,season,episode";
+std::int64_t storedProviderId(std::uint64_t id) {
+    // SQLite INTEGER is signed. Preserve the full opaque unsigned provider ID.
+    return id <= static_cast<std::uint64_t>(INT64_MAX) ? static_cast<std::int64_t>(id) :
+        -1-static_cast<std::int64_t>(UINT64_MAX-id);
+}
+bool sameVod(const VodState& a,const VodState& b) {return a.revision==b.revision&&a.generation==b.generation;}
+bool vodKey(Statement& s,const SourceMetadata& source,const std::string& generation) {
+    return key(s,source)&&s.text(3,generation);
+}
+bool validVodId(const SourceMetadata& source,const std::string& id) {
+    return id.size()<=128&&id.rfind("vod_"+source.sourceId+"_",0)==0&&
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")==id.npos;
+}
+bool writeVod(Statement& s,const SourceMetadata& source,const std::string& generation,
+    const VodItem& item,const std::string& type,const std::string& series={},int season=0,int episode=0) {
+    return validVodId(source,item.id)&&vodKey(s,source,generation)&&s.text(4,item.id)&&s.text(5,type)&&
+        s.text(6,series)&&s.number(7,season)&&s.number(8,episode)&&s.text(9,item.title)&&
+        s.text(10,foldSearch(item.title))&&s.text(11,item.category)&&s.number(12,item.year)&&s.number(13,item.rating)&&
+        s.text(14,item.language)&&s.text(15,item.quality)&&s.text(16,item.plot)&&s.text(17,item.container)&&
+        s.number(18,storedProviderId(item.providerId))&&s.step()==SQLITE_DONE&&s.reset();
+}
+VodEpisode readVod(Statement& s) {
+    VodEpisode row;
+    row.id=s.value(0);row.title=s.value(1);row.category=s.value(2);row.year=static_cast<int>(s.integer(3));
+    row.rating=static_cast<int>(s.integer(4));row.language=s.value(5);row.quality=s.value(6);row.plot=s.value(7);
+    row.container=s.value(8);row.providerId=static_cast<std::uint64_t>(s.integer(9));row.seriesId=s.value(10);
+    row.season=static_cast<int>(s.integer(11));row.episode=static_cast<int>(s.integer(12));return row;
+}
+}
+std::optional<VodState> IptvCatalogRepository::vodState(const SourceMetadata& source) {
+    auto lease=db_.acquireTransactionLease();
+    const auto current=read(source.backendId,source.sourceId);
+    if(!current||current->revision!=source.revision)return {};
+    Statement s(db_,"SELECT revision,generation FROM iptv_vod_state WHERE backend_id=?1 AND source_id=?2");
+    if(!key(s,source))return {};
+    const int rc=s.step();
+    if(rc==SQLITE_DONE)return VodState{};
+    if(rc!=SQLITE_ROW)return {};
+    return VodState{s.integer(0),s.value(1)};
+}
+bool IptvCatalogRepository::publishVod(const SourceMetadata& source,const VodState& expected,
+    const VodCatalog& catalog,bool carryEpisodes,const std::function<bool()>& mayPublish) {
+    // Stage bounded batches outside the active generation. A failed or interrupted
+    // refresh never replaces the last-good state. Only the single source owner publishes.
+    const auto allowed=[&]{return !mayPublish||mayPublish();};
+    std::string generation;
+    {
+        auto lease=db_.acquireTransactionLease();
+        const auto state=vodState(source);
+        if(!state||!sameVod(*state,expected)||!allowed())return false;
+        generation=randomId(db_);
+    }
+    if(generation.empty())return false;
+    const auto clean=[&](const std::string& retired){
+        if(retired.empty())return;
+        for(;;){
+            auto lease=db_.acquireTransactionLease();
+            Statement s(db_,"DELETE FROM iptv_vod_entries WHERE rowid IN (SELECT rowid FROM iptv_vod_entries "
+                "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 LIMIT 1000) AND NOT EXISTS "
+                "(SELECT 1 FROM iptv_vod_state WHERE backend_id=?1 AND source_id=?2 AND generation=?3)");
+            if(!vodKey(s,source,retired)||s.step()!=SQLITE_DONE||sqlite3_changes(db_.handle())<1000)break;
+        }
+    };
+    const auto stage=[&](const auto& rows,const char* type,auto write){
+        for(std::size_t offset=0;offset<rows.size();){
+            auto lease=db_.acquireTransactionLease();
+            const auto state=vodState(source);
+            if(!state||!sameVod(*state,expected)||!allowed())return false;
+            Transaction tx(db_);if(!tx.active())return false;
+            Statement insert(db_,VodInsert);
+            const auto end=std::min(rows.size(),offset+1000);
+            for(;offset<end;++offset)if(!write(insert,rows[offset],type))return false;
+            if(!tx.commit())return false;
+        }
+        return true;
+    };
+    const auto top=[&](Statement& s,const VodItem& item,const char* type){return writeVod(s,source,generation,item,type);};
+    const auto episode=[&](Statement& s,const VodEpisode& row,const char* type){
+        return row.season>=0&&row.episode>0&&validVodId(source,row.seriesId)&&
+            writeVod(s,source,generation,row,type,row.seriesId,row.season,row.episode);};
+    bool ok=stage(catalog.movies,"movie",top)&&stage(catalog.series,"series",top)&&stage(catalog.episodes,"episode",episode);
+    if(ok){
+        auto lease=db_.acquireTransactionLease();
+        const auto state=vodState(source);
+        Transaction tx(db_);
+        ok=state&&sameVod(*state,expected)&&tx.active()&&allowed();
+        if(ok){
+            Statement orphan(db_,"SELECT 1 FROM iptv_vod_entries e WHERE e.backend_id=?1 AND e.source_id=?2 AND e.generation=?3 AND e.type='episode' AND NOT EXISTS (SELECT 1 FROM iptv_vod_entries s WHERE s.backend_id=e.backend_id AND s.source_id=e.source_id AND s.generation=e.generation AND s.type='series' AND s.vod_id=e.series_id) LIMIT 1");
+            ok=vodKey(orphan,source,generation)&&orphan.step()==SQLITE_DONE;
+        }
+        // Xtream episodes are carried only within the same source revision and
+        // only for series whose provider identity still exists. M3U supplies
+        // the complete hierarchy in each playlist, so never carries old rows.
+        if(ok&&carryEpisodes&&expected.revision==source.revision&&!expected.generation.empty()){
+            Statement carry(db_,"INSERT INTO iptv_vod_entries SELECT e.backend_id,e.source_id,?3,e.vod_id,e.type,e.series_id,e.season,e.episode,e.title,e.search_title,e.category,e.year,e.rating,e.language,e.quality,e.plot,e.container,e.provider_id FROM iptv_vod_entries e JOIN iptv_vod_entries n ON n.backend_id=e.backend_id AND n.source_id=e.source_id AND n.generation=?3 AND n.type='series' AND n.vod_id=e.series_id JOIN iptv_vod_entries old ON old.backend_id=e.backend_id AND old.source_id=e.source_id AND old.generation=e.generation AND old.type='series' AND old.vod_id=e.series_id AND old.provider_id=n.provider_id WHERE e.backend_id=?1 AND e.source_id=?2 AND e.generation=?4 AND e.type='episode'");
+            ok=vodKey(carry,source,generation)&&carry.text(4,expected.generation)&&carry.step()==SQLITE_DONE;
+        }
+        if(ok){
+            Statement save(db_,"INSERT INTO iptv_vod_state(backend_id,source_id,revision,generation) VALUES(?1,?2,?3,?4) ON CONFLICT(backend_id,source_id) DO UPDATE SET revision=excluded.revision,generation=excluded.generation");
+            ok=allowed()&&key(save,source)&&save.number(3,source.revision)&&save.text(4,generation)&&save.step()==SQLITE_DONE&&tx.commit();
+        }
+    }
+    clean(ok?expected.generation:generation);
+    return ok;
+}
+std::optional<VodItem> IptvCatalogRepository::vodSeries(const SourceMetadata& source,const VodState& state,const std::string& series) {
+    auto lease=db_.acquireTransactionLease();const auto current=vodState(source);
+    if(!current||!sameVod(*current,state)||state.generation.empty())return {};
+    Statement s(db_,(std::string("SELECT ")+VodColumns+" FROM iptv_vod_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND type='series' AND vod_id=?4").c_str());
+    if(!vodKey(s,source,state.generation)||!s.text(4,series)||s.step()!=SQLITE_ROW)return {};
+    return readVod(s);
+}
+bool IptvCatalogRepository::saveVodEpisodes(const SourceMetadata& source,const VodState& state,const std::string& series,
+    const std::vector<VodEpisode>& episodes,const std::function<bool()>& mayPublish) {
+    auto lease=db_.acquireTransactionLease();
+    const auto parent=vodSeries(source,state,series);
+    if(!parent||!parent->providerId||state.revision!=source.revision||episodes.size()>10000||(mayPublish&&!mayPublish()))return false;
+    Transaction tx(db_);if(!tx.active())return false;
+    Statement clear(db_,"DELETE FROM iptv_vod_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND type='episode' AND series_id=?4");
+    if(!vodKey(clear,source,state.generation)||!clear.text(4,series)||clear.step()!=SQLITE_DONE)return false;
+    Statement insert(db_,VodInsert);
+    for(const auto& row:episodes)if(row.seriesId!=series||row.season<0||row.episode<=0||
+        !writeVod(insert,source,state.generation,row,"episode",series,row.season,row.episode))return false;
+    return (!mayPublish||mayPublish())&&tx.commit();
+}
+namespace {
+template<class T> std::optional<VodPage<T>> readVodPage(Database& db,const SourceMetadata& source,const VodState& state,
+    const std::string& type,const VodQuery& q,const std::string& series,int season) {
+    if(q.offset>static_cast<std::size_t>(INT64_MAX))return VodPage<T>{};
+    const auto scope=std::string(" FROM iptv_vod_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND type=?4 AND (?5='' OR category=?5) AND (?6='' OR instr(search_title,?6)>0)")+
+        (type=="episode"?" AND series_id=?7 AND season=?8":"");
+    const auto search=foldSearch(q.search);
+    const auto bind=[&](Statement& s){return vodKey(s,source,state.generation)&&s.text(4,type)&&s.text(5,q.category)&&s.text(6,search)&&
+        (type!="episode"||(s.text(7,series)&&s.number(8,season)));};
+    Statement count(db,("SELECT count(*)"+scope).c_str());
+    if(!bind(count)||count.step()!=SQLITE_ROW)return {};
+    VodPage<T> result;result.total=static_cast<std::size_t>(count.integer(0));
+    const auto limit=std::min<std::size_t>(q.limit,100);
+    if(!limit||q.offset>=result.total)return result;
+    Statement s(db,(std::string("SELECT ")+VodColumns+scope+(type=="episode"?" ORDER BY episode,vod_id":" ORDER BY search_title,year,vod_id")+" LIMIT ?9 OFFSET ?10").c_str());
+    if(!bind(s)||!s.number(9,static_cast<std::int64_t>(limit))||!s.number(10,static_cast<std::int64_t>(q.offset)))return {};
+    int rc;while((rc=s.step())==SQLITE_ROW)result.items.push_back(readVod(s));
+    if(rc!=SQLITE_DONE)return {};
+    if(q.offset+result.items.size()<result.total)result.nextOffset=q.offset+result.items.size();
+    return result;
+}
+}
+std::optional<VodPage<VodItem>> IptvCatalogRepository::vodPage(const SourceMetadata& source,const VodState& state,const std::string& type,const VodQuery& q) {
+    auto lease=db_.acquireTransactionLease();const auto current=vodState(source);
+    if(!current||!sameVod(*current,state)||state.generation.empty()||(type!="movie"&&type!="series"))return {};
+    return readVodPage<VodItem>(db_,source,state,type,q,{},0);
+}
+std::optional<VodPage<VodEpisode>> IptvCatalogRepository::vodEpisodes(const SourceMetadata& source,const VodState& state,const std::string& series,int season,const VodQuery& q) {
+    auto lease=db_.acquireTransactionLease();
+    if(!vodSeries(source,state,series))return {};
+    return readVodPage<VodEpisode>(db_,source,state,"episode",q,series,season);
+}
+std::optional<std::vector<int>> IptvCatalogRepository::vodSeasons(const SourceMetadata& source,const VodState& state,const std::string& series) {
+    auto lease=db_.acquireTransactionLease();if(!vodSeries(source,state,series))return {};
+    Statement s(db_,"SELECT DISTINCT season FROM iptv_vod_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND type='episode' AND series_id=?4 ORDER BY season");
+    if(!vodKey(s,source,state.generation)||!s.text(4,series))return {};
+    std::vector<int> result;int rc;while((rc=s.step())==SQLITE_ROW)result.push_back(static_cast<int>(s.integer(0)));
+    if(rc!=SQLITE_DONE)return {};
     return result;
 }
 } // namespace vdrsuite::iptv

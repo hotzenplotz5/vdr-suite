@@ -30,8 +30,8 @@ Maintainer-requested status legend: 🟢 implemented and real acceptance documen
 | IPTV.6k backend discovery, selection and explicit browser handoff | 🔵 | Delivered source-level IPTV UI and coordinated local DVB withdrawal/switch and Settings catalog export; authorized DVB helper, source-independent durable worker submission and Core-to-helper process bridge and authenticated DVB HTTP preview/publication routes implemented; Settings preview, explicit publication and SSE status implemented; daemon runtime and real target acceptance open. Parent backend integration remains partial. |
 | IPTV.6l recovery and native acceptance | 🟡 | Read-only exact native DVB/IPTV airing comparison, paired before/after observations and interrupted first DVB publication fixture implemented; real owner coordination, installed readback, timer/recording/playback and acceptance outstanding. |
 | IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope, optional native event identity and position-specific A/V sample check; real timer/searchtimer/recording/playback and capacity acceptance open. |
-| IPTV.8a VOD catalog | 🔵 | Source-level catalog model and Xtream/M3U projection with loopback tests; not persisted, routed or visible. Installed-provider acceptance open. See the IPTV.8a section. |
-| IPTV.8b VOD persistence and search | 🟡 | Limited Unicode case folding in catalog search implemented (🔵 for search scope); stable hierarchical persistence, refresh and backend wiring remain open; the two-table schema was approved by the maintainer on 30.12.2026. |
+| IPTV.8a VOD catalog | 🔵 | Source-level catalog model and Xtream/M3U projection with loopback tests; persistence and backend browse added by IPTV.8b. UI and installed-provider acceptance open. |
+| IPTV.8b VOD persistence and search | 🔵 | Approved two-table schema, source-scoped hierarchical persistence, last-good generations, existing refresh and backend browse/explicit episode expansion implemented. Focused tests PASS; full daemon, browser and installed provider acceptance open. |
 | IPTV.8–13 remaining VOD, downloads, archive, providers, client parity and final packaging | ⚪ | Dedicated remaining phases not closed; earlier package/client groundwork retained. |
 
 This status index supplements, not replaces, the detailed evidence below. Blue is not a claim of full production integration or CI success. No new gate or runtime change.
@@ -682,7 +682,7 @@ Implemented: `IptvSearchFold.h` folds ASCII, Latin-1, Latin Extended-A, Greek an
 
 Already durable without change: M3U VOD entries as flat `kind=vod` rows with search, groups, paging and last-good generations.
 
-Not implemented: persisting movies, series, seasons, episodes and their metadata. The existing tables have no columns for them; packing them into name, hint or classification fields is rejected. On 30.12.2026 the maintainer expressly approved the two proposed VOD tables and their associated indexes in the existing SQLite database. This approval does not authorize unrelated schema changes, new services, gates or permission rules.
+Implemented after explicit maintainer approval on 30.12.2026: persistent movies, series, seasons (derived from episodes), episodes and normalized metadata in the two approved tables and their associated indexes in the existing SQLite database. No unrelated schema changes, new services, gates or permissions.
 
 Approved design (two tables, no new service or database):
 
@@ -709,3 +709,11 @@ CREATE INDEX iptv_vod_episodes ON iptv_vod_entries
 - The existing source refresh operation and schedule drive it. No second scheduler.
 - Xtream episodes are loaded per series on demand, written into the active generation and carried into the next one for series that still exist.
 - No URL or credential column; stream locators stay in the existing private files.
+
+Delivery evidence (30.12.2026):
+
+- M3U file/URL derives VOD from the already acquired playlist; Xtream fetches its own VOD lists on the existing refresh owner. Xtream playlist-only input without a working player API retains the flat catalog and any last-good hierarchy.
+- Per-source VOD generations are independent of live catalog generations. Failed and cancelled publications leave last-good visible; stale revision/generation writes are rejected. Initialization removes incomplete staging rows. Persisted Xtream episodes carry forward only for matching series in the same revision. Provider numeric IDs are stable for unambiguous rows; nonnumeric M3U duplicates use a private-locator-derived opaque discriminator, so adding another title variant does not change an existing ID. Changing a nonnumeric URL path/host or ambiguous numeric provider IDs can change identity; no inferred cross-provider identity.
+- Existing authorized browse routes: library/inventory exposes `vodGeneration` and `vodCurrent`. Channels accepts that generation with `vod=movie|series|seasons|episode`, `seriesId` for seasons/episodes, `season` for episodes, bounded `limit`, `offset`, `search` and `group`. Only explicit `loadEpisodes=1` expands an Xtream series through the existing worker; normal browsing remains local. Stale fetches are fenced; failed episode fetch keeps the cached result with `episodeRefreshFailed`. Existing SSE catalog invalidation reused. No provider URLs, usernames/passwords or provider IDs in browse output.
+- Focused C++17 tests with warnings as errors: SQLite repository (including reconnect, interrupted staging, revision fence, source isolation and episode rollback/carry), M3U/Xtream configured-runtime loopback, M3U persistent catalog, VOD projection loopback, browse API, refresh operation lifecycle; unchanged add-on access policy (22 checks) and activation intent (28 checks) PASS.
+- No full daemon build or installation; actual HTTP integration, browser/client VOD UI, real provider acceptance, artwork/TMDB, shared playback and watch progress remain NOT_VERIFIED or not implemented. Next: existing artwork/metadata owner and VOD browser views, then existing playback/MediaSession and progress owners; no parallel services.

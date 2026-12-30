@@ -235,18 +235,43 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
         if(!latest||latest->revision!=current->revision||latest->activeGeneration!=current->activeGeneration)
             return {PersistentRefreshState::stale};
         accounts_.record(*current,info);
+        PersistentRefreshResult liveResult{PersistentRefreshState::acquisitionFailed};
         if(current->kind=="xtream-live") {
-            if(!info)return {PersistentRefreshState::acquisitionFailed};
-            const auto live=fetchXtreamLive(*input,*info,limits,cancellation);
-            if(!live)return {PersistentRefreshState::acquisitionFailed};
-            if(!allowed())return {PersistentRefreshState::stale};
-            return catalog_.publishLive(*current,*live,cancellation,mayPublish);
+            if(info) {
+                const auto live=fetchXtreamLive(*input,*info,limits,cancellation);
+                if(live&&allowed())liveResult=catalog_.publishLive(*current,*live,cancellation,mayPublish);
+            }
+        } else {
+            // Playlist-only providers can still publish when player_api.php is absent.
+            liveResult=catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);
         }
-        // Playlist-only providers can still publish when player_api.php is absent.
+        // A provider VOD failure cannot roll back a live result. Both use the
+        // same admitted worker and private export; no second scheduler.
+        if(info&&info->state==XtreamAccount::State::Active&&allowed())try {
+            const auto state=repository_.vodState(*current);
+            const auto vod=state?fetchXtreamVod(*input,current->sourceId,*info,limits,cancellation):std::nullopt;
+            if(vod&&allowed())liveResult.vodPublished=repository_.publishVod(*current,*state,*vod,true,allowed);
+        } catch(...) { /* Preserve independent live and last-good VOD results. */ }
+        return liveResult;
     }
-    if(current->kind=="m3u-url"||current->kind=="xtream")return catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);
+    if(current->kind=="m3u-url")return catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);
     std::istringstream stream(std::move(*input));
     return catalog_.refreshStream(*current,stream,limits,cancellation,mayPublish);
+}
+bool M3uSourceRuntime::refreshVodEpisodes(const SourceMetadata& source,const VodState& state,const std::string& series,
+    const M3uCancellationCheck& cancellation,const std::function<bool()>& mayPublish) {
+    const auto allowed=[&]{return !(cancellation&&cancellation())&&(!mayPublish||mayPublish());};
+    if(!allowed()||(source.kind!="xtream"&&source.kind!="xtream-live")||state.revision!=source.revision)return false;
+    const auto parent=repository_.vodSeries(source,state,series);
+    if(!parent||!parent->providerId)return false;
+    Fd dir(openDirectory(directory_));
+    if(!privateDirectory(dir.value))return false;
+    const auto input=readDefinition(dir.value,source,MaxFile);
+    if(!input||!allowed())return false;
+    const auto info=inspectXtream(*input,cancellation);
+    if(!info||!allowed())return false;
+    const auto episodes=fetchXtreamEpisodes(*input,source.sourceId,*info,parent->providerId,cancellation);
+    return episodes&&allowed()&&repository_.saveVodEpisodes(source,state,series,*episodes,allowed);
 }
 namespace {
 std::string hintKey(const std::string& hint) {  // FNV-1a; identity, not secrecy

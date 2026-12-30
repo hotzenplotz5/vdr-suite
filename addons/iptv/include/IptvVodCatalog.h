@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "../../../core/addons/include/IptvSearchFold.h"
+#include "../../../core/addons/include/IptvVodTypes.h"
 #include "M3uSourceCatalog.h"
 #include <algorithm>
 #include <cstdint>
@@ -17,22 +18,6 @@ namespace vdrsuite::iptv {
 struct VodTitle {
     std::string title, language, quality;
     int year = 0;
-};
-struct VodItem {
-    std::string id, title, category, language, quality, plot, container;
-    int year = 0;
-    int rating = -1; // tenths of 0..10, -1 unknown
-    std::uint64_t providerId = 0; // 0: none (M3U title identity)
-    std::int64_t sourceIndex = -1; // M3U entry of this exact snapshot
-};
-struct VodEpisode : VodItem {
-    std::string seriesId;
-    int season = 0, episode = 0;
-};
-struct VodCatalog {
-    std::vector<VodItem> movies, series;
-    std::vector<VodEpisode> episodes;
-    std::size_t skipped = 0; // unusable or unassignable rows
 };
 
 namespace vod_detail {
@@ -206,7 +191,7 @@ inline VodCatalog vodFromM3u(const std::string& sourceId, const M3uCatalog& inpu
         row.item.id = "vod_" + sourceId + '_' + row.identity;
         // Equal titles are never merged. The path (without query) separates
         // them; exact repeats of the same path are one entry.
-        if (uses[row.identity] > 1) row.item.id += '_' + key(row.locator);
+        if (!row.item.providerId || uses[row.identity] > 1) row.item.id += '_' + key(row.locator);
         if (!ids.insert(row.item.id).second) { ++out.skipped; continue; }
         if (row.episode) out.episodes.push_back(std::move(row.item));
         else out.movies.push_back(std::move(row.item));
@@ -215,15 +200,7 @@ inline VodCatalog vodFromM3u(const std::string& sourceId, const M3uCatalog& inpu
     return out;
 }
 
-struct VodQuery {
-    std::string search, category; // case-folded search; exact category
-    std::size_t offset = 0, limit = 50; // limit is capped at 100
-};
-template<class T> struct VodPage {
-    std::vector<T> items;
-    std::size_t total = 0;
-    std::optional<std::size_t> nextOffset;
-};
+
 namespace vod_detail {
 template<class T, class Keep, class Less>
 VodPage<T> page(const std::vector<T>& rows, const VodQuery& q, Keep keep, Less less) {

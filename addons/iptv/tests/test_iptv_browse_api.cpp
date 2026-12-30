@@ -171,6 +171,21 @@ int main() {
     q.backendId="b";assert(browseApi(q,true,&repo).statusCode==404);
     q.backendId="a";q.generation=std::string(32,'0');assert(browseApi(q,true,&repo).statusCode==409);
     assert(browseApi(q,true,nullptr).statusCode==503);
+    VodCatalog vod;VodItem item;item.id="vod_"+active.sourceId+"_m_p1";item.title="Über";item.providerId=1;vod.movies.push_back(item);
+    assert(repo.publishVod(active,*repo.vodState(active),vod));
+    auto state=repo.vodState(active);assert(state&&!state->generation.empty());
+    const auto vscope="?backendId=a&sourceId="+active.sourceId+"&generation="+state->generation;
+    const auto vquery=base+"channels"+vscope+"&vod=movie&search=%C3%BCber";
+    assert(parseBrowseRequest(vquery,q));
+    const auto vres=browseApi(q,true,&repo);assert(vres.statusCode==200&&vres.body.find(item.id)!=std::string::npos);
+    assert(browseApi(q,false,&repo).statusCode==404);
+    assert(!parseBrowseRequest(vquery+"&url=secret",q));
+    const auto series="vod_"+active.sourceId+"_s_p7";
+    const auto expand=base+"channels"+vscope+"&vod=seasons&seriesId="+series+"&loadEpisodes=1";
+    assert(parseBrowseRequest(expand,q)&&q.loadVodEpisodes&&q.vodSeries==series);
+    assert(!parseBrowseRequest(vquery+"&loadEpisodes=1",q));
+    assert(!parseBrowseRequest(expand+"&url=secret",q));
+    q.generation=std::string(32,'0');assert(browseApi(q,true,&repo).statusCode==409);
     std::cout<<"IPTV browse API: PASS\n";
     return 0;
 }
