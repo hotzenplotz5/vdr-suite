@@ -103,6 +103,10 @@ To switch either DVB backend, retain the original manifest and withdraw
 through its native owner first. Both publication commands use the same
 existing private checkpoint directory; an interrupted handoff blocks the
 other backend. See [section 25](EPGD-IMPORT-CONTRACT.md#25-coordinated-dvb-backend-withdrawal-and-switch-iptv6k).
+The worker-facing DVB preview/publish adapter reuses these paths and the
+existing private owner profile with a durable admin/generation check.
+See [section 27](EPGD-IMPORT-CONTRACT.md#27-authorized-dvb-worker-handoff-adapter-iptv6g6k).
+Direct browser upload and Core dispatch are not connected yet.
 No MLD owner adoption or epgd runtime import is claimed.
 
 For native EPG acceptance on either DVB or IPTV, compare a fresh

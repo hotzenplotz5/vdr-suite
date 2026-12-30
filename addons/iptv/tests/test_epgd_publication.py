@@ -704,6 +704,177 @@ class WebPublicationTest(unittest.TestCase):
         self.invoke('--publish',report['digest'],fetch=revoked,failure=True)
         self.assertEqual(self.fx.state(),original)
 
+class DvbWebPublicationTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.fx = Files(self.base)
+        self.db = self.base/'suite.db'
+        self.root = self.base/'secrets'/'iptv'
+        self.root.mkdir(mode=0o700,parents=True)
+        with sqlite3.connect(self.db) as db:
+            # No IPTV activation/source/catalog tables: DVB is independent.
+            db.executescript("""
+                CREATE TABLE security_actors AS SELECT 'admin' actor_id,'user' actor_type,1 active,'' revoked_at;
+                INSERT INTO security_actors VALUES('other','user',1,'');
+                CREATE TABLE security_actor_permission_grants AS SELECT 'admin' actor_id,'role.admin' permission,
+                    '*' backend_id,1 active,'' revoked_at;
+                INSERT INTO security_actor_permission_grants VALUES('other','role.admin','*',1,'');
+                CREATE TABLE backend_runtime_generations AS SELECT 'local' backend_id,2 generation;
+                CREATE TABLE backend_agents(backend_id TEXT,backend_generation INTEGER);
+            """)
+        self.native='C-1-2-3-4'
+        self.mapping,self.inventory,self.xmltv,self.owner=(self.base/n for n in
+            ('dvb.json','inventory.json','guide.xml','ext-map.conf'))
+        self.input_config('epgd')
+        self.inventory.write_text(json.dumps(dict(items=[dict(backendId='local',channelId=self.native)],
+            page=dict(limit=1,hasMore=False,nextCursor=None),
+            meta=dict(partial=False,sources=[dict(backendId='local',state='ok')]),
+            links=dict(self='/api/v1/channels?backendId=local&view=catalog',next=None))))
+        self.xmltv.write_bytes(guide())
+        self.owner.write_text(f'vdr:0:0 = {self.native}\n')
+        for path in (self.mapping,self.inventory,self.xmltv,self.owner):
+            path.chmod(0o600)
+        # Reuse an existing owner profile ID distinct from the DVB provider.
+        self.config=self.base/'.config/vdr-suite'/f'iptv-guide-{TWO}.env'
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(f'GUIDE_SCRIPT=/unused/helper.py\nSUITE_DB={self.db}\nBACKEND_ID=local\n'
+            f'EXTEPG_PORT=8080\nGUIDE_EXTRA_ARGS="--epgd-xml {self.fx.xml} --epgd-map {self.fx.map} '
+            f'--epgd-fragment {self.fx.fragment}"\n')
+        self.config.chmod(0o600)
+
+    def input_config(self, target):
+        self.mapping.write_text(json.dumps(extepg.dvb_manifest('local',ONE,target,
+            {self.native:'One.de'},0,{self.native:2})))
+
+    def invoke(self, approval=None, *, target='epgd', actor='admin', generation='2',
+               failure=False):
+        output=io.StringIO()
+        argv=['--database',str(self.db),'--backend','local','--web-actor',actor,
+              '--web-generation',generation,'--profile',TWO,'--mapping-file',str(self.mapping),
+              '--inventory',str(self.inventory),'--xmltv',str(self.xmltv)]
+        if target=='extepg':
+            argv.extend(['--extepg-map',str(self.owner)])
+        if approval is not None:
+            argv.extend(['--approval',approval])
+        with patch.dict(os.environ, HOME=str(self.base)), patch.object(sys,'stdout',output), \
+                patch.object(extepg,'send') as send:
+            if failure:
+                with self.assertRaises((ValueError,OSError)):
+                    extepg.dvb_web_main(argv,publish=approval is not None)
+                send.assert_not_called()
+                return
+            self.assertEqual(extepg.dvb_web_main(argv,publish=approval is not None),0)
+            for secret in ('One.de','News',str(self.base),'xmltv:'):
+                self.assertNotIn(secret,output.getvalue())
+            if target=='extepg' and approval is not None:
+                send.assert_called_once()
+                self.assertEqual(send.call_args.args[:2],(8080,'dvb-'+ONE))
+            else:
+                send.assert_not_called()
+            return json.loads(output.getvalue())
+
+    def test_worker_cli_redacts_preview_and_reports_pending(self):
+        cmd=[sys.executable,'-I','-B',str(ADDON/'extepg.py')]
+        inputs=['--database',str(self.db),'--backend','local','--web-actor','admin',
+                '--web-generation','2','--profile',TWO,'--mapping-file',str(self.mapping),
+                '--inventory',str(self.inventory),'--xmltv',str(self.xmltv)]
+        env=dict(os.environ, HOME=str(self.base))
+        result=subprocess.run(cmd+['--dvb-web-preview']+inputs,env=env,capture_output=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+        preview=json.loads(result.stdout)
+        self.assertEqual(preview['mapping'],'owner_pending')
+        self.assertNotIn(str(self.base).encode(),result.stdout)
+        self.assertNotIn(b'One.de',result.stdout)
+        result=subprocess.run(cmd+['--dvb-web-publish']+inputs+['--approval',preview['digest']],
+                              env=env,capture_output=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout),{'status':'pending'})
+
+    def test_epgd_preview_publish_restage_and_owner_pending(self):
+        original=self.fx.state()
+        report=self.invoke()
+        self.assertEqual(set(report),{'backend','source','target','mapped','mapping','digest','nativeImport'})
+        self.assertEqual((report['source'],report['mapping'],report['nativeImport']),
+                         (ONE,'owner_pending','not_verified'))
+        self.assertEqual(self.fx.state(),original)
+        self.assertFalse(list(self.root.iterdir()))
+        self.invoke(report['digest'],actor='other',failure=True)
+        self.invoke(report['digest'],generation='1',failure=True)
+        self.assertEqual(self.fx.state(),original)
+        # A fresh worker request stages identical bytes at new file paths.
+        for key in ('mapping','inventory','xmltv'):
+            old=getattr(self,key)
+            new=old.with_name('restaged-'+old.name)
+            old.rename(new)
+            setattr(self,key,new)
+        self.assertEqual(self.invoke(report['digest']),{'status':'pending'})
+        self.assertEqual(self.fx.map.read_bytes(),MANUAL)
+        self.assertEqual(self.fx.xml.read_bytes(),b'')
+        self.fx.apply()
+        report=self.invoke()
+        self.assertEqual(report['mapping'],'present_in_owner_file')
+        self.assertEqual(self.invoke(report['digest']),{'status':'sent'})
+        self.assertIn(b'News',self.fx.xml.read_bytes())
+        self.assertTrue((self.root/('dvb-'+ONE+'.guide-state')).exists())
+        self.input_config('extepg')
+        self.invoke(target='extepg',failure=True)
+
+    def test_ext_epg_authority_and_target_change_under_publication_lock(self):
+        self.input_config('extepg')
+        original=self.fx.state()
+        report=self.invoke(target='extepg')
+        self.assertEqual(report['mapping'],'unmapped_in_export')
+        self.assertEqual(self.fx.state(),original)
+        old=self.config.read_text()
+        self.config.write_text(old.replace('8080','8081'))
+        self.invoke(report['digest'],target='extepg',failure=True)
+        self.config.write_text(old)
+        self.xmltv.write_bytes(guide('Different'))
+        self.invoke(report['digest'],target='extepg',failure=True)
+        self.xmltv.write_bytes(guide())
+        # Revoke the grant after the initial preview/digest is checked,
+        # inside the same source lock immediately before mutation.
+        real=extepg.dvb_extepg_approval
+        def revoke(*args):
+            digest=real(*args)
+            with sqlite3.connect(self.db) as db:
+                db.execute("UPDATE security_actor_permission_grants SET active=0 WHERE actor_id='admin'")
+            return digest
+        with patch.object(extepg,'dvb_extepg_approval',revoke):
+            self.invoke(report['digest'],target='extepg',failure=True)
+        self.assertEqual(self.fx.state(),original)
+        self.assertFalse((self.root/('dvb-'+ONE+'.guide-state')).exists())
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE security_actor_permission_grants SET active=1 WHERE actor_id='admin'")
+        self.assertEqual(self.invoke(report['digest'],target='extepg'),{'status':'sent'})
+        self.assertEqual(self.fx.state(),original)
+
+    def test_epgd_revocation_inside_target_lock_and_private_inputs(self):
+        report=self.invoke()
+        original=self.fx.state()
+        real=extepg.EpgdPublication.publish
+        def revoked(publication,*args,**kwargs):
+            with sqlite3.connect(self.db) as db:
+                db.execute("UPDATE backend_runtime_generations SET generation=3")
+            return real(publication,*args,**kwargs)
+        with patch.object(extepg.EpgdPublication,'publish',revoked):
+            self.invoke(report['digest'],failure=True)
+        self.assertEqual(self.fx.state(),original)
+        self.assertFalse((self.root/('dvb-'+ONE+'.guide-state')).exists())
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE backend_runtime_generations SET generation=2")
+        self.inventory.chmod(0o644)
+        self.invoke(failure=True)
+        self.inventory.chmod(0o600)
+        foreign=json.loads(self.inventory.read_text())
+        foreign['items'][0]['backendId']='elsewhere'
+        self.inventory.write_text(json.dumps(foreign))
+        self.invoke(failure=True)
+        self.assertEqual(self.fx.state(),original)
+
+
 class CliTest(unittest.TestCase):
     def test_approval_schedule_switch_and_remove(self):
         with tempfile.TemporaryDirectory() as tmp:

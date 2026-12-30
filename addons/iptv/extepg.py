@@ -1380,7 +1380,7 @@ def dvb_extepg_approval(handoff, root, cfg, state):
         state], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def dvb_manifest_main(argv, export, publish=False):
+def dvb_manifest_main(argv, export, publish=False, *, web=None):
     parser = argparse.ArgumentParser(description='Portable DVB mapping and local native owner proposal')
     parser.add_argument('--inventory', required=True, type=Path)
     parser.add_argument('--xmltv', required=True, type=Path)
@@ -1416,6 +1416,8 @@ def dvb_manifest_main(argv, export, publish=False):
         result = manifest
     else:
         manifest = json.loads(owned_or_public_read(args.mapping_file, 1 << 20), object_pairs_hook=unique_dvb_object)
+        if web:
+            web.validate(manifest)
         owner = owned_or_public_read(args.epgd_map, 16 << 20) if args.epgd_map else None
         result = dvb_owner_proposal(manifest, inventory, data, owner)
         if args.extepg_map:
@@ -1429,7 +1431,8 @@ def dvb_manifest_main(argv, export, publish=False):
                 if publish:
                     with dvb_guide_lock(root, manifest):
                         path, state = dvb_publication_state(root, manifest, target)
-                        check(args.approval == dvb_extepg_approval(handoff, root, manifest, state))
+                        digest = dvb_extepg_approval(handoff, root, manifest, state)
+                        check(args.approval == (web.bind(digest) if web else digest))
                         check(handoff['publicationDigest'] is not None)
                         # Recheck source inputs before the first mutating request.
                         check(inventory == owned_or_public_read(args.inventory, 64 << 20)
@@ -1437,6 +1440,8 @@ def dvb_manifest_main(argv, export, publish=False):
                               and manifest == json.loads(owned_or_public_read(args.mapping_file, 1 << 20),
                                                         object_pairs_hook=unique_dvb_object)
                               and export_bytes == owned_or_public_read(args.extepg_map, 16 << 20))
+                        if web:
+                            web.validate(manifest)
                         marker = dvb_checkpoint(manifest, target, state)
                         save_state(path, marker)
                         # Source-level HTTP acceptance may be uncertain if the
@@ -1447,15 +1452,18 @@ def dvb_manifest_main(argv, export, publish=False):
                                   publication='accepted', mapping=handoff['mapping'],
                                   nativeImport='not_verified')
                 else:
-                    handoff['publicationDigest'] = dvb_extepg_approval(handoff, root, manifest, state)
+                    digest = dvb_extepg_approval(handoff, root, manifest, state)
+                    handoff['publicationDigest'] = web.bind(digest) if web else digest
             else:
                 handoff['publicationDigest'] = None
                 handoff['coordination'] = 'database_required'
+    if web:
+        return result
     print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     return 0
 
 
-def dvb_epgd_main(argv, action):
+def dvb_epgd_main(argv, action, *, web=None):
     parser = argparse.ArgumentParser(description='Explicit local DVB publication through the existing epgd owner')
     parser.add_argument('--database', type=Path, required=True,
                         help='Existing Suite database; reuse its private guide directory')
@@ -1481,6 +1489,8 @@ def dvb_epgd_main(argv, action):
     snapshots = [owned_or_public_read(path, limit) for path, limit in inputs]
     cfg = validated_dvb_manifest(json.loads(snapshots[0], object_pairs_hook=unique_dvb_object))
     check(cfg['target'] == 'epgd')
+    if web:
+        web.validate(cfg)
     backend, source = cfg['backend'], cfg['source']
     mapping, body = (dvb_validated_plan(cfg, snapshots[1], decode_guide(snapshots[2]))
                      if action != 'remove' else ({}, b''))
@@ -1515,7 +1525,7 @@ def dvb_epgd_main(argv, action):
         return dict(backend=backend, source=source, target='epgd', publication='proposal_only',
                     mapping='present_in_owner_file' if proposed['ready'] else 'owner_pending',
                     nativeImport='not_verified', fragment=publication.fragment,
-                    publicationDigest=digest), plan_digest
+                    publicationDigest=web.bind(digest) if web else digest), plan_digest
 
     if action == 'preview':
         result, _ = preview()  # No lock, output, checkpoint or owner mutation.
@@ -1564,6 +1574,8 @@ def dvb_epgd_main(argv, action):
                 def validate():
                     status()
                     check(snapshots == [owned_or_public_read(path, limit) for path, limit in inputs])
+                    if web:
+                        web.validate(cfg)
                 def before_write(registry):
                     save_state(path, marker_for(state, registry))
                 publication.publish(validate, expected_plan_digest=expected, before_write=before_write)
@@ -1572,6 +1584,8 @@ def dvb_epgd_main(argv, action):
                 result = dict(backend=backend, source=source, target='epgd',
                               publication='published' if publication.status=='sent' else 'owner_pending',
                               nativeImport='not_verified')
+    if web:
+        return result
     print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     return 0
 
@@ -1869,6 +1883,108 @@ def web_authority(db, args):
         UNION ALL SELECT backend_generation FROM backend_agents WHERE backend_id=?)""",
         (args.backend, args.backend)).fetchone()[0]
     check(generation == args.web_generation)
+
+
+
+class DvbWebScope:
+    """Trusted Core worker context; no browser filesystem or target authority."""
+    def __init__(self, args, manifest):
+        self.args = args
+        self.manifest = manifest
+        # A reusable existing owner profile, not an IPTV playlist identity.
+        # web_target resolves only the known private env filename and data.
+        args.source = args.profile or manifest['source']
+        check(re.fullmatch('[a-f0-9]{32}', args.source))
+        args.epgd_xml = args.epgd_map = args.epgd_fragment = args.epgd_foreign = None
+        web_target(args)
+        check(1 <= args.port <= 65535)
+        self.validate(manifest)
+
+    def validate(self, manifest):
+        args = self.args
+        check(manifest == self.manifest and manifest['backend'] == args.backend
+              and private(args.web_config_path, 16384) == args.web_config)
+        db = sqlite3.connect(args.database.as_uri() + '?mode=ro', uri=True)
+        try:
+            # A common DVB guide must not require IPTV activation or a
+            # synthetic IPTV source. Same durable admin and generation.
+            web_authority(db, args)
+        finally:
+            db.close()
+
+    def bind(self, digest):
+        if digest is None:
+            return None
+        args = self.args
+        return hashlib.sha256(json.dumps([
+            'dvb-web-v1', digest, args.backend, self.manifest['source'],
+            args.web_actor, args.web_generation, args.source,
+            hashlib.sha256(args.web_config).hexdigest()
+        ], separators=(',', ':')).encode()).hexdigest()
+
+
+def dvb_web_main(argv, publish=False):
+    """Bounded private inputs staged by Core; separate from browser API parsing."""
+    parser = argparse.ArgumentParser(description='DVB guide worker handoff')
+    parser.add_argument('--database', type=Path, required=True)
+    parser.add_argument('--backend', required=True)
+    parser.add_argument('--web-actor', required=True)
+    parser.add_argument('--web-generation', type=int, required=True)
+    parser.add_argument('--profile', help='Existing private guide owner profile ID')
+    parser.add_argument('--mapping-file', type=Path, required=True)
+    parser.add_argument('--inventory', type=Path, required=True,
+                        help='Fresh server-owned complete channel catalog, never browser supplied')
+    parser.add_argument('--xmltv', type=Path, required=True)
+    parser.add_argument('--extepg-map', type=Path)
+    if publish:
+        parser.add_argument('--approval', required=True)
+    args = parser.parse_args(argv)
+    args.database = args.database.resolve(strict=True)
+    check(args.web_generation > 0 and 0 < len(args.web_actor) <= 160)
+    if publish:
+        check(re.fullmatch('[a-f0-9]{64}', args.approval))
+    # Core creates private temporary inputs. Their paths never originate in
+    # a request. The catalog is generated by the existing snapshot owner.
+    # Check metadata here without rereading large uploaded files; the
+    # underlying publisher validates their bounded contents and snapshots.
+    for path, limit in ((args.inventory, 64 << 20), (args.xmltv, LIMIT),
+                        (args.extepg_map, 16 << 20)):
+        if path is not None:
+            info = path.lstat()
+            check(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                  and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= limit)
+    manifest = validated_dvb_manifest(json.loads(private(args.mapping_file, 1 << 20),
+                                                  object_pairs_hook=unique_dvb_object))
+    scope = DvbWebScope(args, manifest)
+    common = ['--database', str(args.database), '--mapping-file', str(args.mapping_file),
+              '--inventory', str(args.inventory), '--xmltv', str(args.xmltv)]
+    approval = ['--approval', args.approval] if publish else []
+    if manifest['target'] == 'extepg':
+        check(args.extepg_map is not None)
+        result = dvb_manifest_main(common + ['--extepg-map', str(args.extepg_map),
+            '--port', str(args.port)] + approval, False, publish=publish, web=scope)
+        evidence = result if publish else result['extepgHandoff']
+    else:
+        check(args.extepg_map is None)
+        check(all((args.epgd_xml, args.epgd_map, args.epgd_fragment)))
+        options = ['--epgd-xml', str(args.epgd_xml), '--epgd-map', str(args.epgd_map),
+                   '--epgd-fragment', str(args.epgd_fragment)]
+        if args.epgd_foreign:
+            options.extend(['--epgd-foreign', str(args.epgd_foreign)])
+        result = dvb_epgd_main(common + options + approval,
+                               'publish' if publish else 'preview', web=scope)
+        evidence = result
+    if publish:
+        # Only a confirmed owner handoff, never confirmed native EPG import.
+        response = dict(status='pending' if result['publication'] == 'owner_pending' else 'sent')
+    else:
+        scope.validate(manifest)
+        response = dict(backend=manifest['backend'], source=manifest['source'],
+                        target=manifest['target'], mapped=len(manifest['mapping']),
+                        mapping=evidence['mapping'], digest=evidence['publicationDigest'],
+                        nativeImport='not_verified')
+    print(json.dumps(response, separators=(',', ':')))
+    return 0
 
 
 def main():
@@ -2181,6 +2297,8 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1:2] in (['--dvb-web-preview'], ['--dvb-web-publish']):
+            sys.exit(dvb_web_main(sys.argv[2:], publish=sys.argv[1] == '--dvb-web-publish'))
         if sys.argv[1:2] == ['--native-readback']:
             sys.exit(native_readback_main(sys.argv[2:]))
         if sys.argv[1:2] == ['--discover-backends']:
@@ -2199,6 +2317,8 @@ if __name__ == '__main__':
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
+        if sys.argv[1:2] in (['--dvb-web-preview'], ['--dvb-web-publish']):
+            sys.exit('DVB-EPG-Übergabe nicht bestätigt. Vorgang und Owner-Konfiguration prüfen.')
         if sys.argv[1:2] == ['--native-readback']:
             sys.exit('EPG-Lesebestätigung unvollständig. XMLTV, Kanal-ID, Zeitpunkt und LSTE-Antwort prüfen.')
         if sys.argv[1:2] in (['--dvb-epgd-preview'], ['--dvb-epgd-publish'], ['--dvb-epgd-remove']):

@@ -1172,3 +1172,57 @@ persisted source checkpoint prevents an opposite-owner handoff, the
 preview is read-only, and only explicit reapproval completes publication.
 Existing IPTV and foreign inputs remain preserved. No new recovery
 mechanism or persistent fields.
+
+
+## 27. Authorized DVB worker handoff adapter (IPTV.6g/6k)
+
+The existing local DVB ExtEPG and epgd publishers now expose a bounded
+worker-facing `--dvb-web-preview` / `--dvb-web-publish` entry in the same
+Python helper. This is the first implementation slice of the maintainer's
+approved direct Settings API/worker integration, **not an exposed HTTP
+route**. No second EPG writer or operation journal is introduced.
+
+The adapter takes trusted Core-owned temporary mapping, XMLTV and complete
+catalog snapshots, plus a native ExtEPG export for that owner only.
+The future caller must produce the channel inventory from the existing
+backend-scoped snapshot owner on each preview/publish, not accept a
+browser-supplied catalog or path. The files are private staged regular
+files (0600); existing bounded reads and mapping/guide validation are
+reused. The original CLI inputs/approvals remain compatible. The future
+HTTP ingestion must bound uploads before allocating/staging data, keep
+them out of logs and durable operation payloads and clean up on every
+result. No such HTTP ingestion or upload is added by this adapter.
+
+For target configuration, the worker takes the existing opaque
+`iptv-guide-<id>.env` profile ID (default: the DVB provider ID). A
+previously configured profile for the same backend can be reused by DVB
+without inventing an IPTV source. Profile bytes are interpreted by the
+existing literal-only `web_target`; only the configured loopback port and
+epgd owner paths are used. No browser chooses a filesystem target or
+executable. The existing profile is not written, no new config format or
+rights are required. The actual configured owner still needs to exist.
+
+The adapter reuses the durable admin identity/grant and backend
+generation check (`web_authority`), independent of IPTV activation.
+The original DVB plan digest is bound to admin identity, backend
+generation, source, selected profile and exact profile bytes. The
+publisher checks authority again inside the existing source/target locks
+immediately before checkpoint/publication. A changed guide, target,
+owner map, configuration, actor or backend generation invalidates
+approval; pure preview remains read-only. Responses: scoped backend,
+source, target, mapped count, mapping evidence, opaque digest (or null)
+and `nativeImport=not_verified` for preview; `{"status":"sent"}` or
+`{"status":"pending"}` for successful handoff. No XMLTV, map rows,
+provider secrets or paths in the output.
+
+Focused fixtures use a database with **no IPTV source or activation
+tables**; test first epgd fragment/owner adoption, explicit publish from
+restaged identical private snapshots, ExtEPG handoff, profile or content
+change, foreign inventory, actor/permission and generation revocation
+within the publication lock and CLI result redaction. Source-level
+evidence only. The existing Core worker must still reserve a durable
+DVB-scoped operation without an IPTV SourceMetadata dependency, recheck
+local backend writability and current native inventory, and connect the
+authenticated admin/CSRF API and Settings preview/publish. C++ route,
+worker integration, live uploads and real native owner acceptance are
+NOT_VERIFIED; no productive deployment performed.
