@@ -43,8 +43,8 @@ assert(view.includes('media-import-existing-metadata') &&
 assert(view.includes('response.nativeInfoUpdated === true') &&
   view.includes('Native VDR-info noch nicht bestätigt.'),
   'the frontend claims native success only after the normal assignment reports write/readback');
-assert(view.includes('Das endgültige Ergebnis ist noch nicht durch einen frischen VDR-Aufnahmeabgleich bestätigt.') &&
-  view.includes('Keinen zweiten Import starten.') &&
+assert(view.includes('Der Import kann bereits fertig sein, die Aufnahme ist aber noch nicht bestätigt.') &&
+  view.includes('Nicht erneut importieren.') &&
   view.includes("state === 'outcome_unknown'"),
   'uncertain import presents possible subsequent Core VDR reconciliation without retrying the mutation');
 
@@ -1229,7 +1229,7 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(submits, noPreviewPost, 'an early click must not bypass diagnosis');
   await settle();
   assert.strictEqual(start.disabled, false);
-  assert.strictEqual(start.textContent, 'Diesen Film importieren',
+  assert.strictEqual(start.textContent, 'Film importieren',
     'single-file action must state its effect');
   const importPanel = findClass(mount, 'media-import-panel');
   const threePanes = findClass(importPanel, 'media-import-workspace');
@@ -1285,7 +1285,14 @@ function renderHevcHomeActivity() {}
     'one existing import action sits beside readiness; operation details stay collapsed');
   assert(findClass(mount, 'media-import-preview-facts'),
     'codec, source bytes and VDR target are rendered as actual preview facts');
+  const fileDetails = findClass(previewCard, 'media-import-preview-technical');
+  assert(fileDetails && fileDetails.tagName === 'DETAILS' && !fileDetails.open &&
+    findClass(fileDetails, 'media-import-preview-facts'),
+    'P1.4: technical file facts are available but collapsed by default');
   const artwork = findClass(mount, 'media-import-artwork');
+  assert(previewCard.children.indexOf(inlineActions) < previewCard.children.indexOf(artwork),
+    'P1.4: import action appears before artwork on desktop and mobile');
+  fileDetails.open = true;
   assert(artwork && artwork.children.length === 2,
     'poster and fanart have independent states in the actual detail DOM');
   assert(findClass(artwork, 'media-import-artwork-image').src ===
@@ -1296,6 +1303,8 @@ function renderHevcHomeActivity() {}
   previewArtworkMode = 'bad';
   await findClass(mount, 'media-import-preview-retry').listeners.click();
   await settle();
+  assert.strictEqual(findClass(mount, 'media-import-preview-technical').open, true,
+    'P1.4: same-film refresh does not close the opened details');
   assert.strictEqual(findClass(mount, 'media-import-artwork-image'), null,
     'invalid image type must fall back to neutral placeholders');
   previewArtworkMode = 'poster';
@@ -1314,6 +1323,8 @@ function renderHevcHomeActivity() {}
   select.value = SOURCE;
   select.listeners.change();
   await settle();
+  assert(!findClass(mount, 'media-import-preview-technical').open,
+    'P1.4: a new selection starts with collapsed details');
   assert(findClass(mount, 'media-import-artwork-image'),
     'new verified source inspection repopulates real artwork');
   const nfo = findClass(mount, 'media-import-local-metadata');
@@ -1353,7 +1364,7 @@ function renderHevcHomeActivity() {}
   assert(findClass(mount, 'media-import-decision-label').hidden,
     'compatible HEVC never requires the incompatible-codec decision menu');
   assert.strictEqual(findClass(mount, 'media-import-start').textContent,
-    'Diesen Film importieren', 'HEVC defaults to direct remux');
+    'Film importieren', 'HEVC defaults to direct remux');
   hevcToggle.checked = true;
   hevcToggle.listeners.change();
   assert.strictEqual(findClass(mount, 'media-import-start').textContent,
@@ -1368,7 +1379,7 @@ function renderHevcHomeActivity() {}
   hevcToggle.checked = false;
   hevcToggle.listeners.change();
   assert.strictEqual(findClass(mount, 'media-import-start').textContent,
-    'Diesen Film importieren', 'unchecking restores direct HEVC import');
+    'Film importieren', 'unchecking restores direct HEVC import');
   previewVideoCodec = 'h264';
   await findClass(mount, 'media-import-preview-retry').listeners.click();
   await settle();
@@ -1449,6 +1460,8 @@ function renderHevcHomeActivity() {}
   await start.listeners.click();
   await settle();
   assert.strictEqual(submits, 1);
+  assert(lastConfirmation.includes('Originaldatei automatisch entfernt werden'),
+    'P1.4: import confirmation discloses possible automatic source cleanup');
   const post = requests.find(x => x.options.method === 'POST');
   assert(post, 'user-style click must dispatch canonical v1 request');
   assert.strictEqual(post.path, '/api/v1/backends/backend-a/media-imports');
@@ -1465,7 +1478,7 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(findClass(mount, 'media-import-start').hidden, true,
     'the disabled pre-import button is hidden while the operation is active');
   assert(!findClass(mount, 'media-import-preview').textContent.includes(
-    'Nächster Schritt: „Diesen Film importieren“'),
+    'Nächster Schritt: „Film importieren“'),
     'the next-step text must not ask to start an already running import');
   assert(findClass(mount, 'media-import-import-description').textContent.includes(
     'Aufnahme wird verarbeitet'), 'the status uses ordinary language without backend jargon');
@@ -1667,6 +1680,9 @@ function renderHevcHomeActivity() {}
     'UI explicitly reports unavailable Agent/filename evidence instead of guessing');
   assert(findClass(mount, 'media-import-import-description').textContent.includes(
     'Betroffener Auftrag:'), 'unknown action is tied to the original film');
+  assert(!findClass(mount, 'media-import-import-description').textContent.includes(OP),
+    'P1.4: raw Operation ID stays in technical details');
+  assert.strictEqual(findClass(mount, 'media-import-refresh').textContent, 'Status prüfen');
   const unknownPosts = submits;
   await findClass(mount, 'media-import-reload').listeners.click();
   await settle();
@@ -1774,6 +1790,8 @@ function renderHevcHomeActivity() {}
     'old green success is hidden when a new import response is uncertain');
   assert(findClass(mount, 'media-import-operation-progress-bar').hidden,
     'lost admission response is not a running progress bar');
+  assert.strictEqual(findClass(mount, 'media-import-refresh').textContent, 'Status prüfen',
+    'P1.4: a lost response uses the same clear status action');
   const posts = requests.filter(x => x.options.method === 'POST');
   assert.notStrictEqual(posts[0].options.headers['Idempotency-Key'],
     posts[1].options.headers['Idempotency-Key']);
@@ -2153,6 +2171,8 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(batchOperations.length, 0,
     'duplicate marker does not use a second import queue');
   const mixedReviewConfirm = findClass(mount, 'media-import-batch-confirm');
+  assert.strictEqual(mixedReviewConfirm.textContent, '2 Filme importieren',
+    'P1.4: batch action states the actual number ready for import');
   const beforeMixedConfirm = confirmCalls;
   confirmLocal = false;
   await mixedReviewConfirm.listeners.click();
@@ -2338,7 +2358,7 @@ function renderHevcHomeActivity() {}
   pendingChoice.listeners.change();
   await findClass(mount, 'media-import-start').listeners.click();
   await settle();
-  assert(findClass(mount, 'status').textContent.includes('Core-Bestätigung noch ausstehend'));
+  assert(findClass(mount, 'status').textContent.includes('Bestätigung steht noch aus'));
   assert.strictEqual(findClass(mount, 'media-import-new').hidden, true);
   previewVideoCodec = 'h264';
 
@@ -2386,7 +2406,7 @@ function renderHevcHomeActivity() {}
   returnedSelect.listeners.change();
   await settle();
   assert.strictEqual(findClass(mount, 'media-import-start').textContent,
-    'Diesen Film importieren',
+    'Film importieren',
     're-encoded return goes through normal codec preview and explicit import');
   assert.strictEqual(submits, postsBeforeReturn, 'scanning never auto-imports');
   assert(findClass(mount, 'media-import-pc-return-hint').textContent.includes(
@@ -2436,6 +2456,9 @@ function renderHevcHomeActivity() {}
   assert(findClass(mount, 'status').textContent.includes(
     'Importierte Quelldatei erfolgreich entfernt'),
     'UI displays only a journal-backed cleanup result');
+  assert(findClass(mount, 'media-import-import-description').textContent.includes(
+    'Importierte Quelldatei erfolgreich entfernt'),
+    'P1.4: confirmed source cleanup is visible beside the import result');
   cleanupState = 'failed';
   await findClass(mount, 'media-import-refresh').listeners.click();
   await settle();
@@ -4550,7 +4573,7 @@ function renderHevcHomeActivity() {}
   cleanupState = '';
   const olderUnknown = {operationId: OP, backendId: 'backend-a',
     sourceId: SOURCE, state: 'outcome_unknown',
-    videoDecision: 'delete_duplicate',
+    videoDecision: 'delete_duplicate', agentOrigin: 'previous_agent',
     requestedAt: Math.floor(Date.now() / 1000) - 8 * 86400};
   recentImports = [olderUnknown];
   const oldPosts = submits;
@@ -4565,6 +4588,10 @@ function renderHevcHomeActivity() {}
     findClass(oldUnresolved, 'media-import-unresolved-technical-text').textContent.includes(OP) &&
     findClass(oldUnresolved, 'media-import-unresolved-summary').textContent.includes('Betroffen:'),
     'old uncertain deletion is legible and still queryable by its original ID');
+  assert(findClass(oldUnresolved, 'media-import-unresolved-technical-text').textContent.includes(
+    'früherer Backend-Agent') &&
+    !findClass(oldUnresolved, 'media-import-unresolved-summary').textContent.includes('Backend-Agent'),
+    'P1.4: previous-agent history is shown only in diagnostics');
   assert(!findClass(mount, 'media-import-operation').textContent.includes(OP),
     'an old unknown delete does not take over the active import panel');
   assert(!operationStream(OP),
@@ -4926,7 +4953,7 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(submits, beforeLostBatch + 1,
     'new browser reattaches without ANY replacement POST');
   assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
-    '2 Aufträge im Core angenommen') &&
+    '2 Filme zur Verarbeitung angenommen') &&
     findClass(mount, 'media-import-batch-summary').textContent.includes(
       '1 in Bearbeitung') &&
     findClass(mount, 'media-import-batch-summary').textContent.includes(
@@ -5150,11 +5177,13 @@ function renderHevcHomeActivity() {}
   state = 'outcome_unknown';
   cleanupState = '';
   recentImports = [{operationId: OP, backendId: 'backend-a',
-    sourceId: SOURCE, state: 'outcome_unknown', videoDecision: '',
+    sourceId: SOURCE, state: 'outcome_unknown', videoDecision: '', agentOrigin: 'previous_session',
     requestedAt: Math.floor(Date.now() / 1000)}];
   const beforeMldPosts = submits;
   await context.VdrSuiteMediaImport.activate('backend-a', mount);
   await settle();
+  assert(findClass(mount, 'media-import-unresolved-technical-text').textContent.includes(
+    'frühere Agent-Sitzung'), 'P1.4: prior-session provenance remains distinguishable');
   const mldRow = id => findClass(mount, 'media-import-selection').children.find(
     row => row.dataset.sourceId === id);
   const mldCheck = id => findClass(mldRow(id), 'media-import-episode-check');

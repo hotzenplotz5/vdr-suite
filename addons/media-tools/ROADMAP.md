@@ -9,7 +9,23 @@
 | P1.1 Import-Lock | Lock-Phasenfehler mit nonce-gebundenem Worker-Beleg enden `failed_verified` | SQLite-Delivery und Importer PASS (69 Prüfpunkte, aktiver Lock, beendeter Halter, Zugriffsfehler; kein POSIX-ACL-Test in dieser Umgebung) | NOT_VERIFIED |
 | P1.2 Alte Aufträge | Historie hängt an Akteur und Backend-ID; offene Aufträge tragen `agentOrigin`; keine Löschung | Daemon-Syntax und Public-Operation-Route (beide Herkunftswerte, fehlendes Feld bei Abschluss, fremder Akteur) PASS; reale Zuordnung offen | NOT_VERIFIED |
 | P1.3 Abstimmung | Gespeicherte Lock-Ergebnisse automatisch schließen; Ergebnisse desselben Agents nach Neustart nachliefern | Client und SQLite-Delivery mit simuliertem Generationswechsel PASS, kein echter Prozessneustart | NOT_VERIFIED |
-| P1.4 Importoberfläche | nicht begonnen, eigener Auftrag | – | – |
+| P1.4 Importoberfläche | Einzelimport vor Artwork, Sammelimport mit konkreter Anzahl, verständliche Status-/Fehlertexte, technische Datei- und Auftragsdetails eingeklappt; vorhandene bestätigte Quellenbereinigung sichtbar | `make test-addon-media-import-ui` PASS (6 Node-Tests und 3 Syntaxprüfungen, einschließlich Web-Komposition, SSE/GET, Lost-Response, Löschschutz und Agent-Herkunft) | NOT_VERIFIED |
+
+P1.4 (30.12., Basis `0de2a067`): Vorhandene Import-/Lösch- und Encoding-
+Entscheidungen, Core-Statusmaschine, SSE und idempotente Auftragsbestätigung
+bleiben unverändert. „Status prüfen“ gleicht auch eine fehlende Antwort ab,
+ohne einen zweiten Auftrag zu erzeugen. Keine erfundene Fortschrittsanzeige;
+Abschluss nur nach bestätigter Aufnahme, Originaldatei-Status separat aus
+vorhandener API-Evidenz. Importbestätigung weist auf mögliche automatische
+Quellenentfernung hin; historische Wiederholung bleibt ohne Quellenlöschung.
+Technische Details erhalten die exakte Operations-ID und gegebenenfalls
+die vom Core gemeldete frühere Agent-/Sitzungsherkunft. Reale Darstellung
+und Erstnutzer-Abnahme auf Mobilgerät/Desktop unter MLD und yaVDR offen.
+Zusätzlicher CI-Sammeltest `make test-ci-frontend` nicht vollständig grün:
+`test_authenticated_frontend_bootstrap.js` bricht mit
+`ReferenceError: disposeNativeGuideSettings is not defined` ab. Derselbe
+Einzeltest scheitert auf unverändertem `0de2a067`; nicht P1.4 zugeordnet.
+Keine Änderung an der Authentifizierungs-/Guide-Implementierung.
 
 Integrationsprüfung 30.12.: Bundle und Patch mit exakter Basis und identischem
 Patch-ID bestätigt. Add-on Access Policy, Activation Intent,

@@ -5305,6 +5305,19 @@ body.channel-sorter-dragging * {
   color: #94a3b8;
   overflow-wrap: anywhere;
 }
+.media-import-preview-technical {
+  min-width: 0;
+  padding: .5rem .65rem;
+  border: 1px solid rgba(100, 116, 139, .35);
+  border-radius: .55rem;
+}
+.media-import-preview-technical[hidden] { display: none; }
+.media-import-preview-technical summary {
+  cursor: pointer;
+  font-size: .85rem;
+  color: #cbd5e1;
+}
+.media-import-preview-technical[open] summary { margin-bottom: .5rem; }
 .media-import-preview-facts {
   display: grid;
   gap: .5rem;

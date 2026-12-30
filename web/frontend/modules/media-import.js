@@ -636,12 +636,12 @@
       decision === 'delete_duplicate';
     const labels = {
       accepted: 'Angenommen – Ausführung noch nicht bestätigt.',
-      queued: 'In Warteschlange des bestehenden Backend-Agenten.',
-      dispatching: marker ? 'Dateimarkierung wird vom Backend-Agenten ausgeführt.' :
-        'Lokaler Import wird vom Backend-Agenten verarbeitet.',
+      queued: 'Wartet auf den Start.',
+      dispatching: marker ? 'Dateiaktion läuft.' :
+        'Import läuft.',
       executed_unverified: marker
-        ? 'Dateimarkierung ausgeführt, Core-Bestätigung noch ausstehend.'
-        : 'Ausgeführt, VDR-Aufnahme noch nicht unabhängig bestätigt.',
+        ? 'Dateimarkierung ausgeführt – Bestätigung steht noch aus.'
+        : 'Datei verarbeitet – die Aufnahme wird noch überprüft.',
       succeeded: decision === 'delete_duplicate'
         ? 'Doppelte Quelldatei gelöscht – VDR-Aufnahme bleibt erhalten.'
         : decision === 'desktop'
@@ -656,21 +656,21 @@
       rejected: 'Abgelehnt.',
       conflict: 'Konflikt, keine bestätigte Ausführung.',
       failed_before_dispatch: 'Vor der Ausführung fehlgeschlagen.',
-      failed_verified: 'Fehlgeschlagen (verifiziert).',
+      failed_verified: 'Fehlgeschlagen (bestätigt).',
       cancelled: 'Abgebrochen.',
       outcome_unknown: 'Ergebnis ungewiss – nicht erneut als neuen Import starten.'
     };
     return Object.prototype.hasOwnProperty.call(labels, state)
-      ? labels[state] : 'Unbekannter Operationszustand – bitte prüfen.';
+      ? labels[state] : 'Status unbekannt – bitte Status prüfen.';
   }
 
   // Only Core-owned, journal-backed Operation results may assert cleanup.
   function cleanupLabel(status) {
     const labels = {
-      pending: 'Quellenbereinigung vom Backend-Agenten noch nicht bestätigt.',
+      pending: 'Ob die Originaldatei entfernt wurde, wird noch geprüft.',
       removed: 'Importierte Quelldatei erfolgreich entfernt.',
       already_absent: 'Importierte Quelldatei bereits nicht mehr vorhanden.',
-      not_performed: 'Quellenbereinigung nicht durchgeführt.',
+      not_performed: 'Die Originaldatei wurde nicht automatisch entfernt.',
       failed: 'Quellenbereinigung fehlgeschlagen; die VDR-Aufnahme bleibt bestätigt.',
       outcome_unknown: 'Quellenbereinigung nach Agent-Unterbrechung unbestätigt; Original prüfen, keine automatische Wiederholung.'
     };
@@ -1053,8 +1053,7 @@
       'Importprotokoll: ' + confirmed + ' bestätigt, ' + failed +
       ' ohne Erfolg, ' + open + ' offen (' + imports.length + ' Aufträge)'));
     view.recentResults.appendChild(element('p', 'media-import-recent-hint',
-      'Einzelaufträge aus dem Core, kein vollständiger Sammelimport-Beleg. ' +
-      'Nur geprüfte, aber nie gestartete Filme werden hier nicht erfasst.'));
+      'Zeigt die letzten gestarteten Einzelimporte, nicht nur geprüfte Filme.'));
     imports.forEach(function (item) {
       const source = view.allOrdinary.find(function (entry) {
         return entry.sourceId === item.sourceId;
@@ -1359,6 +1358,15 @@
       'Operation: ' + (attempt.operationId || 'Nicht bestätigt (HTTP-Antwort fehlt)'),
       'Core-Status: ' + (attempt.state || 'Nicht abgefragt')
     ];
+    const history = (view.recentImportRecords || []).find(function (item) {
+      return item.operationId === attempt.operationId;
+    });
+    if (history && !terminalState(attempt.state)) {
+      if (history.agentOrigin === 'previous_agent')
+        lines.push('Herkunft: früherer Backend-Agent (laut Auftragshistorie)');
+      else if (history.agentOrigin === 'previous_session')
+        lines.push('Herkunft: frühere Agent-Sitzung (laut Auftragshistorie)');
+    }
     if (attempt.lastStatusRead)
       lines.push('Letzte erfolgreiche Core-Abfrage: ' + attempt.lastStatusRead);
     if (attempt.lastStatusError)
@@ -1546,7 +1554,7 @@
       // this SAME Operation to succeeded. Keep the batch waiting and the
       // SSE subscription open. Do not import the next episode prematurely.
       if (terminalState(operation.state))
-        stopBatch(view, 'Operation ' + operation.state + '. Kein Folgeimport.');
+        stopBatch(view, operationLabel(operation.state, view.attempt && view.attempt.videoDecision) + ' Kein Folgeimport.');
       return;
     }
     if (batch.kind === 'delete') {
@@ -1814,8 +1822,8 @@
       pending: 'Zurückgestellt: Prüfung noch ausstehend',
       failed: 'Zurückgestellt: Prüfung fehlgeschlagen',
       running: 'Import läuft / Bestätigung ausstehend',
-      awaiting_confirmation: 'Core-Ergebnis ungewiss – Bestätigung abwarten',
-      admission_unknown: 'Auftragsannahme ungewiss – gleiche Kennung bestätigen',
+      awaiting_confirmation: 'Ergebnis ungewiss – Bestätigung abwarten',
+      admission_unknown: 'Antwort fehlt – Status prüfen',
       succeeded: 'VDR-Aufnahme unabhängig bestätigt',
       stopped: 'Import angehalten'
     };
@@ -1865,7 +1873,7 @@
       return row.state === 'awaiting_confirmation';
     }).length;
     const coreProgress = durable
-      ? view.batch.total + ' Aufträge im Core angenommen, ' +
+      ? view.batch.total + ' Filme zur Verarbeitung angenommen, ' +
         confirmed + ' bestätigt, ' + running + ' in Bearbeitung, ' +
         queued + ' wartend' +
         (uncertain ? ', ' + uncertain + ' Ergebnis ungewiss' : '') +
@@ -1879,6 +1887,8 @@
       ' Andere Filme bleiben unverändert. ' +
       'Zurückgestellte Filme lassen sich über „Einzeln prüfen“ neu untersuchen; ' +
       'PC/HandBrake und Überspringen erfordern weiterhin eine Einzelentscheidung.';
+    view.batchConfirmButton.textContent = ready === 1
+      ? '1 Film importieren' : ready + ' Filme importieren';
     view.batchConfirmButton.hidden = Boolean(view.batch) || !ready;
     view.batchConfirmButton.disabled = view.inspectingBatch ||
       Boolean(view.attempt) || Boolean(view.duplicateReviewPending) || !ready;
@@ -2187,6 +2197,7 @@
         !global.confirm(ids.length + ' technisch geeignete Filme nacheinander ' +
           'in VDR importieren? ' + deferred + ' bleiben zurückgestellt oder ' +
           'werden wegen einer Dublette übersprungen. ' +
+          'Die Originaldateien können nach bestätigter Aufnahme automatisch entfernt werden. ' +
           'Jeder Auftrag wird separat geprüft. Keine Videoumkodierung freigegeben.')) return;
     const batch = {kind: 'import', remaining: ids.slice(), total: ids.length, completed: 0,
       waiting: '', review: review, durable: true, id: makeBatchId(),
@@ -2981,19 +2992,20 @@
     const duration = Math.floor(elapsed / 60) + ':' +
       String(elapsed % 60).padStart(2, '0');
     const kind = attempt && attempt.videoDecision === 'delete_duplicate'
-      ? 'Löschen' : attempt && attempt.videoDecision === 'duplicate'
-        ? 'Dubletten-Markierung' : 'Import';
-    const phase = !attempt || attempt.pending ? 'Auftragsannahme'
+      ? 'Löschen' : attempt && !isRecordingImport(attempt)
+        ? 'Dateiaktion' : 'Import';
+    const phase = !attempt || attempt.pending ? 'Anfrage wird gesendet'
+      : !attempt.operationId ? 'Antwort fehlt'
       : state === 'accepted' || state === 'queued' ? 'Wartet auf Ausführung'
       : state === 'dispatching' ? 'Ausführung läuft'
       : state === 'executed_unverified' ? 'Bestätigung läuft'
       : state === 'succeeded' ? 'Bestätigt abgeschlossen'
-      : terminalState(state) ? 'Beendet: ' + state
+      : terminalState(state) ? operationLabel(state, attempt.videoDecision)
       : state === 'outcome_unknown' ? 'Ergebnis ungewiss' : 'Status wird geprüft';
     view.operationProgressText.textContent = kind + ' · ' +
       (attempt && attempt.sourceLabel ? attempt.sourceLabel + ' · ' : '') +
       phase + (uncertain
-        ? ' · Kein laufender Fortschritt bestätigt; vorhandenen Auftrag prüfen'
+        ? ' · Status prüfen, nicht erneut starten'
         : ' · Verstrichen: ' + duration +
           (completed ? '' : ' · Restzeit unbekannt'));
     if (!completed && !uncertain) scheduleElapsedTick(view);
@@ -3033,17 +3045,17 @@
       executed_unverified: noun + ' ausgeführt – Bestätigung läuft',
       succeeded: noun + ' abgeschlossen ✓',
       rejected: noun + ' abgelehnt',
-      conflict: noun + ' nicht ausgeführt',
+      conflict: noun + ' – Konflikt',
       failed_before_dispatch: noun + ' fehlgeschlagen',
       failed_verified: noun + ' fehlgeschlagen',
       cancelled: noun + ' abgebrochen',
       outcome_unknown: 'Ergebnis ungewiss – nicht erneut starten'
     };
     const descriptions = {
-      accepted: 'Der Server hat den Auftrag angenommen. Die Ausführung wird automatisch überwacht.',
+      accepted: 'Der Auftrag ist angenommen. Der Status aktualisiert sich automatisch.',
       queued: 'Der Import wartet auf den Start. Diese Anzeige aktualisiert sich automatisch.',
       dispatching: marker
-        ? 'Die Datei wird gerade markiert.'
+        ? 'Die Dateiaktion wird ausgeführt.'
         : 'Die Aufnahme wird verarbeitet. Diese Anzeige aktualisiert sich automatisch.',
       executed_unverified: marker
         ? 'Die Dateiaktion wurde ausgeführt. Die abschließende Bestätigung steht noch aus.'
@@ -3053,20 +3065,15 @@
         : marker ? 'Die Dateiaktion wurde bestätigt.'
         : 'Die Aufnahme ist im VDR vorhanden.',
       rejected: 'Der Auftrag wurde nicht angenommen.',
-      conflict: 'Der Auftrag konnte wegen eines Konflikts nicht ausgeführt werden.',
+      conflict: 'Ein Konflikt verhindert die Bestätigung der Ausführung.',
       failed_before_dispatch: 'Die Ausführung wurde nicht gestartet.',
-      failed_verified: marker ? 'Core hat den Fehlschlag bestätigt.' : 'Core hat den Fehlschlag bestätigt. Ein neuer Import ist nach erneuter Vorschau möglich.',
+      failed_verified: marker ? 'Der Fehlschlag ist bestätigt.' : 'Der Fehlschlag ist bestätigt. Ein neuer Import ist nach erneuter Vorschau möglich.',
       cancelled: 'Der Auftrag wurde abgebrochen.',
       outcome_unknown: attempt && attempt.videoDecision === 'delete_duplicate'
-        ? 'Die Quelldatei-Löschung wurde nicht bestätigt. Die Datei kann ' +
-          'bereits entfernt oder noch vorhanden sein. Kein erneuter Löschauftrag ' +
-          'für diese Quelle! Über „Diesen Vorgang prüfen“ nur den bestehenden ' +
-          'Auftrag lesen. Der genaue Dateisystemfehler steht bisher nur im Agent-Journal.'
-        : 'Das endgültige Ergebnis ist noch nicht durch einen frischen VDR-Aufnahmeabgleich bestätigt. ' +
-          'Der Import kann bereits abgeschlossen sein: Core kann denselben Auftrag ' +
-          'nach dem VDR-Readback auf erfolgreich setzen. Keinen zweiten Import starten. ' +
-          'Über „Vorgang prüfen“ den vorhandenen Auftrag beobachten; ' +
-          'technische Einzelheiten stehen unter „Technische Details“.'
+        ? 'Ob die Datei gelöscht wurde, ist nicht bestätigt. Nicht erneut löschen. ' +
+          'Mit „Status prüfen“ den bestehenden Auftrag abfragen.'
+        : 'Der Import kann bereits fertig sein, die Aufnahme ist aber noch nicht bestätigt. ' +
+          'Nicht erneut importieren. Mit „Status prüfen“ den bestehenden Auftrag abfragen.'
     };
     view.importFeedbackTitle.textContent = !attempt
       ? 'Aktion wird vorbereitet'
@@ -3077,9 +3084,9 @@
       ? 'Quelle und Berechtigung werden geprüft. Noch kein neuer Auftrag bestätigt.'
       : attempt.pending ? 'Die Anfrage wurde gesendet; eine Antwort steht noch aus.'
       : !attempt.operationId
-        ? 'Die Serverantwort fehlt. „Auftragsannahme bestätigen“ verwendet exakt ' +
-          'die ursprüngliche Kennung und Importdaten; kein zweiter Auftrag.'
-        : descriptions[state] || 'Der vorhandene Auftrag wird über „Vorgang prüfen“ abgefragt.';
+        ? 'Die Serverantwort fehlt. Mit „Status prüfen“ wird dieselbe Anfrage ' +
+          'abgeglichen. Es wird kein zweiter Import angelegt.'
+        : descriptions[state] || 'Mit „Status prüfen“ den vorhandenen Auftrag abfragen.';
     if (attempt && attempt.failureCode && importFailureLabel(attempt.failureCode))
       view.importFeedbackText.textContent +=
         ' Ursache: ' + importFailureLabel(attempt.failureCode);
@@ -3088,11 +3095,15 @@
     if (attempt && attempt.sourceLabel && !terminalState(state))
       view.importFeedbackText.textContent =
         '„' + attempt.sourceLabel + '“: ' + view.importFeedbackText.textContent;
+    if (attempt && state === 'succeeded' && isRecordingImport(attempt)) {
+      const cleanup = cleanupLabel(attempt.sourceCleanup);
+      if (cleanup) view.importFeedbackText.textContent += ' ' + cleanup;
+    }
     if (attempt && attempt.metadataFeedback)
       view.importFeedbackText.textContent += ' ' + attempt.metadataFeedback;
     if (attempt && state === 'outcome_unknown') {
-      const sourceLabel = attempt.sourceLabel ||
-        view.sourceTitles[attempt.sourceId] || attempt.sourceId;
+      const sourceLabel = readableImportLabel(attempt.sourceLabel) ||
+        readableImportLabel(view.sourceTitles[attempt.sourceId]) || 'Filmname nicht verfügbar';
       const action = attempt.videoDecision === 'duplicate'
         ? 'Dubletten-Markierung'
         : attempt.videoDecision === 'delete_duplicate'
@@ -3103,9 +3114,7 @@
             ? 'Dateimarkierung' : 'VDR-Import';
       view.importFeedbackText.textContent +=
         ' Betroffener Auftrag: ' + action + ' für „' + sourceLabel + '“' +
-        (attempt.operationId ? ' (' + attempt.operationId + ')' : '') +
-        '. Andere Episoden dürfen unabhängig davon lesend geprüft werden; ' +
-        'dieser unbestätigte Auftrag wird nicht erneut gestartet.';
+        '. Andere Filme können weiterhin angesehen und geprüft werden.';
     }
     updateOperationDiagnostics(view);
     view.importFeedback.className = 'media-import-import-feedback' +
@@ -3133,8 +3142,7 @@
         ? 'Import-Anfrage übermittelt, Serverantwort steht noch aus.'
         : 'Anfrage gesendet, Antwort nicht bestätigt.';
     view.refreshButton.hidden = false;
-    view.refreshButton.textContent = view.attempt.operationId
-      ? 'Vorgang prüfen' : 'Auftragsannahme bestätigen';
+    view.refreshButton.textContent = 'Status prüfen';
     view.refreshButton.disabled = Boolean(view.attempt.pending || view.admissionConfirming);
     view.newButton.hidden = Boolean(view.batch) || !terminalState(view.attempt.state);
     view.batchStopButton.hidden = !view.batch || Boolean(view.batch.durable);
@@ -3173,8 +3181,8 @@
     } else if (view.attempt.pending) {
       report(view, 'Import-Anfrage läuft. Bis zur Serverantwort keinen weiteren Import starten.');
     } else {
-      report(view, 'Auftragsannahme ungewiss. „Auftragsannahme bestätigen“ ' +
-        'verwendet ausschließlich dieselbe Kennung und dieselben Importdaten.', true);
+      report(view, 'Auftragsstatus ungewiss: Serverantwort fehlt. Mit „Status prüfen“ dieselbe Anfrage abgleichen. ' +
+        'Nicht erneut importieren.', true);
     }
   }
 
@@ -5162,6 +5170,10 @@
       card.dataset.onlineSourceId === sourceId;
     const resultScrollTop = preserveResultScroll ? previousResults.scrollTop : 0;
     const resultScrollLeft = preserveResultScroll ? previousResults.scrollLeft : 0;
+    const previousFacts = typeof card.querySelector === 'function'
+      ? card.querySelector('.media-import-preview-technical') : null;
+    const factsOpen = Boolean(previousFacts && previousFacts.open &&
+      card.dataset.onlineSourceId === sourceId);
     card.replaceChildren();
     card.dataset.onlineSourceId = sourceId;
     const label = source && source.label ||
@@ -5228,7 +5240,6 @@
         'Episodenbild für ' + title));
     artwork.appendChild(picture('fanart', fanart,
       localFanart ? 'Lokale Fanart für ' + title : 'TMDb-Fanart für ' + title));
-    card.appendChild(artwork);
     // A technical preview describes the state BEFORE import. Once the user
     // starts this source's operation the operation card owns the status.
     const operationForSource = Boolean(view.attempt &&
@@ -5288,8 +5299,12 @@
     card.appendChild(actions);
     card.appendChild(view.importFeedback);
     renderImportFeedback(view);
+    card.appendChild(artwork);
+    const previewTechnical = element('details', 'media-import-preview-technical');
+    previewTechnical.open = factsOpen;
+    previewTechnical.appendChild(element('summary', '', 'Datei- und Importdetails'));
     if (selected && source && source.folderKnown) {
-      card.appendChild(element('p', 'media-import-preview-path',
+      previewTechnical.appendChild(element('p', 'media-import-preview-path',
         'Quelle: ' + (source.folder ? source.folder.split('/').join(' › ') : 'Importwurzel')));
     }
     if (plan && plan.status !== 'unavailable') {
@@ -5313,8 +5328,9 @@
           ? hours + ' Std. ' + (minutes % 60) + ' Min.'
           : minutes + ' Min.');
       }
-      card.appendChild(facts);
+      previewTechnical.appendChild(facts);
     }
+    card.appendChild(previewTechnical);
     if (plan && ['ready', 'duplicate', 'insufficient'].includes(plan.status)) {
       const hasNfo = ['nfoOutline', 'nfoPlot', 'nfoYear', 'nfoGenre'].some(
         function (key) { return Boolean(plan[key]); });
@@ -5413,31 +5429,31 @@
         'VDR-info wird nach erfolgreicher Aktualisierung bestätigt.'));
     }
     const failure = previewFailureLabel(plan);
-    const note = !selected ? 'Ordner wählen und eine Episode anklicken.' :
-      !plan ? (view.previewStatus || 'Quelle wird vom Backend-Agent geprüft …') :
+    const note = !selected ? 'Ordner und Film auswählen.' :
+      !plan ? (view.previewStatus || 'Film wird geprüft …') :
       plan.status === 'duplicate'
         ? 'Eine VDR-Aufnahme ist bereits vorhanden. Über „Dublette aus ' +
           'Importquelle löschen“ lässt sich die verbleibende Quelldatei ' +
           'direkt entfernen; die vollständige passende VDR-Aufnahme wird ' +
           'vor dem Löschen erneut vom Backend bestätigt.'
       : plan.status === 'ready' && !plan.videoReencodeRequired
-        ? 'Ohne Video-Neukodierung übernehmen. Jetzt direkt importieren.'
+        ? 'Das Video kann ohne Neukodierung übernommen werden.'
       : plan.videoReencodeRequired
         ? 'Auf dem VDR umkodieren oder am PC mit HandBrake bzw. anderer Software bearbeiten. Der Browser kodiert nicht selbst.'
       : plan.status === 'insufficient'
         ? 'Für den lokalen Import fehlt Speicherplatz.'
         : failure || 'Die Quelle oder das Ziel konnte nicht vollständig geprüft werden. Technische Details anzeigen oder erneut prüfen.';
-    card.appendChild(element('p', 'media-import-preview-hint', note));
+    if (!operationActive)
+      card.appendChild(element('p', 'media-import-preview-hint', note));
     if (selected && confirmedImport(view, view.select.value)) {
       const history = confirmedImport(view, view.select.value);
       card.appendChild(element('p', 'media-import-confirmed-readback',
-        'Frühere VDR-Operation ' + history.operationId +
-        ' wurde in dieser Browsersitzung durch Core-Recording-Readback ' +
-        'bestätigt. Das ist KEIN Nachweis für den aktuell unter dieser ' +
-        'Quellen-ID liegenden Dateiinhalt. Die neue Vorschau prüft ihn ' +
-        'unabhängig. Ein bestätigtes Agent-Bereinigungsergebnis bezieht ' +
-        'sich auf die damalige Datei; ein neuer Scan zeigt den aktuellen Dateibestand.'));
+        'Ein früherer Import wurde bestätigt. Das ist KEIN Nachweis für den aktuell ' +
+        'vorhandenen Dateiinhalt. Die aktuelle Datei wird separat geprüft.'));
+      previewTechnical.appendChild(element('p', '',
+        'Frühere bestätigte Operation: ' + history.operationId));
     }
+    previewTechnical.hidden = previewTechnical.children.length === 1;
     const parked = selected ? parkedPcEncodeMatches(view, source) : [];
     if (parked.length) {
       const unique = Boolean(possiblePcReturn(view, source));
@@ -5574,7 +5590,7 @@
       : ready && optionalHevcEncode && view.localReencode.checked
         ? 'Nächster Schritt: H.264-Umkodierung dieses Films ausdrücklich bestätigen.'
       : ready && !needsEncode
-        ? 'Nächster Schritt: „Diesen Film importieren“ anklicken und bestätigen.'
+        ? 'Nächster Schritt: „Film importieren“ anklicken und bestätigen.'
         : plan.status === 'duplicate'
           ? 'Bestehende VDR-Aufnahme festgestellt. Zum Aufräumen explizit „Dublette aus Importquelle löschen“ wählen.'
         : ['target_not_writable', 'target_read_only', 'target_access_denied'].includes(plan.failureCode)
@@ -5599,7 +5615,7 @@
             : 'Bearbeitungsweg auswählen'
       : optionalHevcEncode && view.localReencode.checked
         ? 'Auf VDR nach H.264 umkodieren'
-      : ready ? 'Diesen Film importieren' : 'Import nicht möglich';
+      : ready ? 'Film importieren' : 'Import nicht möglich';
     if (view.batch || view.submitting ||
         (view.attempt && !canRetryImport(view, id))) {
       view.startButton.disabled = true;
@@ -5707,9 +5723,9 @@
             ? 'Diese markierte Datei ausdrücklich wieder freigeben? ' +
               'Es wird noch KEIN Import gestartet. Eine vorhandene Zieldatei wird niemals überschrieben.'
             : view.batch ? '' :
-              'Diesen Film importieren? ' + (view.sourceTitles[sourceId] || 'Auswahl') +
+              'Film importieren? ' + (view.sourceTitles[sourceId] || 'Auswahl') +
               '. Die Datei wird vom Backend erneut geprüft; eine lokale ' +
-              'Umkodierung ist nicht freigegeben.' +
+              'Umkodierung ist nicht freigegeben. Nach bestätigter Aufnahme kann die Originaldatei automatisch entfernt werden.' +
               (view.onlinePending && !view.onlineSelected
                 ? ' Der TMDb-Abgleich läuft noch: Bei sofortigem Import ' +
                   'werden nur lokale Metadaten übernommen.'
@@ -5995,7 +6011,7 @@
       'Hostname und IP-Adresse sind dafür nicht nötig.'));
     setupHint.appendChild(element('p', '',
       'Nach dem Speichern und Aktivieren: „Verzeichnis scannen“, Film auswählen, ' +
-      'technische Prüfung abwarten und „Diesen Film importieren“ bestätigen. ' +
+      'technische Prüfung abwarten und „Film importieren“ bestätigen. ' +
       'Importieren ist nicht dasselbe wie Abspielen.'));
     root.appendChild(heading);
     root.appendChild(guidance);
@@ -6239,10 +6255,8 @@
     label.className = 'media-import-select-label';
     episodes.appendChild(label);
     episodes.appendChild(element('p', 'media-import-multi-select-hint',
-      'Titel anklicken: Details und Einzelaktionen. Haken setzen: Importauswahl. ' +
-      'Bei Dubletten wählt der Haken die Quelldatei zum Löschen aus. ' +
-      'Filme werden automatisch technisch geprüft; die Importvorbereitung nutzt diese Ergebnisse. ' +
-      'Import und Löschen erst nach Bestätigung.'));
+      'Einen Film anklicken, um ihn zu importieren. Mehrere Filme mit Haken auswählen. ' +
+      'Bei Dubletten wählen die Haken die Quelldatei zum Löschen aus.'));
     episodes.appendChild(selectionRows);
     // Keep the existing batch controls next to their selection. On phones
     // the old footer below all panes was not visible while picking movies.
@@ -6267,7 +6281,7 @@
       setMobilePane(view, 'media');
     });
     detail.appendChild(mobileBack);
-    detail.appendChild(element('h4', '', 'Vorschau und Aktionen'));
+    detail.appendChild(element('h4', '', 'Film und Import'));
     detail.appendChild(previewCard);
     detail.appendChild(previewRetryButton);
     detail.appendChild(choiceLabel);
