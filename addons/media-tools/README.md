@@ -17,12 +17,12 @@
 
 ## Was Media Tools bietet
 
-- **Media Import:** Zugelassene Importquellen einschließlich Unterordnern durchsuchen, nach Filmen und Serien filtern, Folgen auswählen und erst nach ausdrücklicher Bestätigung importieren.
-- **Technische Vorschau:** Video-/Audioeigenschaften, lokale NFO-Informationen, Platzbedarf, Zielordner und Importfähigkeit aus dem tatsächlichen Backend anzeigen.
+- **Media Import:** Zugelassene Importquellen einschließlich Unterordnern durchsuchen. Film oder Folge anklicken und „Film importieren“ bestätigen; mehrere Filme mit Haken auswählen und gemeinsam vorbereiten. Nach bestätigter Aufnahme kann die Originaldatei automatisch entfernt werden; der tatsächlich bestätigte Status wird getrennt angezeigt.
+- **Technische Vorschau:** Importfähigkeit und Filminformationen direkt anzeigen; unter „Datei- und Importdetails“ stehen die technischen Dateidaten, unter „Technische Details“ die genauen Auftragsdiagnosen.
 - **VDR-gerechter Import:** Geeignete Quellen möglichst ohne Video-Umkodierung übernehmen; native Aufnahme, Index und VDR-/Core-Readback vor einer Erfolgsmeldung verifizieren.
 - **Serien, Episoden und Artwork:** Vorhandene lokale Metadaten und eine eindeutige automatische TMDb-Zuordnung nutzen; das Original muss für die Zuordnung nicht erneut importiert werden. Uneindeutige Treffer bleiben kenntlich.
 - **Stapelimport:** Eine bestätigte Auswahl dauerhaft im Core reservieren und serverseitig fortsetzen. Der Browser ist Beobachter, nicht Auftragstreiber. Aufträge lassen sich nach erneuter Anmeldung wiederfinden.
-- **Status statt Status-Polling:** Der laufende Import nutzt Core-Operationen und Ereignisse über SSE. Ein Reconnect liest den bestehenden Auftrag erneut, ohne ihn neu zu starten.
+- **Status statt Status-Polling:** Der laufende Import nutzt Core-Operationen und Ereignisse über SSE. Ein Reconnect liest den bestehenden Auftrag erneut, ohne ihn neu zu starten. Bei ungewissem Ergebnis nicht erneut importieren, sondern „Status prüfen“ wählen.
 - **Rectools-kompatible Markierungen:** `.skipped`, `.pc_encode` und `.duplicate` bleiben als bestehende Dateistatus verständlich sichtbar. Eine nachweislich bereits vorhandene VDR-Aufnahme kann als Dublette erkannt werden; keine neue Aufnahme allein durch einen Scan.
 - **Media Check und HEVC-Shrink:** Aufnahmen getrennt prüfen oder eine freigegebene Aufnahme optional verkleinern. Der vorhandene Shrink-Flow gehört zu den Aufnahmeaktionen, nicht zu einer zweiten Importengine.
 

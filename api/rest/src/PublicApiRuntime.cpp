@@ -10613,6 +10613,8 @@ bool PublicApiRuntime::tryHandleGet(
                     ",\"historicalRetry\":\"" + jsonEscape(item.historicalRetry) + "\"") +
                 (item.historicalRetryOf.empty() ? std::string{} :
                     ",\"historicalRetryOf\":\"" + jsonEscape(item.historicalRetryOf) + "\"") +
+                (item.agentOrigin.empty() ? std::string{} :
+                    ",\"agentOrigin\":\"" + jsonEscape(item.agentOrigin) + "\"") +
                 "}";
         }
         body += "],\"links\":{\"self\":\"" + jsonEscape(path) + "\"}}";

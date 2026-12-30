@@ -1184,6 +1184,9 @@ bool DaemonRuntime::initialize()
                 mutationOperationRepository_->listRecentForActorBackendActionFamily(
                     actor, backend, "media.import", 128U);
             if (!found.ok()) return output;
+            const auto live = backendAgentRepository_
+                ? backendAgentRepository_->findAgentForBackend(backend)
+                : std::nullopt;
             for (const auto& op : found.operations) {
                 const auto payload =
                     mutationOperationRepository_->findPayloadByOperationId(
@@ -1236,6 +1239,23 @@ bool DaemonRuntime::initialize()
                     if (!mediaImportOperationFence_->historicalRetrySelection(
                             actor, backend, sourceId, reference, now).empty())
                         item.historicalRetry = reference;
+                }
+                // Job history belongs to the backend id and survives a new
+                // Agent or host. Say so for unfinished jobs; delete nothing.
+                if ((op.state == vdrsuite::operations::MutationOperationState::outcomeUnknown ||
+                     op.state == vdrsuite::operations::MutationOperationState::dispatching) &&
+                    backendAgentCommandRepository_ && live) {
+                    const auto original =
+                        backendAgentCommandRepository_->findAssignmentForOperation(
+                            backend, op.operationId,
+                            vdrsuite::mediatools::kMediaImportCommandType);
+                    if (original) {
+                        if (original->agentId != live->agentId)
+                            item.agentOrigin = "previous_agent";
+                        else if (original->agentInstanceId != live->agentInstanceId ||
+                                 original->backendGeneration != live->backendGeneration)
+                            item.agentOrigin = "previous_session";
+                    }
                 }
                 // Recognize durable batches by exact closed-form operation
                 // idempotency keys; no second source of job truth.
@@ -2566,6 +2586,15 @@ bool DaemonRuntime::initialize()
                                             result.operation.sourceCleanup = "already_absent";
                                         else if (cleanupResult->resultCategory == "succeeded" &&
                                                  evidence == "media-tools-cleanup:not-performed")
+                                            result.operation.sourceCleanup = "not_performed";
+                                        // Historical result-only recovery: the durable
+                                        // not_started rejection means no cleanup ran.
+                                        else if (cleanupResult->resultCategory == "rejected" &&
+                                                 cleanupResult->dispatchState == "not_started" &&
+                                                 cleanupResult->verificationState == "outcome_unknown" &&
+                                                 cleanupResult->errorCategory == "fenced" &&
+                                                 cleanupResult->retryClassification == "none" &&
+                                                 evidence.empty())
                                             result.operation.sourceCleanup = "not_performed";
                                         else if (cleanupResult->resultCategory == "rejected" &&
                                                  evidence == "media-tools-cleanup:failed")

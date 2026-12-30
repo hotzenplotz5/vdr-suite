@@ -884,6 +884,52 @@ bool reconcileBackendAgentCommandState(
             return true;
         }
 
+        // A restarted Agent gets a new generation. Without this, a lost
+        // result or an abort during import keeps the single inbox occupied
+        // and pauses all command delivery. Same stable Agent only, original
+        // identity unchanged, report only: nothing is executed or cleaned up.
+        if ((mediaImportCommand || mediaImportReadback) &&
+            state.receiptAcknowledged && !state.resultAcknowledged &&
+            !state.stateExtensionPresent &&
+            state.assignment.backendId == context.backendId &&
+            state.assignment.agentId == context.agentId &&
+            state.assignment.backendGeneration < context.backendGeneration)
+        {
+            if (!state.resultPresent)
+            {
+                state.result.resultEvidence.clear();
+                if (state.dispatchState == "starting") {
+                    createResult(state, "starting", "outcome_unknown",
+                        "outcome_unknown", "executor_unknown", "reconcile_only",
+                        mediaImportCommand
+                            ? "Media import recovered after start; reconcile recording"
+                            : "Source cleanup interrupted; inspect source before retry");
+                    if (mediaImportReadback)
+                        state.result.resultEvidence = "media-tools-cleanup:failed";
+                } else if (state.dispatchState == "not_started") {
+                    createResult(state, "not_started", "outcome_unknown",
+                        "rejected", "fenced", "none",
+                        "Media import old-generation command not dispatched");
+                } else {
+                    reason = "local_command_generation_fenced";
+                    return false;
+                }
+                if (!persist(config.statePath, state, reason)) return false;
+            }
+            // A rejection claimed after "starting" stays quarantined.
+            if (state.result.resultCategory != "rejected" ||
+                state.result.dispatchState == "not_started")
+            {
+                if (!sendResult(config, context, transport, state, reason)) {
+                    // Keep delivery paused, but never stop heartbeats or scans.
+                    reason = "local_command_generation_fenced";
+                    return false;
+                }
+                reason = "historical_media_import_result_reconciled";
+                return true;
+            }
+        }
+
         reason = "local_command_generation_fenced";
         return false;
     }

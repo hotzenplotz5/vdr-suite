@@ -9,22 +9,23 @@
 - Source findings on `f3174243753543251953390a540e1a75d0274f18`:
   ETYPES retries failed pages at one-second cadence; the existing handshake
   recognizes plugin-missing 550 but background SVDRP provider commands did not
-  reuse it. Candidate: per-backend monotonic retry 5–120 s for failed pages
+  reuse it. Fix: per-backend monotonic retry 5–120 s for failed pages
   (no cursor advance; success resets); shared legacy provider missing-plugin
   backoff across ETYPES/META/RMETA/ARTW, without suppressing local-control
   preference, discovery or independent operations.
 - Shutdown: control-plane listener was closed/reassigned before accept-thread
   join; queued workers could start more plugin calls after stop, and default
   plugin destruction stopped the control plane only after dependent members.
-  Candidate: join before descriptor close, pair stop with wait mutexes,
+  Fix: join before descriptor close, pair stop with wait mutexes,
   reject queued work and stop control plane in plugin destructor while members
   remain alive. Active commands still finish; no forced thread cancellation.
-- Local evidence: ETYPES/META socket regressions PASS (400 suppressed provider requests, native UPDR independent, recovery on the same connection owner); five focused architecture/foundation checks PASS. Control-plane test compiled but runtime blocked by executor AF_UNIX/SOCK_SEQPACKET EPERM; daemon syntax check blocked by missing sqlite3.h, full plugin build unavailable (no vdr.pc). Hosted CI and real VDR still NOT_VERIFIED.
+- Integration 30.12.2026: maintainer approved P0 / [PR #583](https://github.com/hotzenplotz5/vdr-suite/pull/583) on top of current main `e4c13be6` (P1.1–P1.4 preserved). Product files of P0 match tested PR head `f94e1cb9`. Repeated focused SVDRP ETYPES/META/RMETA/ARTW and general transport tests PASS (400 suppressed provider reads, native UPDR independent, recovery); runtime wiring/architecture, daemon shutdown cancellation and EPG-cache translation-unit syntax PASS. P1 Media Tools frontend regression PASS. Standalone control-plane compiled locally but executor denies AF_UNIX/SOCK_SEQPACKET; the identical control-plane test actually passed in hosted [VDR-Suite CI #14367, fast-regression job](https://github.com/hotzenplotz5/vdr-suite/actions/runs/52624286533/job/162846340605). The [Experimental SuiteBridge package #2041](https://github.com/hotzenplotz5/vdr-suite/actions/runs/52624286478) passed, including VDR 2.8.4 plugin build and daemon/agent/package checks. Previous full CI and R2 CI failed in the pre-existing frontend test `disposeNativeGuideSettings is not defined`; same failure reproduced on unchanged main during P1.4. Final-head hosted CI and real MLD acceptance remain separate; no productive installation/restart or released-package claim.
 - **Open P0 / REAL-MLD NOT_VERIFIED:** exact journal and core backtrace, actual
   process/package provenance, timing/locks during EPG warmup versus ETYPES/META
   and RESTfulAPI, watchdog cause, shutdown and real retry rate after patch.
   Do not remove the watchdog or weaken real-event lifetime locks on suspicion.
-  No installation or main integration authorized for this candidate.
+  Use the main-based package built from the integrated source to perform the
+  real acceptance; package publication and exact installed SHA must be checked.
 
 ## Aktueller Arbeitsstand – 13.12.2026
 
@@ -32,7 +33,7 @@
 | --- | --- |
 | Playback quality | VAAPI.0 started on `work/playback-quality`; initial pinned inventory, further detailed source audit open. No runtime change. [Roadmap](planning/playback-quality.md). |
 | Core-Performance | PERF-FINAL.1 Fix 6 real gemessen (30 min); verbleibender Native-Binding-Stall im Futex-Wartezustand belegt. Fix 7 installiert und 30 min real gemessen (62 Stalls, 42 >1 s, max. 5365 ms); Gesamtperformance nicht akzeptiert. Fix 8 gebaut/installiert, Lifecycle-Konkurrenztest PASS; warme Home-Rails vollständig bei normalem Scrollen, schnelle Navigation und Agent-Handler weiter offen. Fix 9 quellseitig: Connect/Resume verwendet dieselbe vorhandene Heartbeat-Verbindung. |
-| MLD / Medienrechte | **Priorität: MLD-Import vollständig abschließen.** Tester meldet erfolgreiche Transcodierung, Veröffentlichung, native Wiedergabe und Sprungmarken; `outcome_unknown` und Abschlussabnahme offen. [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
+| MLD / Medienrechte | **Priorität: MLD-Import vollständig abschließen.** Tester meldet erfolgreichen MP4-Import und Löschen; P1.1–P1.3: nachgewiesene Lock-Fehler und historische Agent-Ergebnisse quellseitig korrigiert, fokussierte Importer-/Client-/Delivery-/API-Tests PASS. P1.4 Import-UX umgesetzt, fokussierte Web-/Import-Regression PASS. Reale MLD-/yaVDR-Abnahme (einschließlich Mobil-/Desktop-UX) und weitere ungewisse Ergebnisse offen. [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
 | Recording / Home | Bestandserhalt nach VDR-Neustart REAL-YAVDR PASS (09.12., 1.125 Aufnahmen); keine vollständige Performance-/Remote-Abnahme. [Nachweis](development/recording-inventory-metadata-recovery-20261209.md). |
 | Music | Initiale Quellintegration abgeschlossen (#569); weitere UI-/Playback-/Performance-Arbeiten und Paketierung in der [Music-Roadmap](../addons/music/ROADMAP.md). |
 | Image Gallery | Lokale Implementierung integriert (#567); Restabnahme statt erneuter Grundentwicklung. [Roadmap](../addons/image-gallery/ROADMAP.md). |

@@ -57,6 +57,8 @@ struct PublicMediaImportRecentItem
     int batchIndex = -1;
     std::string historicalRetry; // current eligible original operation + revision
     std::string historicalRetryOf; // durable ancestry on the new operation
+    // Unfinished jobs only: previous_agent or previous_session.
+    std::string agentOrigin;
 };
 
 struct PublicMediaImportRecentResult

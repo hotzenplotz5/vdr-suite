@@ -1,6 +1,48 @@
 # MT — Media Tools: Installation, Import und Aufnahmeaktionen
 
-**Stand 28.12.2026 – aktuelle Aufgaben, nicht Entwicklungstagebuch.** [Benutzeranleitung](README.md) · [Installation](README.install.md) · [Technische Nachweise](ROADMAP-HISTORY-202610-202611.md).
+**Stand 30.12.2026 – aktuelle Aufgaben, nicht Entwicklungstagebuch.** [Benutzeranleitung](README.md) · [Installation](README.install.md) · [Technische Nachweise](ROADMAP-HISTORY-202610-202611.md).
+
+## P1 – Importstabilität (30.12.2026, Basis f3174243)
+
+| Punkt | Implementierung | Automatische Tests | REAL-MLD / REAL-yaVDR |
+| --- | --- | --- | --- |
+| P1.1 Import-Lock | Lock-Phasenfehler mit nonce-gebundenem Worker-Beleg enden `failed_verified` | SQLite-Delivery und Importer PASS (69 Prüfpunkte, aktiver Lock, beendeter Halter, Zugriffsfehler; kein POSIX-ACL-Test in dieser Umgebung) | NOT_VERIFIED |
+| P1.2 Alte Aufträge | Historie hängt an Akteur und Backend-ID; offene Aufträge tragen `agentOrigin`; keine Löschung | Daemon-Syntax und Public-Operation-Route (beide Herkunftswerte, fehlendes Feld bei Abschluss, fremder Akteur) PASS; reale Zuordnung offen | NOT_VERIFIED |
+| P1.3 Abstimmung | Gespeicherte Lock-Ergebnisse automatisch schließen; Ergebnisse desselben Agents nach Neustart nachliefern | Client und SQLite-Delivery mit simuliertem Generationswechsel PASS, kein echter Prozessneustart | NOT_VERIFIED |
+| P1.4 Importoberfläche | Einzelimport vor Artwork, Sammelimport mit konkreter Anzahl, verständliche Status-/Fehlertexte, technische Datei- und Auftragsdetails eingeklappt; vorhandene bestätigte Quellenbereinigung sichtbar | `make test-addon-media-import-ui` PASS (6 Node-Tests und 3 Syntaxprüfungen, einschließlich Web-Komposition, SSE/GET, Lost-Response, Löschschutz und Agent-Herkunft) | NOT_VERIFIED |
+
+P1.4 (30.12., Basis `0de2a067`): Vorhandene Import-/Lösch- und Encoding-
+Entscheidungen, Core-Statusmaschine, SSE und idempotente Auftragsbestätigung
+bleiben unverändert. „Status prüfen“ gleicht auch eine fehlende Antwort ab,
+ohne einen zweiten Auftrag zu erzeugen. Keine erfundene Fortschrittsanzeige;
+Abschluss nur nach bestätigter Aufnahme, Originaldatei-Status separat aus
+vorhandener API-Evidenz. Importbestätigung weist auf mögliche automatische
+Quellenentfernung hin; historische Wiederholung bleibt ohne Quellenlöschung.
+Technische Details erhalten die exakte Operations-ID und gegebenenfalls
+die vom Core gemeldete frühere Agent-/Sitzungsherkunft. Reale Darstellung
+und Erstnutzer-Abnahme auf Mobilgerät/Desktop unter MLD und yaVDR offen.
+Zusätzlicher CI-Sammeltest `make test-ci-frontend` nicht vollständig grün:
+`test_authenticated_frontend_bootstrap.js` bricht mit
+`ReferenceError: disposeNativeGuideSettings is not defined` ab. Derselbe
+Einzeltest scheitert auf unverändertem `0de2a067`; nicht P1.4 zugeordnet.
+Keine Änderung an der Authentifizierungs-/Guide-Implementierung.
+
+Integrationsprüfung 30.12.: Bundle und Patch mit exakter Basis und identischem
+Patch-ID bestätigt. Add-on Access Policy, Activation Intent,
+Public-Operation-Resource, Phase-63 Client/Delivery, Importer-Build
+und Daemon-Syntaxcheck PASS. Keine Installation oder vollständiger
+Daemon-Neubau. Abgebrochene, nicht gestartete alte Cleanup-Nachricht wird
+als `not_performed` statt dauerhaft `pending` dargestellt; die Quelle
+bleibt erhalten. Herkunft der laufenden Aufträge wird auch bei
+Generationswechsel derselben Agent-Instanz dargestellt.
+
+Offen:
+
+- Ablehnung nach Ausführungsbeginn (`rejected`/`starting`) bleibt nach Agent-Neustart in Quarantäne; ein bestehender Test verlangt dies.
+- Lokale Befehlsreste einer anderen Agent- oder Backend-Identität sowie ohne bestätigte Empfangsquittung halten die Zustellung weiter an.
+- Nach nachträglich bestätigtem Import über einen Neustart erreicht die Cleanup-Meldung den neuen Agent nicht; die Quelle bleibt erhalten.
+- Eine für den Agent unlesbare Lock-Datei bleibt ein Zugriffsfehler; keine Rechteänderung oder Löschung.
+- Ob skippys Aufträge diese Ursachen haben, ist am Host nicht nachgewiesen.
 
 ## PERM – distributionsübergreifende Medienrechte (11.12.2026)
 

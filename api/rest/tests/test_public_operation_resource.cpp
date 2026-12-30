@@ -88,6 +88,14 @@ int main()
                 item.state = "dispatching";
                 item.videoDecision = "local";
                 item.requestedAt = 1720000000;
+                item.agentOrigin = "previous_session";
+                result.items.push_back(item);
+                item.operationId = "op_22345678901234567890123456789012";
+                item.agentOrigin = "previous_agent";
+                result.items.push_back(item);
+                item.operationId = "op_32345678901234567890123456789012";
+                item.state = "succeeded";
+                item.agentOrigin.clear();
                 result.items.push_back(item);
             }
             return result;
@@ -101,6 +109,12 @@ int main()
     assert(recent.body.find("\"videoDecision\":\"local\"") != std::string::npos);
     assert(recent.body.find("\"title\":\"Foundation") != std::string::npos);
     assert(recent.body.find("source_0123456789abcde") != std::string::npos);
+    assert(recent.body.find("\"agentOrigin\":\"previous_session\"") != std::string::npos);
+    assert(recent.body.find("\"agentOrigin\":\"previous_agent\"") != std::string::npos);
+    const auto completed = recent.body.find("op_32345678901234567890123456789012");
+    assert(completed != std::string::npos);
+    assert(recent.body.substr(completed, recent.body.find('}', completed) - completed)
+        .find("agentOrigin") == std::string::npos);
     ApiResponse foreignRecent;
     assert(runtime.tryHandleGet(
         "/api/v1/backends/default/media-imports", "foreign-actor",

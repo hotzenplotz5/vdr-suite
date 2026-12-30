@@ -391,8 +391,16 @@ bool MediaImportOperationFence::applyResult(
         result.retryClassification == "none" &&
         result.resultEvidence ==
             vdrsuite::mediatools::mediaImportMarkerEvidence(sourceId, choice);
+    // Lock contention or an inaccessible lock file never started the import.
+    // Permission errors also prevent the later archive scan, so waiting for it
+    // would leave the operation unresolved forever.
+    const bool notStarted = archiveFailure &&
+        vdrsuite::mediatools::mediaImportNotStartedDiagnostic(
+            result.boundedDiagnostics);
     if (markerVerified)
         target = State::executedUnverified;
+    else if (notStarted)
+        target = State::failedVerified;
     else if (result.resultCategory == "outcome_unknown" &&
         result.verificationState == "outcome_unknown" &&
         result.retryClassification == "reconcile_only" &&
@@ -457,11 +465,14 @@ bool MediaImportOperationFence::applyResult(
         }
         return denied(reason, "media_import_marker_transition_failed");
     }
-    if (op.state != State::dispatching)
+    // Replay of a result an older Core recorded as unresolved.
+    const bool replayedNotStarted = notStarted &&
+        op.state == State::outcomeUnknown && op.resultReference == reference;
+    if (op.state != State::dispatching && !replayedNotStarted)
         return denied(reason, "media_import_result_state_conflict");
 
     const auto applied = operations_.transition(
-        op.operationId, op.operationRevision, State::dispatching,
+        op.operationId, op.operationRevision, op.state,
         target, reference, now);
     if (applied.status ==
             vdrsuite::operations::MutationOperationRepositoryStatus::ok ||
@@ -880,11 +891,13 @@ std::size_t MediaImportOperationFence::reconcileUnpublishedImports(
     const std::vector<std::string>& provenTokens, std::int64_t observedAt) const
 {
     using State = vdrsuite::operations::MutationOperationState;
-    if (backendId.empty() || provenTokens.empty()) return 0;
+    if (backendId.empty()) return 0;
+    // Settle stored results which already confirm that nothing was started.
+    std::size_t closed = reconcileNotStartedImports(backendId, observedAt);
+    if (provenTokens.empty()) return closed;
     const auto pending = operations_.listByActionFamilyAndStates(
         "media.import", {State::outcomeUnknown}, 256);
-    if (!pending.ok()) return 0;
-    std::size_t closed = 0;
+    if (!pending.ok()) return closed;
     for (const auto& op : pending.operations) {
         if (op.backendId != backendId || observedAt <= op.updatedAt)
             continue;
@@ -896,6 +909,32 @@ std::size_t MediaImportOperationFence::reconcileUnpublishedImports(
         if (!operations_.transition(op.operationId, op.operationRevision,
                 State::outcomeUnknown, State::failedVerified,
                 op.resultReference, observedAt).ok())
+            continue;
+        ++closed;
+        if (operationChanged_) operationChanged_(op.backendId, op.operationId);
+    }
+    return closed;
+}
+
+std::size_t MediaImportOperationFence::reconcileNotStartedImports(
+    const std::string& backendId, std::int64_t now) const
+{
+    using State = vdrsuite::operations::MutationOperationState;
+    const auto pending = operations_.listByActionFamilyAndStates(
+        "media.import", {State::outcomeUnknown}, 256);
+    if (!pending.ok()) return 0;
+    std::size_t closed = 0;
+    for (const auto& op : pending.operations) {
+        if (op.backendId != backendId || now < op.updatedAt) continue;
+        const auto result = boundImportResult(op);
+        if (!result ||
+            !vdrsuite::mediatools::validMediaImportFailureEvidence(
+                result->resultEvidence) ||
+            !vdrsuite::mediatools::mediaImportNotStartedDiagnostic(
+                result->boundedDiagnostics) ||
+            !operations_.transition(op.operationId, op.operationRevision,
+                State::outcomeUnknown, State::failedVerified,
+                op.resultReference, now).ok())
             continue;
         ++closed;
         if (operationChanged_) operationChanged_(op.backendId, op.operationId);
