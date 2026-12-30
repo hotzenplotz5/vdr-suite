@@ -886,3 +886,62 @@ publication. The section 21 helper revalidates the manifest against an
 operator-supplied catalog and XMLTV file before preparing the native owner
 proposal. Native owner application, installed browser, EPG reload/import
 and VDR cache acceptance remain NOT_VERIFIED.
+
+
+## 23. Explicit DVB ExtEPG source import (IPTV.6g)
+
+The existing ExtEPG REST contract exposes XMLTV import, but not a mapping
+mutation or a mapping-export REST endpoint (see the pinned
+[REST documentation](https://github.com/hotzenplotz5/extepg-server/blob/b4b5ac6b5df53a9ab00c0e732ef01cd297f4b79d/docs/rest-api_en.md#xmltv)
+and [owner UI manual](https://github.com/hotzenplotz5/extepg-server/blob/b4b5ac6b5df53a9ab00c0e732ef01cd297f4b79d/docs/manual_en.md#channel-mapping)).
+Its XMLTV insert creates source channels so that the owner can select
+them in the existing web interface. Editing the backup channelmap file
+is not live mapping configuration; startup may overwrite the database's
+UI mappings. The Suite does neither, and does not infer a reload.
+
+For a saved manifest with target `extepg`, obtain a current catalog
+snapshot and the native ExtEPG UI's current channel mapping export.
+Preview the import using the existing helper:
+
+```sh
+python3 -I -B addons/iptv/extepg.py --dvb-owner-preview \
+  --mapping-file dvb-mapping.json --inventory catalog.json \
+  --xmltv guide.xml.gz --extepg-map channelmap.conf --port 8080
+```
+
+The optional `extepgHandoff` evidence distinguishes
+`unmapped_in_export`, `partial_in_export`, `complete_in_export` and
+`conflict`. For the manifest's exact source only, the parser compares
+native channel ID, external channel key and source position, including
+duplicate/extra rows. A conflicting row in the same source scope is
+not publishable: ExtEPG's source-level import deletes events not
+delivered by that source. Foreign source/EIT rows are not changed.
+Missing rows are permitted because first import makes the external
+channels available for mapping. Snapshot evidence is not proof of the
+owner's current database state or provider identity.
+
+Copy the returned `extepgHandoff.publicationDigest` after reviewing the
+source, port, mapping and XMLTV. Reuse the same input paths for the
+one-shot command (replace the placeholder with the actual digest):
+
+```sh
+python3 -I -B addons/iptv/extepg.py --dvb-extepg-publish \
+  --mapping-file dvb-mapping.json --inventory catalog.json \
+  --xmltv guide.xml.gz --extepg-map channelmap.conf --port 8080 \
+  --approval PREVIEW_SHA256
+```
+
+The helper independently revalidates the manifest, exact inventory,
+guide and owner export and compares a digest of those effective inputs
+and the loopback port. It reuses `send()` to POST the filtered XMLTV
+under `dvb-<source-id>`. A successful HTTP 2xx is reported as
+`publication=accepted`; nothing claims native import, merge, or VDR
+readback. On first import, choose the newly available source channels in
+the ExtEPG channel mapping editor, using the proposed rows/positions,
+then export the map once more and check the new snapshot. For a failed
+or interrupted import, inspect the owner and explicitly preview again;
+no automatic recovery or signal is sent. The existing IPTV publication
+path and epgd owner are untouched; this slice does not switch backends,
+schedule refreshes, create a new persisted runtime state or change any
+rights. DVB epgd publication and actual native map/EPG acceptance remain
+open, including real yaVDR ExtEPG and MLD.

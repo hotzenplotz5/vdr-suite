@@ -298,6 +298,125 @@ class GuideTest(unittest.TestCase):
             self.assertNotEqual(run(export+['--publish','approval']).returncode,0)
             self.assertEqual(owner.read_bytes(),before[owner.name])
 
+    def test_dvb_extepg_loopback_import(self):
+        requests = []
+        response = [200]
+
+        class Owner(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                requests.append((self.path, self.headers['Content-Type'],
+                                 self.rfile.read(int(self.headers['Content-Length']))))
+                self.send_response(response[0])
+                self.end_headers()
+
+        sat, cable = 'S19.2E-1-2-3-4', 'C-1-2-3'
+        mapping = {sat:'One.de@HD', cable:'One.de@HD'}
+        manifest = extepg.dvb_manifest('local',SOURCE,'extepg',mapping,60,{sat:2,cable:1})
+        src = 'dvb-'+SOURCE
+        foreign = (f'// owner export\nvdr:0:0 = {sat}\nweb.magentatv.de:123:1 = {sat}\n'
+                   f'xmltv:Other:4 = {cable}\niptv-{SOURCE}:Other:1 = {ID}\n').encode()
+        with tempfile.TemporaryDirectory() as tmp, http.server.HTTPServer(('127.0.0.1',0),Owner) as server:
+            worker = threading.Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+            self.addCleanup(worker.join,2)
+            try:
+                root = Path(tmp)
+                inventory, xml, saved, owner = (root/name for name in
+                    ('catalog.json','guide.xml.gz','mapping.json','channelmap.conf'))
+                inventory.write_text(json.dumps(dict(
+                    items=[dict(backendId='local',channelId=n) for n in mapping],
+                    page=dict(limit=len(mapping),hasMore=False,nextCursor=None),
+                    meta=dict(partial=False,sources=[dict(backendId='local',state='ok')]),
+                    links=dict(self='/api/v1/channels?backendId=local&view=catalog',next=None))))
+                original_inventory = inventory.read_bytes()
+                guide = GUIDE.replace(b'One.de',b'One.de@HD')
+                xml.write_bytes(gzip.compress(guide))
+                saved.write_text(json.dumps(manifest))
+                owner.write_bytes(foreign)
+                cli = [sys.executable,'-I','-B',str(Path(extepg.__file__))]
+                common = ['--mapping-file',str(saved),'--inventory',str(inventory),'--xmltv',str(xml),
+                          '--extepg-map',str(owner),'--port',str(server.server_port)]
+                def run(action, extra=()):
+                    return subprocess.run(cli+[action]+common+list(extra),capture_output=True,timeout=10)
+                def preview():
+                    result=run('--dvb-owner-preview')
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    return json.loads(result.stdout)
+                def publish(digest, extra=()):
+                    return run('--dvb-extepg-publish',['--approval',digest,*extra])
+                before={p.name:p.read_bytes() for p in root.iterdir()}
+                proposal=preview()
+                self.assertEqual(proposal['publication'],'proposal_only')
+                handoff=proposal['extepgHandoff']
+                self.assertEqual(handoff['mapping'],'unmapped_in_export')
+                self.assertEqual((handoff['matched'],handoff['total']),(0,2))
+                self.assertFalse(requests)
+                digest=handoff['publicationDigest']
+                self.assertNotEqual(publish('0'*64).returncode,0)
+                self.assertNotEqual(publish(digest,['--port','1']).returncode,0)
+                self.assertFalse(requests)
+                result=publish(digest)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(json.loads(result.stdout),dict(backend='local',target='extepg',source=src,
+                    publication='accepted',mapping='unmapped_in_export',nativeImport='not_verified'))
+                self.assertEqual(requests,[('/extepg/insertxmltvepg?src='+src,
+                    'application/xml; charset=utf-8',proposal['xmltv'].encode())])
+                self.assertNotIn(b'Other',requests[0][2])
+                self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
+                # The native owner may now map the source's channels via
+                # its own UI. A new export verifies only that snapshot.
+                row1=f'{src}:One.de@HD:2 = {sat}\n'.encode()
+                row2=f'{src}:One.de@HD:1 = {cable}\n'.encode()
+                owner.write_bytes(foreign+row1)
+                partial=preview()['extepgHandoff']
+                self.assertEqual(partial['mapping'],'partial_in_export')
+                self.assertNotEqual(partial['publicationDigest'],digest)
+                self.assertNotEqual(publish(digest).returncode,0)
+                owner.write_bytes(foreign+row1+row2)
+                complete=preview()['extepgHandoff']
+                self.assertEqual(complete['mapping'],'complete_in_export')
+                self.assertEqual(complete['matched'],2)
+                self.assertEqual(len(requests),1)
+                # Source-specific unexpected rows would risk replacing data
+                # used by another mapping. Duplicate rows are also conflicts.
+                for extra in (row1,f'{src}:Other:2 = {sat}\n'.encode(),
+                              f'{src}:One.de@HD:2 = C-9-9-9\n'.encode()):
+                    owner.write_bytes(foreign+row1+row2+extra)
+                    evidence=preview()['extepgHandoff']
+                    self.assertEqual(evidence['mapping'],'conflict')
+                    self.assertIsNone(evidence['publicationDigest'])
+                    self.assertNotEqual(publish(complete['publicationDigest']).returncode,0)
+                    self.assertEqual(len(requests),1)
+                owner.write_bytes(foreign+row1+row2)
+                # Digest binds guide, manifest, current inventory and port.
+                for path, changed in ((xml,gzip.compress(guide.replace(b'News',b'New News'))),
+                        (saved,json.dumps(dict(manifest,minutes=30)).encode()),
+                        (inventory,original_inventory+b'\n')):
+                    original=path.read_bytes()
+                    path.write_bytes(changed)
+                    self.assertNotEqual(publish(complete['publicationDigest']).returncode,0)
+                    path.write_bytes(original)
+                saved.write_text(json.dumps(dict(manifest,target='epgd')))
+                self.assertNotEqual(publish(complete['publicationDigest']).returncode,0)
+                saved.write_text(json.dumps(manifest))
+                self.assertEqual(len(requests),1)
+                # Failure does not claim successful acceptance, and no
+                # automatic retry takes place or changes native files.
+                response[0]=500
+                result=publish(complete['publicationDigest'])
+                self.assertNotEqual(result.returncode,0)
+                self.assertFalse(result.stdout)
+                self.assertEqual(len(requests),2)
+                self.assertEqual(owner.read_bytes(),foreign+row1+row2)
+                response[0]=200
+                self.assertEqual(publish(complete['publicationDigest']).returncode,0)
+                self.assertEqual(len(requests),3)
+            finally:
+                server.shutdown()
+
     def test_local_gzip_bounds(self):
         self.assertEqual(extepg.decode_guide(gzip.compress(GUIDE)), GUIDE)
         self.assertEqual(extepg.decode_guide(GUIDE), GUIDE)

@@ -82,6 +82,13 @@ owner-specific priorities and revalidation on save. See
 [section 22](EPGD-IMPORT-CONTRACT.md#22-dvb-mapping-list-in-settings-iptv6g).
 This is not a native EPG import.
 
+For ExtEPG, include a current native mapping export (`--extepg-map`)
+in the owner preview and explicitly use the returned digest with
+`--dvb-extepg-publish`. This uses the existing loopback XMLTV endpoint
+for the isolated DVB source, not a second map writer. Configure mapping
+in ExtEPG's native UI; HTTP acceptance is not native VDR readback. See
+[section 23](EPGD-IMPORT-CONTRACT.md#23-explicit-dvb-extepg-source-import-iptv6g).
+
 ### Scoped XMLTV mapping preview
 
 The optional IPTV runtime stages the existing guide helper under

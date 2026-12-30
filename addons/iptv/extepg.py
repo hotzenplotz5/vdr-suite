@@ -1122,7 +1122,54 @@ def dvb_owner_proposal(manifest, inventory, data, owner_map=None):
                     cfg, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
 
 
-def dvb_manifest_main(argv, export):
+def dvb_extepg_handoff(proposal, inventory, owner_export, port):
+    """Bind the existing ExtEPG XMLTV import to a reviewed owner export.
+
+    The export is evidence of mapping intent, not live server state. ExtEPG
+    needs the first XMLTV import before its channels can be selected in the
+    native mapping UI. Missing rows are therefore not a publication conflict.
+    An existing different mapping for this source is a conflict: insert_xml
+    replaces the source's not-delivered events/channels.
+    """
+    check(proposal['target'] == 'extepg' and 1 <= port <= 65535)
+    source = proposal['source']
+    check(b'\0' not in owner_export)
+    def rows(data):
+        result = []
+        for raw in data.decode('utf-8-sig').splitlines():
+            line = raw.split('//', 1)[0].strip()
+            if not line:
+                continue
+            check(line.count('=') == 1)
+            left, right = (part.strip() for part in line.split('='))
+            name, sep, remainder = left.partition(':')
+            key, colon, order = remainder.rpartition(':')
+            check(sep and colon and name.strip() and key.strip() and
+                  re.fullmatch(r'[0-9]+', order.strip()))
+            natives = [native.strip() for native in right.split(',')]
+            check(all(re.fullmatch(r'[A-Za-z][A-Za-z0-9.]*(-[0-9]+){3,4}', native)
+                      for native in natives))
+            # Other owner's source rows may use orders beyond 2 and
+            # arbitrary external IDs. Never interpret or change those.
+            if name.strip() == source:
+                result.extend((native, key.strip(), int(order)) for native in natives)
+        return Counter(result)
+    expected = rows(proposal['fragment'].encode('utf-8'))
+    actual = rows(owner_export)
+    matched = sum((expected & actual).values())
+    conflict = bool(actual - expected)
+    state = ('conflict' if conflict else 'complete_in_export' if actual == expected
+             else 'partial_in_export' if matched else 'unmapped_in_export')
+    fingerprint = hashlib.sha256(json.dumps([
+        'dvb-extepg-v1', port, proposal['manifestSha256'], proposal['xmlSha256'],
+        proposal['fragment'], hashlib.sha256(inventory).hexdigest(),
+        hashlib.sha256(owner_export).hexdigest()
+    ], ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
+    return dict(port=port, mapping=state, matched=matched, total=sum(expected.values()),
+                owner='exported_snapshot', publicationDigest=None if conflict else fingerprint)
+
+
+def dvb_manifest_main(argv, export, publish=False):
     parser = argparse.ArgumentParser(description='Portable DVB mapping and local native owner proposal')
     parser.add_argument('--inventory', required=True, type=Path)
     parser.add_argument('--xmltv', required=True, type=Path)
@@ -1135,8 +1182,16 @@ def dvb_manifest_main(argv, export):
         parser.add_argument('--minutes', type=int, default=0)
     else:
         parser.add_argument('--mapping-file', required=True, type=Path)
-        parser.add_argument('--epgd-map', type=Path)
+        maps = parser.add_mutually_exclusive_group()
+        maps.add_argument('--epgd-map', type=Path)
+        maps.add_argument('--extepg-map', type=Path,
+                          help='Current channelmap export from the ExtEPG web interface')
+        parser.add_argument('--port', type=int, default=8080, help='ExtEPG loopback port')
+        if publish:
+            parser.add_argument('--approval', required=True, metavar='PREVIEW_SHA256')
     args = parser.parse_args(argv)
+    if publish and not args.extepg_map:
+        parser.error('--extepg-map is required for the explicit ExtEPG import')
     inventory = owned_or_public_read(args.inventory, 64 << 20)
     data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
     def unique_object(pairs):
@@ -1155,6 +1210,20 @@ def dvb_manifest_main(argv, export):
         manifest = json.loads(owned_or_public_read(args.mapping_file, 1 << 20), object_pairs_hook=unique_object)
         owner = owned_or_public_read(args.epgd_map, 16 << 20) if args.epgd_map else None
         result = dvb_owner_proposal(manifest, inventory, data, owner)
+        if args.extepg_map:
+            export_bytes = owned_or_public_read(args.extepg_map, 16 << 20)
+            handoff = dvb_extepg_handoff(result, inventory, export_bytes, args.port)
+            result['extepgHandoff'] = handoff
+        if publish:
+            check(args.extepg_map and handoff['publicationDigest'] and
+                  args.approval == handoff['publicationDigest'])
+            # A separate, explicitly approved one-shot import. The existing
+            # ExtEPG source namespace and HTTP owner handle all DB mutations.
+            # No map writes, signals, scheduling or implicit second backend.
+            send(args.port, result['source'], result['xmltv'].encode('utf-8'))
+            result = dict(backend=result['backend'], target='extepg', source=result['source'],
+                          publication='accepted', mapping=handoff['mapping'],
+                          nativeImport='not_verified')
     print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     return 0
 
@@ -1737,13 +1806,16 @@ if __name__ == '__main__':
             sys.exit(discovery_main(sys.argv[2:]))
         if sys.argv[1:2] == ['--dvb-mapping-preview']:
             sys.exit(dvb_preview_main(sys.argv[2:]))
-        if sys.argv[1:2] in (['--dvb-mapping-export'], ['--dvb-owner-preview']):
-            sys.exit(dvb_manifest_main(sys.argv[2:], sys.argv[1] == '--dvb-mapping-export'))
+        if sys.argv[1:2] in (['--dvb-mapping-export'], ['--dvb-owner-preview'], ['--dvb-extepg-publish']):
+            sys.exit(dvb_manifest_main(sys.argv[2:], sys.argv[1] == '--dvb-mapping-export',
+                                       publish=sys.argv[1] == '--dvb-extepg-publish'))
         if sys.argv[1:2] == ['--inspect-epgd-owner']:
             sys.exit(owner_inspection_main(sys.argv[2:]))
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
+        if sys.argv[1:2] == ['--dvb-extepg-publish']:
+            sys.exit('DVB-EPG-Übergabe nicht bestätigt. ExtEPG prüfen und erneut ausdrücklich freigeben.')
         if sys.argv[1:2] in (['--dvb-mapping-preview'], ['--dvb-mapping-export'], ['--dvb-owner-preview']):
             sys.exit('DVB-EPG-Vorschau nicht bestätigt. Backend, Senderliste, Zuordnung und XMLTV prüfen.')
         sys.exit('IPTV-EPG nicht bestätigt. Quelle, Zuordnung, XMLTV und Extepg prüfen.')
