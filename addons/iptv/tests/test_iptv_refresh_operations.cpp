@@ -1,4 +1,6 @@
 #include "IptvRefreshOperationRuntime.h"
+#include "DvbGuideWorker.h"
+#include <fstream>
 #include "Database.h"
 #include "MutationOperationIdentity.h"
 #include <cassert>
@@ -196,6 +198,39 @@ int main() {
     const auto crash=wait(crashed.operation.operationId);
     assert(crash.state==MutationOperationState::outcomeUnknown&&crash.resultReference=="dvb_guide_interrupted");
     assert(submitDvb("exception",approval,request).operation.operationId==crash.operationId&&dvbCalls==1);
+    // Exercise the new Core-to-helper adapter on the real durable worker.
+    // The real Python publisher is separately exercised by its epgd fixture.
+    const auto helper=std::filesystem::path(root)/"guide-worker-fixture.py";
+    {
+        std::ofstream out(helper);
+        out << "import json, sys, pathlib, stat\n"
+               "args=sys.argv[1:]\n"
+               "assert args[0]=='--dvb-web-publish'\n"
+               "for flag in ('--mapping-file','--inventory','--xmltv'):\n"
+               "    p=pathlib.Path(args[args.index(flag)+1])\n"
+               "    assert stat.S_IMODE(p.stat().st_mode)==0o600\n"
+               "assert args[args.index('--expected-source')+1]=='"+dvbId+"'\n"
+               "print(json.dumps({'status':'pending'}))\n";
+    }
+    const DvbGuideWorker bridge(helper,std::filesystem::path(root)/"state.db");
+    const DvbGuideInputs payload{"backend",dvbId,"epgd","actor","",1,"mapping","guide",{}};
+    std::atomic<int> inventoryCalls{0};
+    const auto freshInventory=[&]()->std::optional<std::string>{++inventoryCalls;return "catalog";};
+    RefreshSubmission handedOff;
+    for(int i=0;i<100;++i) {
+        handedOff=bridge.submit(worker,payload,freshInventory,[]{return true;},"core-bridge",approval);
+        if(handedOff.statusCode==202)break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(handedOff.statusCode==202);
+    const auto bridgeDone=wait(handedOff.operation.operationId);
+    assert(bridgeDone.state==MutationOperationState::succeeded&&
+        bridgeDone.resultReference=="dvb_guide_owner_pending"&&inventoryCalls==1);
+    assert(bridgeDone.requestFingerprint=="dvb.guide.v1:"+approval+":"+dvb_guide_detail::requestDigest(payload));
+    assert(bridge.submit(worker,payload,freshInventory,[]{return true;},"core-bridge",approval).operation.operationId==bridgeDone.operationId);
+    auto modified=payload;modified.xmltv+="x";
+    assert(bridge.submit(worker,modified,freshInventory,[]{return true;},"core-bridge",approval).statusCode==409);
+    assert(inventoryCalls==1&&!repository.read("backend",dvbId));
     const auto before=*repository.read("backend",source->sourceId);
     PlaylistSchedule plan;
     plan.actor="actor";plan.activation=7;plan.hours=6;

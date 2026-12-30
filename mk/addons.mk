@@ -997,7 +997,7 @@ test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match
 		core/operations/src/MutationOperation.cpp core/operations/src/MutationOperationIdentity.cpp core/operations/src/MutationOperationRepository.cpp \
 		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
 		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp -I core/agent/include addons/iptv/src/XtreamProvider.cpp \
-		core/daemon/src/IptvRefreshOperationRuntime.cpp addons/iptv/tests/test_iptv_refresh_operations.cpp -lsqlite3 \
+		-I core/media/include core/media/src/MediaProcessRunner.cpp core/daemon/src/IptvRefreshOperationRuntime.cpp addons/iptv/tests/test_iptv_refresh_operations.cpp -lsqlite3 -lcrypto \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_refresh_operations"
 	"$(BUILD_DIR)/addons/test_iptv_refresh_operations"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/agent/include $$($(PKG_CONFIG) --cflags libcurl) \
@@ -1009,7 +1009,10 @@ test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match
 		-lsqlite3 $$($(PKG_CONFIG) --libs libcurl) -lcrypto -o "$(BUILD_DIR)/addons/test_native_import"
 	python3 addons/iptv/tests/test_native_vdr.py "$(BUILD_DIR)/addons/test_native_import"
 	python3 -B addons/iptv/tests/test_extepg.py
-	python3 -B addons/iptv/tests/test_epgd_publication.py
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I core/daemon/include -I core/media/include -I core/agent/include -I addons/iptv/include -I core/addons/include -I core/operations/include -I core/sqlite/include \
+		core/media/src/MediaProcessRunner.cpp addons/iptv/tests/test_dvb_guide_worker.cpp -lcrypto -o "$(BUILD_DIR)/addons/test_dvb_guide_worker"
+	"$(BUILD_DIR)/addons/test_dvb_guide_worker"
+	DVB_GUIDE_WORKER_TEST="$(abspath $(BUILD_DIR)/addons/test_dvb_guide_worker)" python3 -B addons/iptv/tests/test_epgd_publication.py
 	python3 -B addons/iptv/tests/test_mld_channelmap_owner.py
 	python3 -B addons/iptv/tests/test_check_recording.py
 	node --check web/frontend/modules/iptv.js

@@ -1931,6 +1931,9 @@ def dvb_web_main(argv, publish=False):
     parser.add_argument('--web-actor', required=True)
     parser.add_argument('--web-generation', type=int, required=True)
     parser.add_argument('--profile', help='Existing private guide owner profile ID')
+    parser.add_argument('--expected-source', help='DVB source reserved by Core')
+    parser.add_argument('--expected-target', choices=('epgd', 'extepg'))
+
     parser.add_argument('--mapping-file', type=Path, required=True)
     parser.add_argument('--inventory', type=Path, required=True,
                         help='Fresh server-owned complete channel catalog, never browser supplied')
@@ -1955,6 +1958,10 @@ def dvb_web_main(argv, publish=False):
                   and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= limit)
     manifest = validated_dvb_manifest(json.loads(private(args.mapping_file, 1 << 20),
                                                   object_pairs_hook=unique_dvb_object))
+    # A worker reservation must not name a different source or owner from
+    # the actual uploaded manifest. Old local fixture callers are unchanged.
+    check(args.expected_source is None or manifest['source'] == args.expected_source)
+    check(args.expected_target is None or manifest['target'] == args.expected_target)
     scope = DvbWebScope(args, manifest)
     common = ['--database', str(args.database), '--mapping-file', str(args.mapping_file),
               '--inventory', str(args.inventory), '--xmltv', str(args.xmltv)]

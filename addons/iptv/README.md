@@ -108,7 +108,9 @@ existing private owner profile with a durable admin/generation check.
 See [section 27](EPGD-IMPORT-CONTRACT.md#27-authorized-dvb-worker-handoff-adapter-iptv6g6k).
 The existing C++ worker can now reserve a DVB-scoped operation without an IPTV
 source row ([section 28](EPGD-IMPORT-CONTRACT.md#28-durable-dvb-worker-reservation-iptv6g6k)).
-Direct browser upload and Core-to-helper invocation are not connected yet.
+The Core process bridge supports private staging, scoped preview and journaled
+publication ([section 29](EPGD-IMPORT-CONTRACT.md#29-core-to-helper-process-bridge-iptv6g6k)).
+The HTTP upload route and production native inventory callback are not connected yet.
 No MLD owner adoption or epgd runtime import is claimed.
 
 For native EPG acceptance on either DVB or IPTV, compare a fresh

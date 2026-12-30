@@ -1261,3 +1261,50 @@ The future HTTP caller must still own input staging, bounds, native
 inventory, admin/CSRF and backend checks and connect the Python adapter.
 Full daemon integration, browser actions and installed owner acceptance
 are not verified by this fixture.
+
+
+
+## 29. Core-to-helper process bridge (IPTV.6g/6k)
+
+`DvbGuideWorker` is the C++ caller interface for the existing Python
+publisher. Its publication submission uses `startDvbGuide` and passes a
+live admission callback and the worker stop flag to the same process
+runner used by IPTV. No second worker or persistent request payload is
+introduced. Preview returns a typed, scoped mapping status and optional
+approval digest; only the declared redacted schema is accepted. A child
+that did not start is not dispatched. A started child whose outcome is
+not confirmed is unknown, never retried. A pending or sent response is
+handoff only, not a native import.
+
+The caller supplies the configured trusted helper/database paths, actor,
+backend generation, opaque source/owner profile and input bytes; the
+fresh complete inventory is acquired by a separate server-owned callback
+on the existing worker, not supplied in the browser payload. The digest
+of the exact request fields binds journal idempotency; the helper's
+approval independently binds the fresh inventory, guide and owner data.
+The helper explicitly compares Core's expected source and target with
+the manifest before resolving/publishing the owner plan.
+
+Existing helper input bounds (1 MiB mapping, 64 MiB guide and inventory,
+16 MiB ExtEPG owner export) apply before staging. Each call creates an
+exclusive private temporary directory and new 0600 files only; no
+existing file permissions are changed. Only generated paths enter child
+arguments. Staged files are removed on normal return, error or cancellation;
+abrupt Core process death can leave a private temporary directory, and
+does not authorize an automatic replay or deletion of other directories.
+The helper and child-output limit remain the same existing bounded
+process interface. No provider data, private path or arbitrary child
+output is returned as status.
+
+The focused fixture exercises the C++ bridge against the real Python
+epgd helper and its private SQLite authorization fixture, including
+owner pending, owner adoption, mismatched source/target, revoked
+admission, private staging cleanup and redacted results. The durable
+worker fixture separately uses SQLite with a child-process fixture to
+prove reservation, handoff, replay and digest conflicts. ExtEPG preview
+is covered without a real owner service.
+
+Production HTTP integration still has to connect the existing admin/CSRF
+gate, a bounded upload ingress before buffering, the native snapshot
+owner and Settings UI to this interface. Nothing in this slice registers
+a new HTTP route or claims an installed backend/import is verified.

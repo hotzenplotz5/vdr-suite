@@ -792,6 +792,48 @@ class DvbWebPublicationTest(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),{'status':'pending'})
 
+    def test_core_worker_bridge_real_helper(self):
+        driver = os.environ.get('DVB_GUIDE_WORKER_TEST')
+        if not driver:
+            self.skipTest('Core worker bridge executable not supplied')
+        stage = self.base/'stage'
+        stage.mkdir(mode=0o700)
+        env = dict(os.environ, HOME=str(self.base), TMPDIR=str(stage))
+        def run(action, approval=None, source=ONE, target='epgd'):
+            cmd = [driver, action, str(ADDON/'extepg.py'), str(self.db),
+                   str(self.mapping), str(self.xmltv), str(self.inventory),
+                   source, target, str(self.owner)]
+            if approval is not None:
+                cmd.append(approval)
+            result = subprocess.run(cmd, env=env, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(stage.iterdir()), [])  # also on failure
+            return result.stdout.decode().strip()
+        before = self.fx.state()
+        self.input_config('extepg')
+        ext_state, ext_digest = run('preview', target='extepg').split()
+        self.assertEqual(ext_state, 'unmapped_in_export')
+        self.assertEqual(len(ext_digest), 64)
+        self.input_config('epgd')
+        self.assertEqual(run('denied'), 'unavailable')
+        self.assertEqual(run('preview', source='d'*32), 'unavailable')
+        status, digest = run('preview').split()
+        self.assertEqual(status, 'owner_pending')
+        self.assertEqual(self.fx.state(), before)
+        self.assertEqual(run('publish', digest, source='d'*32), 'unknown')
+        self.assertEqual(self.fx.state(), before)
+        self.assertEqual(run('publish', digest), 'pending')
+        self.assertEqual(self.fx.map.read_bytes(), MANUAL)
+        self.assertEqual(self.fx.xml.read_bytes(), b'')
+        self.fx.apply()
+        status, digest = run('preview').split()
+        self.assertEqual(status, 'present_in_owner_file')
+        self.assertEqual(run('publish', digest), 'sent')
+        self.assertIn(b'News', self.fx.xml.read_bytes())
+        self.input_config('extepg')
+        self.assertEqual(run('preview'), 'unavailable')  # mismatched owner
+        self.assertEqual(run('publish', digest), 'unknown')
+
     def test_epgd_preview_publish_restage_and_owner_pending(self):
         original=self.fx.state()
         report=self.invoke()
