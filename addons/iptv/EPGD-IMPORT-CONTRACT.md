@@ -853,3 +853,36 @@ The existing IPTV projection/publication is unchanged. Actual owner
 validation, native configuration merge and application, subsequent import
 and native readback, Settings export/import and installed acceptance
 remain open.
+
+
+## 22. DVB mapping list in Settings (IPTV.6g)
+
+The common Settings → VDR & Backend → Fernsehprogramm (DVB / IPTV)
+preview can now collect multiple exact DVB-channel/provider-key mappings
+in a local mapping list. Choose the native channel above and its XMLTV
+channel, then add it to the list. Choose ExtEPG or epgd, the explicit
+priority for each row and a time correction. Changing the owner clears
+the priority choices, rather than translating incompatible semantics.
+Removing rows and starting a new empty list modify only the mounted draft.
+
+Open a previously exported JSON file for the same backend to edit the
+list; malformed, duplicate-key or foreign-backend files leave the
+previous draft intact. The browser generates an opaque provider ID on the
+first save and preserves it when reopening or updating that file. No
+provider URL, credentials or programme payload are stored in the list.
+The browser's file saving flow exports the section 21 manifest, not an
+approval or an imported EPG. Keep the saved file to retain the mapping
+after leaving Settings; nothing is written to suite server state.
+
+Every save explicitly rechecks all mapped IDs against the existing
+authorized, complete backend-scoped Public-v1 catalog and the current
+browser-local XMLTV file, including exact regional keys, programme
+completeness, timestamps and corrected date bounds. A missing target or
+invalid guide prevents creation of that export; the draft remains
+editable. File, channel, configuration and navigation changes invalidate
+outstanding save evidence. No second EPG owner, server-side persistent
+state, provider fetch/upload, polling, privilege change or automatic
+publication. The section 21 helper revalidates the manifest against an
+operator-supplied catalog and XMLTV file before preparing the native owner
+proposal. Native owner application, installed browser, EPG reload/import
+and VDR cache acceptance remain NOT_VERIFIED.

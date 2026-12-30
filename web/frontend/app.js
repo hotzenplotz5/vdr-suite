@@ -4312,20 +4312,62 @@ function dvbGuideIndex(root) {
   }
   return channels;
 }
-function dvbGuideEvidence(root, index, key) {
-  if (!dvbXmltvKey(key)) return 'unsupported-id';
-  const channel = index.get(key);
-  if (!channel) return 'missing';
-  if (channel.count !== 1) return 'ambiguous';
-  if (!channel.name) return 'incomplete';
-  let found = false, invalid = false;
-  for (const child of root.children) {
-    if (child.tagName !== 'programme' || child.namespaceURI || child.getAttribute('channel') !== key) continue;
-    found = true;
-    const start = dvbGuideStamp(child.getAttribute('start')), end = dvbGuideStamp(child.getAttribute('stop'));
-    if (!(start < end) || !dvbGuideText(child,'title')) invalid = true;
+function dvbGuideEvidenceForKeys(root, index, keys, minutes=0) {
+  const states = new Map(), pending = new Map();
+  for (const key of keys) {
+    const channel = index.get(key);
+    if (!dvbXmltvKey(key)) states.set(key,'unsupported-id');
+    else if (!channel) states.set(key,'missing');
+    else if (channel.count !== 1) states.set(key,'ambiguous');
+    else if (!channel.name) states.set(key,'incomplete');
+    else pending.set(key,{found:false,invalid:false});
   }
-  return !found ? 'incomplete' : invalid ? 'invalid-programme' : 'valid';
+  for (const child of root.children) {
+    if (child.tagName !== 'programme' || child.namespaceURI) continue;
+    const state = pending.get(child.getAttribute('channel'));
+    if (!state) continue;
+    state.found = true;
+    const start = dvbGuideStamp(child.getAttribute('start')), end = dvbGuideStamp(child.getAttribute('stop'));
+    const shifted = [start,end].map(time=>new Date(time+minutes*60000).getUTCFullYear());
+    if (!(start < end) || !dvbGuideText(child,'title') ||
+        shifted.some(year=>!(year>=1 && year<=9999))) state.invalid = true;
+  }
+  for (const [key,state] of pending)
+    states.set(key,!state.found?'incomplete':state.invalid?'invalid-programme':'valid');
+  return states;
+}
+function dvbGuideEvidence(root, index, key) {
+  return dvbGuideEvidenceForKeys(root,index,[key]).get(key);
+}
+function dvbGuidePriorityOptions(target) {
+  return target==='epgd'?[0,1,2,3]:target==='extepg'?[1,2]:[];
+}
+function dvbGuideManifest(text, backendId) {
+  const cfg=JSON.parse(text);
+  // JSON.parse alone silently accepts duplicate object member names. Match
+  // the existing operator helper, including duplicate native mapping keys.
+  const tokens=text.match(/"(?:\\.|[^"\\])*"|[{}\[\]:,]/g)||[], stack=[];
+  for (let i=0;i<tokens.length;i++) {
+    const token=tokens[i];
+    if (token==='{' || token==='[') stack.push(new Set());
+    else if (token==='}' || token===']') stack.pop();
+    else if (token.startsWith('"') && tokens[i+1]===':') {
+      const key=JSON.parse(token), keys=stack.at(-1);
+      if (keys.has(key)) throw new Error();
+      keys.add(key);
+    }
+  }
+  const object = value=>value!==null && typeof value==='object' && !Array.isArray(value);
+  if (!object(cfg) || Object.keys(cfg).sort().join(',')!=='backend,mapping,minutes,priorities,source,target,version' ||
+      cfg.version!==1 || cfg.backend!==backendId || !/^[A-Za-z0-9._-]{1,128}$(?![\s\S])/.test(backendId) ||
+      typeof cfg.source!=='string' || !/^[a-f0-9]{32}$(?![\s\S])/.test(cfg.source) ||
+      !Number.isInteger(cfg.minutes) || Math.abs(cfg.minutes)>1440 ||
+      !object(cfg.mapping) || !object(cfg.priorities)) throw new Error();
+  const ids=Object.keys(cfg.mapping), allowed=dvbGuidePriorityOptions(cfg.target);
+  if (ids.length<1 || ids.length>100 || Object.keys(cfg.priorities).length!==ids.length ||
+      ids.some(id=>id.length>256 || !nativeDvbGuideId(id) || !dvbXmltvKey(cfg.mapping[id]) ||
+        !Object.prototype.hasOwnProperty.call(cfg.priorities,id) || !allowed.includes(cfg.priorities[id]))) throw new Error();
+  return cfg;
 }
 function dvbGuideCurrentInventory(result, backendId, nativeId) {
   if (result.meta?.partial !== false || result.meta.sources?.length !== 1 ||
@@ -4341,7 +4383,7 @@ function dvbGuideCurrentInventory(result, backendId, nativeId) {
         !/^[A-Za-z0-9._-]{1,256}$(?![\s\S])/.test(row.channelId) || seen.has(row.channelId)) return false;
     seen.add(row.channelId);
   }
-  return nativeDvbGuideId(nativeId) && seen.has(nativeId);
+  return (Array.isArray(nativeId)?nativeId:[nativeId]).every(id=>nativeDvbGuideId(id) && seen.has(id));
 }
 function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   const node = (tag,text) => addText(document.createElement(tag),text);
@@ -4365,11 +4407,40 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   status.setAttribute('role','status');
   const results = node('p','');
   results.setAttribute('role','status');
+  const tr = (key, fallback)=>frontendTranslate('settings.dvbGuide.'+key,fallback);
+  const draftBox=document.createElement('section');
+  draftBox.appendChild(node('h4',tr('draftTitle','Zuordnungsliste')));
+  draftBox.appendChild(node('p',tr('draftHint','Sender hinzufügen, EPG-System und Prioritäten wählen. Die Liste kann als JSON-Datei gespeichert und wieder geöffnet werden. Noch kein EPG-Import.')));
+  const addButton=node('button',tr('addMapping','Sender zur Liste hinzufügen'));
+  addButton.type='button';
+  const target=document.createElement('select');
+  const targetLabel=node('label',tr('target','EPG-System'));
+  for (const [value,label] of [['',tr('chooseTarget','EPG-System auswählen')],['extepg','ExtEPG'],['epgd','epgd']]) {
+    const option=node('option',label);option.value=value;target.appendChild(option);
+  }
+  targetLabel.appendChild(target);
+  const minutes=document.createElement('input');
+  minutes.type='number';minutes.min='-1440';minutes.max='1440';minutes.step='1';minutes.value='0';
+  const minutesLabel=node('label',tr('minutes','Zeitkorrektur (Minuten)'));
+  minutesLabel.appendChild(minutes);
+  const list=document.createElement('ul');
+  const load=document.createElement('input');
+  load.type='file';load.accept='.json,application/json';
+  const loadLabel=node('label',tr('loadMapping','Gespeicherte Zuordnungsliste öffnen'));
+  loadLabel.appendChild(load);
+  const save=node('button',tr('saveMapping','Zuordnungsliste speichern'));
+  save.type='button';
+  const clear=node('button',tr('clearMapping','Neue leere Zuordnungsliste'));
+  clear.type='button';
+  const draftStatus=node('p','');draftStatus.setAttribute('role','status');
+  for (const element of [addButton,targetLabel,minutesLabel,list,loadLabel,save,clear,draftStatus]) draftBox.appendChild(element);
+  let draft=new Map(), sourceId='', importGeneration=0, exportRead=null;
   let root = null, index = new Map(), fileRead = null, inventoryRead = null, disposed = false;
   const current = () => !disposed && isCurrent();
   function invalidateNative() {
     if (inventoryRead) inventoryRead.abort();
     inventoryRead=null;
+    if(exportRead){exportRead=null;draftStatus.textContent='';}
     results.textContent='';
   }
   function refreshChoices() {
@@ -4402,13 +4473,99 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
     try {
       const parsed=await readDvbGuideFile(file.files[0],owner.signal);
       if (!current() || fileRead!==owner || owner.signal.aborted) return;
-      root=parsed;index=dvbGuideIndex(root);refreshChoices();
+      root=parsed;index=dvbGuideIndex(root);refreshChoices();renderDraft();
     } catch (_) {
       if (current() && fileRead===owner && !owner.signal.aborted)
         status.textContent=frontendTranslate('settings.dvbGuide.fileError','XMLTV-Datei kann nicht gelesen werden (ungültiges Format, zu groß oder GZIP nicht unterstützt).');
     }
   }
-  async function checkMapping() {
+  function changeDraft() {
+    importGeneration++;
+    invalidateNative();
+    draftStatus.textContent='';
+  }
+  function renderDraft() {
+    list.replaceChildren();
+    const priorityText = target.value==='epgd'?
+      [tr('merge0','0 – Ohne DVB-Merge'),tr('merge1','1 – Führend'),tr('merge2','2 – Ergänzung'),tr('merge3','3 – Ergänzung mit Bildern')]:
+      ['',tr('position1','1 – Zeitraster'),tr('position2','2 – Details')];
+    for (const [id,row] of draft) {
+      const name=row.name || index.get(row.key)?.name || '';
+      const item=node('li',(name?name+' · ':'')+id+' → '+row.key);
+      const label=node('label',tr('priority','Priorität'));
+      const priority=document.createElement('select');
+      priority.setAttribute('aria-label',tr('priority','Priorität')+' · '+id);
+      const placeholder=node('option',tr('choosePriority','Priorität auswählen'));
+      placeholder.value='';priority.appendChild(placeholder);
+      for (const value of dvbGuidePriorityOptions(target.value)) {
+        const option=node('option',priorityText[value]);option.value=String(value);priority.appendChild(option);
+      }
+      priority.value=row.priority===null?'':String(row.priority);
+      priority.addEventListener('change',()=>{
+        changeDraft();row.priority=priority.value===''?null:Number(priority.value);
+      });
+      label.appendChild(priority);item.appendChild(label);
+      const remove=node('button',tr('removeMapping','Zuordnung entfernen'));remove.type='button';
+      remove.setAttribute('aria-label',tr('removeMapping','Zuordnung entfernen')+' · '+id);
+      remove.addEventListener('click',()=>{changeDraft();draft.delete(id);renderDraft();});
+      item.appendChild(remove);list.appendChild(item);
+    }
+  }
+  function newDraft() {
+    changeDraft();draft=new Map();sourceId='';target.value='';minutes.value='0';load.value='';renderDraft();
+  }
+  async function importDraft() {
+    if (!current() || !load.files?.[0]) return;
+    changeDraft();
+    const generation=importGeneration, incoming=load.files[0];
+    try {
+      if (incoming.size<1 || incoming.size>1024*1024) throw new Error();
+      const cfg=dvbGuideManifest(new TextDecoder('utf-8',{fatal:true}).decode(await incoming.arrayBuffer()),backendId);
+      if (!current() || generation!==importGeneration) return;
+      draft=new Map(Object.entries(cfg.mapping).map(([id,key])=>[id,{key,priority:cfg.priorities[id]}]));
+      sourceId=cfg.source;target.value=cfg.target;minutes.value=String(cfg.minutes);renderDraft();
+      draftStatus.textContent=tr('loadedMapping','Zuordnungsliste geöffnet. Beim Speichern werden alle Sender und XMLTV-Daten erneut geprüft.');
+    } catch (_) {
+      if (current() && generation===importGeneration) draftStatus.textContent=tr('mappingFileError','Ungültige Zuordnungsliste oder anderes Backend. Die bisherige Liste bleibt erhalten.');
+    } finally { if (current() && generation===importGeneration) load.value=''; }
+  }
+  async function exportDraft() {
+    if (!current()) return;
+    changeDraft();
+    let cfg;
+    try {
+      if (!sourceId) sourceId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+      cfg=dvbGuideManifest(JSON.stringify({version:1,backend:backendId,source:sourceId,target:target.value,
+        mapping:Object.fromEntries(Array.from(draft,([id,row])=>[id,row.key])),
+        minutes:minutes.value===''?null:Number(minutes.value),
+        priorities:Object.fromEntries(Array.from(draft,([id,row])=>[id,row.priority]))}),backendId);
+    } catch (_) {
+      draftStatus.textContent=tr('draftIncomplete','Bitte Sender hinzufügen, EPG-System, Prioritäten und gültige Zeitkorrektur wählen.');return;
+    }
+    if (!root) { draftStatus.textContent=tr('selectFile','Bitte aktuelle XMLTV-Datei öffnen.');return; }
+    const owner=new AbortController();inventoryRead=owner;exportRead=owner;
+    const checkedRoot=root, checkedIndex=index;
+    const active=()=>current() && inventoryRead===owner && !owner.signal.aborted && root===checkedRoot;
+    draftStatus.textContent=tr('checking','Aktueller Senderbestand wird geprüft …');
+    try {
+      const catalog=await api.getChannels({cache:'no-store',signal:owner.signal,
+        query:{backendIds:[backendId],view:'catalog'}});
+      if (!active()) return;
+      if (!dvbGuideCurrentInventory(catalog,backendId,Object.keys(cfg.mapping))) throw new Error();
+      const evidence=dvbGuideEvidenceForKeys(checkedRoot,checkedIndex,new Set(Object.values(cfg.mapping)),cfg.minutes);
+      const invalid=Object.entries(cfg.mapping).filter(([,key])=>evidence.get(key)!=='valid');
+      if (invalid.length) {
+        draftStatus.textContent=tr('draftInvalid','Zuordnungen nicht bestätigt: ')+invalid.map(([id,key])=>id+' → '+key).join(', ');return;
+      }
+      const url=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)+'\n'],{type:'application/json'}));
+      const anchor=document.createElement('a');anchor.href=url;anchor.download='vdr-suite-dvb-'+sourceId+'.json';
+      try { anchor.click(); } finally { setTimeout(()=>URL.revokeObjectURL(url),0); }
+      draftStatus.textContent=tr('exportedMapping','Datei zum Speichern bereitgestellt. Kein EPG-Import.');
+    } catch (_) {
+      if (active()) draftStatus.textContent=tr('exportError','Zuordnungsliste konnte nicht gespeichert werden. Senderbestand und Browser prüfen.');
+    } finally { if(exportRead===owner)exportRead=null;if(inventoryRead===owner)inventoryRead=null; }
+  }
+  async function checkMapping(add=false) {
     if (!current()) return;
     invalidateNative();
     const native=getNative(), key=choices.value;
@@ -4429,6 +4586,15 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
       if (!active()) return;
       if (!dvbGuideCurrentInventory(catalog,backendId,native.channelId)) throw new Error();
       const evidence=dvbGuideEvidence(checkedRoot,checkedIndex,key);
+      if (add && evidence==='valid') {
+        if (draft.size>=100 && !draft.has(native.channelId)) {
+          draftStatus.textContent=tr('draftLimit','Maximal 100 Sender pro Zuordnungsliste.');return;
+        }
+        changeDraft();
+        draft.set(native.channelId,{key,name:native.name,priority:draft.get(native.channelId)?.priority??null});
+        renderDraft();
+        draftStatus.textContent=tr('addedMapping','Sender zur Liste hinzugefügt.');
+      }
       const messages={
         valid:frontendTranslate('settings.dvbGuide.valid','XMLTV-Zuordnung vorhanden und Programmdaten gültig. Nicht gespeichert oder veröffentlicht.'),
         ambiguous:frontendTranslate('settings.dvbGuide.ambiguous','XMLTV-ID mehrfach vorhanden. Keine eindeutige Zuordnung.'),
@@ -4444,11 +4610,17 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   file.addEventListener('change',loadFile);
   search.addEventListener('input',refreshChoices);
   choices.addEventListener('change',invalidateNative);
-  checkButton.addEventListener('click',checkMapping);
-  for (const element of [fileLabel,search,choices,checkButton,status,results]) details.appendChild(element);
+  checkButton.addEventListener('click',()=>checkMapping());
+  addButton.addEventListener('click',()=>checkMapping(true));
+  target.addEventListener('change',()=>{changeDraft();for(const row of draft.values())row.priority=null;renderDraft();if(draft.size)draftStatus.textContent=tr('prioritiesChanged','Für das gewählte EPG-System bitte Prioritäten neu auswählen.');});
+  minutes.addEventListener('input',changeDraft);
+  load.addEventListener('change',importDraft);
+  save.addEventListener('click',exportDraft);
+  clear.addEventListener('click',newDraft);
+  for (const element of [fileLabel,search,choices,checkButton,status,results,draftBox]) details.appendChild(element);
   parent.appendChild(details);
   refreshChoices();
-  return {invalidateNative,dispose(){disposed=true;if(fileRead)fileRead.abort();invalidateNative();root=null;index.clear();file.value='';choices.replaceChildren();status.textContent='';}};
+  return {invalidateNative,dispose(){disposed=true;importGeneration++;if(fileRead)fileRead.abort();invalidateNative();root=null;index.clear();draft.clear();sourceId='';file.value='';load.value='';list.replaceChildren();choices.replaceChildren();status.textContent='';draftStatus.textContent='';}};
 }
 
 function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) {

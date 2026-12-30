@@ -13,6 +13,7 @@ class Element {
   replaceChildren(...children){this.children=children;}
   addEventListener(name,fn){this.listeners[name]=fn;}
   emit(name){return this.listeners[name]();}
+  click(){if(this.tagName==='a')downloads.push({url:this.href,name:this.download});}
   find(fn){return fn(this)?this:this.children.map(c=>c.find(fn)).find(Boolean);}
 }
 const el=(tag,attrs,children,string)=>new Element(tag,attrs,children,string);
@@ -28,10 +29,14 @@ class Parser {
     return {documentElement:root,getElementsByTagNameNS:()=>parserError?[{}]:[]};}
 }
 const document={createElement:tag=>el(tag)};
-const h=new Function('document','addText','frontendTranslate','DOMParser',
+const downloads=[], blobs=new Map();
+const URLs={createObjectURL(blob){const url='blob:'+blobs.size;blobs.set(url,blob);return url;},revokeObjectURL(){}};
+const crypto={getRandomValues(items){items.fill(7);return items;}};
+
+const h=new Function('document','addText','frontendTranslate','DOMParser','crypto','URL',
   source.slice(source.indexOf('const nativeDvbGuideId ='),source.indexOf('function appendNativeGuideSettings('))+
-  '\nreturn {nativeDvbGuideId,dvbXmltvKey,dvbGuideStamp,readDvbGuideFile,dvbGuideIndex,dvbGuideEvidence,dvbGuideCurrentInventory,appendDvbGuideSettings};'
-)(document,(e,s)=>(e.textContent=s,e),(k,s)=>s,Parser);
+  '\nreturn {nativeDvbGuideId,dvbXmltvKey,dvbGuideStamp,readDvbGuideFile,dvbGuideIndex,dvbGuideEvidence,dvbGuideEvidenceForKeys,dvbGuideManifest,dvbGuideCurrentInventory,appendDvbGuideSettings};'
+)(document,(e,s)=>(e.textContent=s,e),(k,s)=>s,Parser,crypto,URLs);
 const native='S19.2E-1-1019-10301', iptv='I-1-10001-1';
 const snapshot=(id=native)=>({items:[{backendId:'home',channelId:id}],page:{limit:1,hasMore:false,nextCursor:null},
   meta:{partial:false,sources:[{backendId:'home',state:'ok'}]},
@@ -74,7 +79,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
   const owner=h.appendDvbGuideSettings(parent,'home',api,()=>current,()=>selected);
   const file=parent.find(e=>e.type==='file'), search=parent.find(e=>e.type==='search'),
     choices=parent.find(e=>e.tagName==='select'), button=parent.find(e=>e.tagName==='button');
-  const result=()=>parent.children[0].children.at(-1).textContent;
+  const result=()=>parent.children[0].children.at(-2).textContent;
   assert.equal(calls,0);file.files=[gzip];await file.emit('change');assert.equal(calls,0);
   assert.equal(choices.children.length,6);search.value='Bonn';search.emit('input');
   assert.equal(choices.children.length,2);choices.value='WDR.de@Bonn';await button.emit('click');
@@ -86,5 +91,64 @@ const tick=()=>new Promise(r=>setImmediate(r));
   file.files=[plain];await file.emit('change');choices.value='WDR.de@Koln';button.emit('click');
   owner.dispose();deferred(snapshot());await tick();assert.equal(result(),'');
   current=false;await button.emit('click');assert.equal(file.value,'');
+  // Browser export round-trip, exact source identity, multiple native targets
+  // and explicit per-owner priorities. No server writes.
+  const second='C-1-2-3-4';
+  const full=()=>{const r=snapshot();r.items.push({backendId:'home',channelId:second});r.page.limit=2;return r;};
+  let catalog=full(), pending=false, resolveCatalog;
+  const parent2=el('section');
+  const owner2=h.appendDvbGuideSettings(parent2,'home',{getChannels({query,signal}){
+    assert.deepEqual(query,{backendIds:['home'],view:'catalog'});assert(!signal.aborted);
+    if(pending)return new Promise(resolve=>{resolveCatalog=resolve;});
+    return Promise.resolve(catalog);
+  }},()=>true,()=>selected);
+  const scope=parent2.children[0], draft=scope.children.at(-1);
+  const [add,targetLabel,minutesLabel,list,loadLabel,save,clear,draftStatus]=draft.children.slice(2);
+  const target=targetLabel.children[0], minutes=minutesLabel.children[0], load=loadLabel.children[0];
+  const xmlFile=scope.find(e=>e.type==='file'), select=scope.find(e=>e.tagName==='select');
+  const priority=i=>list.children[i].children[0].children[0];
+  xmlFile.files=[plain];await xmlFile.emit('change');
+  selected={channelId:native};select.value='WDR.de@Koln';await add.emit('click');
+  selected={channelId:second};select.value='WDR.de@Bonn';await add.emit('click');
+  assert.equal(list.children.length,2);
+  target.value='epgd';target.emit('change');
+  priority(0).value='2';priority(0).emit('change');priority(1).value='3';priority(1).emit('change');
+  minutes.value='60';minutes.emit('input');
+  await save.emit('click');assert.equal(downloads.length,1);
+  const data=await blobs.get(downloads[0].url).text(), cfg=JSON.parse(data);
+  assert.deepEqual(cfg,{version:1,backend:'home',source:'07'.repeat(16),target:'epgd',
+    mapping:{[native]:'WDR.de@Koln',[second]:'WDR.de@Bonn'},minutes:60,priorities:{[native]:2,[second]:3}});
+  assert.equal(downloads[0].name,'vdr-suite-dvb-'+cfg.source+'.json');
+  assert.deepEqual(h.dvbGuideManifest(data,'home'),cfg);
+  for(const bad of [data.replace('"version": 1','"version": 1, "version": 1'),
+    data.replace('"WDR.de@Koln"', '"WDR.de@Koln", "'+native+'": "WDR.de@Bonn"'),
+    JSON.stringify({...cfg,backend:'other'}),JSON.stringify({...cfg,priorities:{[native]:2,[second]:true}}),
+    JSON.stringify({...cfg,mapping:{[iptv]:'WDR.de@Koln'},priorities:{[iptv]:1}})])
+    assert.throws(()=>h.dvbGuideManifest(bad,'home'));
+  clear.emit('click');assert.equal(list.children.length,0);
+  load.files=[new Blob([data])];await load.emit('change');assert.equal(list.children.length,2);
+  assert.equal(priority(0).value,'2');assert.equal(minutes.value,'60');
+  load.files=[new Blob([JSON.stringify({...cfg,backend:'other'})])];await load.emit('change');
+  assert(draftStatus.textContent.includes('bisherige Liste'));assert.equal(list.children.length,2);
+  // Missing native target or missing regional feed must not create export.
+  catalog=snapshot();await save.emit('click');assert.equal(downloads.length,1);
+  catalog=full();pending=true;const inflight=save.emit('click');
+  minutes.value='30';minutes.emit('input');resolveCatalog(full());await inflight;
+  assert.equal(downloads.length,1);assert.equal(draftStatus.textContent,'');
+  pending=false;
+  target.value='extepg';target.emit('change');assert.equal(priority(0).value,'');
+  await save.emit('click');assert.equal(downloads.length,1);
+  priority(0).value='2';priority(0).emit('change');priority(1).value='1';priority(1).emit('change');
+  await save.emit('click');assert.equal(downloads.length,2);
+  const secondCfg=JSON.parse(await blobs.get(downloads[1].url).text());
+  assert.equal(secondCfg.source,cfg.source);assert.equal(secondCfg.target,'extepg');assert.equal(secondCfg.minutes,30);
+  load.files=[new Blob([JSON.stringify({...cfg,mapping:{[native]:'WDR.de@Unknown',[second]:'WDR.de@Bonn'}})])];
+  await load.emit('change');await save.emit('click');assert.equal(downloads.length,2);
+  assert(draftStatus.textContent.includes('WDR.de@Unknown'));
+  pending=true;const closing=save.emit('click');owner2.dispose();resolveCatalog(full());await closing;
+  assert.equal(downloads.length,2);assert.equal(list.children.length,0);
+  const boundary=el('tv',{},[channel('A'),event('A','99991231230000 +0000','99991231235900 +0000')]);
+  assert.equal(h.dvbGuideEvidenceForKeys(boundary,h.dvbGuideIndex(boundary),['A'],60).get('A'),'invalid-programme');
+
   console.log('DVB local mapping preview: PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});

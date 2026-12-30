@@ -76,6 +76,12 @@ the current catalog and guide to obtain the backend-specific XMLTV and map
 proposal without writing either native owner configuration. See
 [section 21](EPGD-IMPORT-CONTRACT.md#21-portable-dvb-mapping-and-owner-proposal-iptv6g).
 
+The common VDR & Backend Settings also support collecting multiple DVB
+mappings and reopening/saving the same portable file locally, with explicit
+owner-specific priorities and revalidation on save. See
+[section 22](EPGD-IMPORT-CONTRACT.md#22-dvb-mapping-list-in-settings-iptv6g).
+This is not a native EPG import.
+
 ### Scoped XMLTV mapping preview
 
 The optional IPTV runtime stages the existing guide helper under
