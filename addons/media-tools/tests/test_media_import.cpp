@@ -1,6 +1,7 @@
 #include "MediaImport.h"
 #include "MediaImportScheduleWindow.h"
 
+#include <csignal>
 #include <cassert>
 #include <cerrno>
 #include <algorithm>
@@ -342,6 +343,23 @@ void exerciseMldPublicationAndLock() {
                 }
                 assert(diagnosed && runner.remuxes == 0 && runner.indices == 0);
             } else {
+                // A killed holder leaves only the file, never the lock.
+                int ready[2];
+                assert(::pipe(ready) == 0);
+                const pid_t holder = ::fork();
+                assert(holder >= 0);
+                if (holder == 0) {
+                    const int held = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+                    const char ok = held >= 0 && ::flock(held, LOCK_EX | LOCK_NB) == 0;
+                    if (::write(ready[1], &ok, 1) != 1) ::_exit(1);
+                    for (;;) ::pause();
+                }
+                char ok = 0;
+                assert(::read(ready[0], &ok, 1) == 1 && ok);
+                assert(::kill(holder, SIGKILL) == 0);
+                assert(::waitpid(holder, nullptr, 0) == holder);
+                ::close(ready[0]);
+                ::close(ready[1]);
                 // Actually hold a competing lock with the worker's own UID.
                 const int fd = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
                 assert(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0);

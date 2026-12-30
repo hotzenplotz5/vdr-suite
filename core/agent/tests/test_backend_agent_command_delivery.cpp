@@ -1519,6 +1519,118 @@ int main()
             vdrsuite::addons::MediaImportOperationAdmissionStatus::accepted);
         assert(retried.operation.operationId != a.operationId);
 
+        // P1.1/P1.3: lock-stage failures, lost feedback across an Agent
+        // restart and abort without a result. Parallel independent sources.
+        {
+            const auto attempt = [&](char suffix) {
+                apiInput.sourceId = "scan_" + std::string(32, suffix);
+                apiInput.idempotencyKey = std::string("p1_attempt_") + suffix;
+                const auto next = admission.admit(apiInput);
+                const auto sent = assigner.assign(
+                    context(ActorType::System, "system_admin"),
+                    next.operation.operationId, 201);
+                assert(sent.accepted);
+                const auto& b = sent.assignment;
+                auto received = ack;
+                received.commandId = b.commandId;
+                received.requestFingerprint = b.requestFingerprint;
+                received.jobId = b.jobId;
+                received.attemptId = b.attemptId;
+                received.claimEpoch = b.claimEpoch;
+                received.receivedAt = 202;
+                assert(service.receipt(context(ActorType::Agent, "actor_agent"),
+                    received, 202).accepted);
+                auto out = unknown;
+                out.commandId = b.commandId;
+                out.requestFingerprint = b.requestFingerprint;
+                out.jobId = b.jobId;
+                out.attemptId = b.attemptId;
+                out.claimEpoch = b.claimEpoch;
+                out.completedAt = 203;
+                return std::make_pair(b, out);
+            };
+            service.setMediaImportResultApply(
+                [&](const BackendAgentCommandAssignment& original,
+                    const BackendAgentCommandResult& outcome, std::string& why) {
+                    return coreFence.applyResult(original, outcome, 203, why);
+                });
+            const auto send = [&](const BackendAgentCommandResult& value) {
+                return service.result(
+                    context(ActorType::Agent, "actor_agent"), value, 203);
+            };
+            const auto stateOf = [&](const std::string& id) {
+                return operations.findById(id).operation.state;
+            };
+            char suffix = 'a';
+            for (const char* reason : {"import_lock_busy",
+                     "import_lock_permission_denied", "import_lock_read_only"}) {
+                auto locked = attempt(suffix++);
+                locked.second.boundedDiagnostics =
+                    std::string("media_import_failure:") + reason;
+                assert(send(locked.second).accepted);
+                assert(stateOf(locked.first.operationId) == State::failedVerified);
+                assert(send(locked.second).accepted); // lost ACK replay
+            }
+            // Without the Worker's receipt the code alone proves nothing.
+            auto bare = attempt('d');
+            bare.second.boundedDiagnostics = "media_import_failure:import_lock_busy";
+            bare.second.resultEvidence.clear();
+            assert(send(bare.second).accepted);
+            assert(stateOf(bare.first.operationId) == State::outcomeUnknown);
+            assert(coreFence.reconcileNotStartedImports("default", 250) == 0);
+
+            // Stored by an older Core as unresolved: settled once, same backend only.
+            auto stored = attempt('e');
+            stored.second.boundedDiagnostics = "media_import_failure:import_lock_busy";
+            service.setMediaImportResultApply(
+                [&](const BackendAgentCommandAssignment&,
+                    const BackendAgentCommandResult&, std::string&) { return true; });
+            assert(send(stored.second).accepted);
+            const auto pendingOp =
+                operations.findById(stored.first.operationId).operation;
+            assert(operations.transition(pendingOp.operationId,
+                pendingOp.operationRevision, State::dispatching,
+                State::outcomeUnknown,
+                "agent.media.import:" + stored.first.commandId, 203).ok());
+            assert(coreFence.reconcileNotStartedImports("other", 250) == 0);
+            assert(coreFence.reconcileNotStartedImports("default", 250) == 1);
+            assert(coreFence.reconcileNotStartedImports("default", 251) == 0);
+            assert(stateOf(stored.first.operationId) == State::failedVerified);
+            service.setMediaImportResultApply(
+                [&](const BackendAgentCommandAssignment& original,
+                    const BackendAgentCommandResult& outcome, std::string& why) {
+                    return coreFence.applyResult(original, outcome, 203, why);
+                });
+
+            auto lost = attempt('f');
+            lost.second.dispatchState = "accepted_by_executor";
+            lost.second.errorCategory = "none";
+            lost.second.resultEvidence.clear();
+            lost.second.boundedDiagnostics =
+                "Media import requires recording reconciliation";
+            auto aborted = attempt('0');
+            aborted.second.resultEvidence.clear();
+            aborted.second.boundedDiagnostics =
+                "Media import recovered after start; reconcile recording";
+            assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_after_restart',"
+                              "backend_generation=8,lease_expires_at=999 "
+                              "WHERE agent_id='agt_test';"));
+            auto forged = lost.second;
+            forged.jobId += "x";
+            assert(!send(forged).accepted);
+            assert(db.execute("UPDATE backend_agents SET agent_id='agt_other' "
+                              "WHERE agent_id='agt_test';"));
+            assert(!send(lost.second).accepted);
+            assert(db.execute("UPDATE backend_agents SET agent_id='agt_test' "
+                              "WHERE agent_id='agt_other';"));
+            assert(send(lost.second).accepted);
+            assert(send(aborted.second).accepted);
+            assert(stateOf(lost.first.operationId) == State::outcomeUnknown);
+            assert(stateOf(aborted.first.operationId) == State::outcomeUnknown);
+            assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_test',"
+                              "backend_generation=7 WHERE agent_id='agt_test';"));
+        }
+
         // Independent source histories: no old failure is automatically
         // closed without archive-bound positive evidence from its execution.
         char sourceSuffix = '4';

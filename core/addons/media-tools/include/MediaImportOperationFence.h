@@ -120,6 +120,10 @@ public:
     std::vector<std::string> unpublishedImportCandidates(
         const std::string& backendId, std::uint64_t backendGeneration) const;
 
+    // Stored lock-stage failures of this backend; no filesystem access.
+    std::size_t reconcileNotStartedImports(
+        const std::string& backendId, std::int64_t now) const;
+
     // Accepts only tokens that still match the operation exactly, from the
     // current authenticated generation of the original Agent, after Core received the result.
     // Never replays a command or touches a file.

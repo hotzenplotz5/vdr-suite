@@ -1576,6 +1576,39 @@ BackendAgentCommandResultAck BackendAgentCommandDeliveryService::result(
             vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
                 value.boundedDiagnostics) &&
             vdrsuite::mediatools::validMediaImportFailureEvidence(value.resultEvidence);
+        // Lost result or abort across an Agent restart: accept the original
+        // Media Import evidence from the same authenticated stable Agent.
+        // Result only; applyResult() and acceptResult() still fence it.
+        const bool historicalMediaImportResult =
+            context.authenticated() &&
+            context.actor.type == ActorType::Agent &&
+            current.has_value() && !current->revoked &&
+            !current->incompatible && current->leaseExpiresAt >= now &&
+            current->actorId == context.actor.actorId &&
+            current->agentId == value.agentId &&
+            current->backendGeneration > value.backendGeneration &&
+            original.has_value() &&
+            original->backendId == value.backendId &&
+            original->agentId == value.agentId &&
+            original->agentInstanceId == value.agentInstanceId &&
+            original->backendGeneration == value.backendGeneration &&
+            original->requestFingerprint == value.requestFingerprint &&
+            original->jobId == value.jobId &&
+            original->attemptId == value.attemptId &&
+            original->claimEpoch == value.claimEpoch &&
+            value.completedAt >= original->assignedAt &&
+            value.completedAt <= now &&
+            (original->commandType ==
+                 vdrsuite::mediatools::kMediaImportReadbackCommandType ||
+             (original->commandType == vdrsuite::mediatools::kMediaImportCommandType &&
+              ((value.resultCategory == "outcome_unknown" &&
+                value.verificationState == "outcome_unknown" &&
+                value.retryClassification == "reconcile_only" &&
+                (value.dispatchState == "starting" ||
+                 value.dispatchState == "accepted_by_executor")) ||
+               (value.resultCategory == "succeeded" &&
+                value.verificationState == "verified" &&
+                value.dispatchState == "accepted_by_executor"))));
         // Historical HEVC result recovery is result-only. Exact original
         // command identity, durable receipt and Core operation are checked
         // again below; this never authorizes stale poll/receipt/dispatch.
@@ -1621,7 +1654,8 @@ BackendAgentCommandResultAck BackendAgentCommandDeliveryService::result(
                  value.errorCategory == "expired") &&
                 original->deadline < now))));
         if (!historicalModifyResult && !historicalUndispatchedMediaImport &&
-            !historicalArchiveFailure && !historicalMediaShrink)
+            !historicalArchiveFailure && !historicalMediaShrink &&
+            !historicalMediaImportResult)
         {
             result.reasonCode =
                 reason.empty() ? "command_generation_fenced" : reason;

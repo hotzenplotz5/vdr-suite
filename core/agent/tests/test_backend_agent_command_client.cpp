@@ -1303,5 +1303,76 @@ int main()
     assert(reason == "local_command_generation_fenced");
     assert(shrinkTransport.calls.empty());
     std::remove(shrinkPath.c_str());
+
+    // Media Import: worker abort / lost feedback, then re-registration. The
+    // original command is only reported; no executor is even configured.
+    const std::string importPath = "/tmp/vdr-suite-p1-import-restart-state";
+    std::remove(importPath.c_str());
+    BackendAgentCommandClientConfig importConfig{importPath, {"addon.media.import"}};
+    HistoricalMediaResultTransport importTransport;
+    auto aborted = staleShrink;
+    aborted.assignment = oldImport;
+    aborted.receipt.requestFingerprint = oldImport.requestFingerprint;
+    aborted.receiptAcknowledged = true;
+    aborted.dispatchState = "starting";
+    aborted.resultPresent = false;
+    aborted.resultAcknowledged = false;
+    aborted.result = {};
+    assert(vdrsuite::agent::commandstate::persist(importPath, aborted, reason));
+    // Core unreachable: durable, delivery paused, heartbeat not suppressed.
+    assert(!reconcileBackendAgentCommandState(
+        importConfig, current, importTransport, reason));
+    assert(reason == "local_command_generation_fenced");
+    importTransport.acceptResult = true;
+    assert(reconcileBackendAgentCommandState(
+        importConfig, current, importTransport, reason));
+    assert(reason == "historical_media_import_result_reconciled");
+    assert(importTransport.lastResult.backendGeneration == 7);
+    assert(importTransport.lastResult.resultCategory == "outcome_unknown");
+    assert(importTransport.lastResult.retryClassification == "reconcile_only");
+    assert(importTransport.lastResult.resultEvidence.empty());
+    assert(pollBackendAgentCommand(importConfig, current, importTransport, reason));
+    assert(access(importPath.c_str(), F_OK) != 0);
+
+    // Another backend or another Agent identity never receives it.
+    assert(vdrsuite::agent::commandstate::persist(importPath, aborted, reason));
+    importTransport.calls.clear();
+    for (const bool otherBackend : {true, false}) {
+        auto foreign = current;
+        (otherBackend ? foreign.backendId : foreign.agentId) = "other_identity";
+        assert(!reconcileBackendAgentCommandState(
+            importConfig, foreign, importTransport, reason));
+    }
+    assert(importTransport.calls.empty());
+    std::remove(importPath.c_str());
+
+    // Source cleanup notice across a restart: report only, never clean again.
+    using vdrsuite::mediatools::kMediaImportReadbackCommandType;
+    using vdrsuite::mediatools::mediaImportReadbackPayload;
+    using vdrsuite::mediatools::recordingPathEvidence;
+    auto notice = oldImport;
+    notice.commandType = kMediaImportReadbackCommandType;
+    notice.payloadVersion = 1;
+    notice.payload = mediaImportReadbackPayload(
+        "source_readback_123456", "cmd_original_readback",
+        recordingPathEvidence("/srv/vdr/Imported/2026-10-27.22.00.00-0.rec"));
+    notice.verificationPolicy = "none";
+    notice.requestFingerprint = backendAgentCommandFingerprint(notice);
+    assert(backendAgentCommandValidAssignment(notice));
+    BackendAgentCommandClientConfig noticeConfig{
+        importPath, {kMediaImportReadbackCommandType}};
+    for (const char* phase : {"not_started", "starting"}) {
+        auto pending = aborted;
+        pending.assignment = notice;
+        pending.receipt.requestFingerprint = notice.requestFingerprint;
+        pending.dispatchState = phase;
+        assert(vdrsuite::agent::commandstate::persist(importPath, pending, reason));
+        assert(reconcileBackendAgentCommandState(
+            noticeConfig, current, importTransport, reason));
+        assert(importTransport.lastResult.dispatchState == phase);
+        assert(importTransport.lastResult.resultEvidence ==
+               (std::string(phase) == "starting" ? "media-tools-cleanup:failed" : ""));
+        std::remove(importPath.c_str());
+    }
     return 0;
 }

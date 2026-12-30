@@ -189,6 +189,19 @@ inline bool mediaImportPrePublicationDiagnostic(const std::string& value)
         value == "media_import_failure:invalid_media_encoding_settings";
 }
 
+// The pinned worker stopped while taking the per-video-root lock: before
+// staging, ffmpeg and publication. With its nonce-bound receipt this attempt
+// is a confirmed no-effect failure and needs no archive scan.
+inline bool mediaImportNotStartedDiagnostic(const std::string& value)
+{
+    for (const char* reason : {
+             "import_lock_busy", "import_lock_permission_denied",
+             "import_lock_read_only", "import_lock_open_failed",
+             "import_lock_acquire_failed"})
+        if (value == std::string("media_import_failure:") + reason) return true;
+    return false;
+}
+
 // Retain the original recording proof, adding an independently checked
 // local source snapshot only for imports produced by the new Agent.
 inline std::string mediaImportResultEvidence(
