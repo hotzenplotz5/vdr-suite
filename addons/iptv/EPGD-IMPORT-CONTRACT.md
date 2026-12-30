@@ -1085,3 +1085,74 @@ different checkpoint roots to bypass ownership.
 
 Real ExtEPG/epgd reload, import and native VDR readback are still
 NOT_VERIFIED; the MLD owner proposal has not been adopted.
+
+
+## 26. Native VDR airing readback and interrupted first publication (IPTV.6l)
+
+Compare an exact XMLTV key and explicitly chosen native DVB/IPTV channel
+against a fresh, read-only VDR SVDRP response. The existing
+[`LSTE` command](https://github.com/vdr-projects/vdr/blob/master/svdrp.c)
+accepts a native channel ID and a Unix timestamp; the
+[EPG records](https://github.com/vdr-projects/vdr/wiki/VDR-File-Formats-and-Conventions#epg-data)
+contain a native event identity, start, duration and title. No new
+VDR/API command, service, polling or configuration is required.
+
+On the intended VDR, use the exact native channel ID, XMLTV channel key
+and the **original** XMLTV input used for publication. Set MINUTES to
+the configured time correction (zero if none). Choose an airing which
+is present in the input, using the same Unix timestamp for both commands:
+
+```sh
+(
+  set -o pipefail
+  CHANNEL='C-1-2-3'  # replace with the actual native channel ID
+  KEY='One.de'      # replace with the exact guide key, including any @feed
+  GUIDE='/path/to/original-guide.xml.gz'
+  MINUTES=0
+  AT=$(date +%s)
+  timeout 15s svdrpsend LSTE "$CHANNEL" AT "$AT" |
+    python3 -I -B addons/iptv/extepg.py --native-readback \
+      --native-id "$CHANNEL" --xmltv-id "$KEY" --xmltv "$GUIDE" \
+      --minutes "$MINUTES" --at "$AT"
+)
+```
+
+The same command supports `--svdrp-output /path/to/saved-reply.txt`
+instead of stdin if both commands were run at the same chosen timestamp.
+The helper bounds the reply to 1 MiB and checks the response framing,
+exact channel ID, completed events, and the requested time. A different
+channel, truncated or failed reply is not a successful observation.
+It compares the exact title and UTC start/end, including the configured
+time correction; no fuzzy matching or replacement of native events.
+Results contain counts, selected channel/time and only on an exact
+match the native event ID. No programme titles or provider credentials
+are returned.
+
+| Comparison | Meaning |
+| --- | --- |
+| exact_in_native_reply | One XMLTV airing and one VDR event match title and times exactly (exit 0). |
+| different_in_native_reply | Both present, but title or interval differs. |
+| not_observed | No event returned by the complete LSTE reply for the chosen time. |
+| no_expected_programme | Selected XMLTV channel has no airing at that timestamp. |
+| ambiguous | More than one expected or observed event covers that time. |
+
+Nonmatching valid observations exit 2; malformed/failed inputs exit 1.
+A matching native event still does **not** prove which EPG backend
+supplied it or that a just-completed import caused it. EIT or an existing
+identical event may explain the match, as may the operator's supplied
+saved reply. A nonmatch is not proof of failure; owner merge policy,
+reload delay, feed differences and time settings must be considered.
+All results retain `importVerified=false`. Do not trigger a retry,
+delete hashes, clear EPG, change timers or restart VDR based on this
+comparison. For real acceptance retain coherent before/after evidence
+on the same host, observe the owner import, verify actual native event
+detail, then separately test the existing timer/recording/playback flows
+with operator approval. Resource and uninterrupted-operation measurements
+remain real-system tasks.
+
+The epgd regression fixture additionally simulates an interruption after
+the first DVB fragment write but before registry commit: the already
+persisted source checkpoint prevents an opposite-owner handoff, the
+preview is read-only, and only explicit reapproval completes publication.
+Existing IPTV and foreign inputs remain preserved. No new recovery
+mechanism or persistent fields.

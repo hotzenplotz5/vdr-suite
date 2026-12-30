@@ -136,7 +136,25 @@ class PublicationTest(unittest.TestCase):
         self.assertIn(f'xmltv:{ext}:0 = {terrestrial}',first['fragment'])
         self.assertNotEqual(run('publish',['--approval','0'*64]).returncode,0)
         self.assertEqual(files(),original)
-        self.assertEqual(publish(first['publicationDigest'])['publication'],'owner_pending')
+        # Lose the first DVB registry commit after the fragment write.
+        # The source checkpoint must already identify epgd as its owner.
+        save = extepg.save_state
+        def fail_registry(path, state):
+            if path == iptv.registry:
+                raise OSError('interrupted registry write')
+            save(path, state)
+        with patch.object(extepg,'save_state',fail_registry), self.assertRaises(OSError):
+            extepg.dvb_epgd_main(target+inputs+['--approval',first['publicationDigest']], 'publish')
+        checkpoint=fx.root/('dvb-'+ONE+'.guide-state')
+        self.assertTrue(json.loads(checkpoint.read_bytes())['pending'])
+        self.assertNotIn('local/dvb:'+ONE,extepg.epgd_registry(iptv.registry)['sources'])
+        ext_cfg=extepg.dvb_manifest('local',ONE,'extepg',native,60,dict.fromkeys(native,1))
+        with self.assertRaises(ValueError):
+            extepg.dvb_publication_state(fx.root,ext_cfg,'127.0.0.1:8080')
+        after_failure=files(),checkpoint.read_bytes()
+        retry=preview()
+        self.assertEqual((files(),checkpoint.read_bytes()),after_failure)
+        self.assertEqual(publish(retry['publicationDigest'])['publication'],'owner_pending')
         self.assertEqual(fx.map.read_bytes(),before_map)
         self.assertIn(b'IPTV News',fx.xml.read_bytes())
         self.assertIn(b'Foreign',fx.xml.read_bytes())

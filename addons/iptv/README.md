@@ -102,6 +102,12 @@ existing private checkpoint directory; an interrupted handoff blocks the
 other backend. See [section 25](EPGD-IMPORT-CONTRACT.md#25-coordinated-dvb-backend-withdrawal-and-switch-iptv6k).
 No MLD owner adoption or epgd runtime import is claimed.
 
+For native EPG acceptance on either DVB or IPTV, compare a fresh
+`svdrpsend LSTE` reply against the exact XMLTV airing using the read-only
+`--native-readback` helper. See [section 26](EPGD-IMPORT-CONTRACT.md#26-native-vdr-airing-readback-and-interrupted-first-publication-iptv6l).
+An exact match confirms the supplied native event snapshot, not EPG
+provider attribution or a newly completed import.
+
 ### Scoped XMLTV mapping preview
 
 The optional IPTV runtime stages the existing guide helper under

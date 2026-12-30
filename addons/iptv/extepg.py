@@ -1155,6 +1155,100 @@ def dvb_owner_proposal(manifest, inventory, data, owner_map=None):
                     cfg, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
 
 
+def native_epg_events(data, native, at):
+    """Parse one complete SVDRP LSTE <channel-id> AT <unix-time> reply."""
+    check(len(data) <= 1 << 20 and b'\0' not in data)
+    channel = event = None
+    opened = finished = greeted = closed = False
+    events = []
+    for line in data.decode('utf-8').splitlines():
+        if line.startswith('220 '):
+            check(not (greeted or opened or finished or closed))
+            greeted = True
+        elif line.startswith('221 '):
+            check(finished and not closed)
+            closed = True
+        elif line == '215 End of EPG data':
+            check(not finished and channel is None and event is None)
+            finished = True
+        else:
+            check(not finished and not closed and line.startswith('215-'))
+            row = line[4:]
+            if row.startswith('C '):
+                check(not opened and channel is None and event is None)
+                channel = row[2:].split(' ', 1)[0]
+                check(channel == native)
+                opened = True
+            elif row == 'c':
+                check(channel is not None and event is None)
+                channel = None
+            elif row.startswith('E '):
+                check(channel is not None and event is None)
+                fields = row[2:].split()
+                check(len(fields) in (3, 4, 5) and all(
+                    re.fullmatch(r'[0-9]{1,19}', field) for field in fields[:3])
+                    and all(re.fullmatch(r'[a-fA-F0-9]{1,2}', field) for field in fields[3:]))
+                ident, start, duration = map(int, fields[:3])
+                check(0 <= ident <= 0xffffffff and duration > 0
+                      and start <= at < start + duration)
+                event = dict(id=ident, start=start, end=start + duration)
+            elif row.startswith('T '):
+                check(event is not None and 'title' not in event and row[2:].strip())
+                event['title'] = row[2:]
+            elif row == 'e':
+                check(event is not None and 'title' in event)
+                events.append(event)
+                event = None
+            else:
+                check(event is not None and len(row) >= 2 and
+                      row[0] in 'SDGRXV@' and row[1] == ' ')
+    check(finished and channel is None and event is None)
+    return events
+
+
+def native_readback(data, native, key, shift, at, reply):
+    """Compare exact title and UTC airing interval, never attribute the source."""
+    check(len(native) <= 256 and re.fullmatch(
+        r'(?:I-[0-9]+-[0-9]+-[0-9]+(?:-[0-9]+)?|' + DVB_NATIVE_ID + r')', native))
+    check(type(at) is int and 0 < at < 1 << 63 and abs(shift) <= 1440)
+    _, body = plan(data, {native: ''}, {native: key}, shift)
+    expected = []
+    for event in ET.fromstring(body).findall('programme'):
+        start, end = (int(stamp(event.get(k)).timestamp()) for k in ('start', 'stop'))
+        if start <= at < end:
+            expected.append((start, end, event.findtext('title')))
+    actual = native_epg_events(reply, native, at)
+    state = ('ambiguous' if len(expected) > 1 or len(actual) > 1 else
+             'no_expected_programme' if not expected else
+             'not_observed' if not actual else
+             'exact_in_native_reply' if expected[0] ==
+                (actual[0]['start'], actual[0]['end'], actual[0]['title']) else
+             'different_in_native_reply')
+    # No provider names, programme text, credentials or other channel IDs.
+    result = dict(nativeId=native, at=at, expected=len(expected), observed=len(actual),
+                  comparison=state, sourceAttribution='not_verified', importVerified=False)
+    if state == 'exact_in_native_reply':
+        result['eventId'] = actual[0]['id']
+    return result
+
+
+def native_readback_main(argv):
+    parser = argparse.ArgumentParser(description='Read-only XMLTV versus native VDR LSTE snapshot')
+    parser.add_argument('--native-id', required=True)
+    parser.add_argument('--xmltv-id', required=True)
+    parser.add_argument('--xmltv', type=Path, required=True)
+    parser.add_argument('--minutes', type=int, default=0)
+    parser.add_argument('--at', type=int, required=True)
+    parser.add_argument('--svdrp-output', default='-', help='Saved LSTE reply, or - for stdin')
+    args = parser.parse_args(argv)
+    data = decode_guide(owned_or_public_read(args.xmltv, LIMIT))
+    reply = (sys.stdin.buffer.read((1 << 20) + 1) if args.svdrp_output == '-' else
+             owned_or_public_read(Path(args.svdrp_output), 1 << 20))
+    result = native_readback(data, args.native_id, args.xmltv_id, args.minutes, args.at, reply)
+    print(json.dumps(result, separators=(',', ':')))
+    return 0 if result['comparison'] == 'exact_in_native_reply' else 2
+
+
 def dvb_extepg_rows(data, source):
     check(b'\0' not in data)
     result = []
@@ -2087,6 +2181,8 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1:2] == ['--native-readback']:
+            sys.exit(native_readback_main(sys.argv[2:]))
         if sys.argv[1:2] == ['--discover-backends']:
             sys.exit(discovery_main(sys.argv[2:]))
         if sys.argv[1:2] == ['--dvb-mapping-preview']:
@@ -2103,6 +2199,8 @@ if __name__ == '__main__':
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
+        if sys.argv[1:2] == ['--native-readback']:
+            sys.exit('EPG-Lesebestätigung unvollständig. XMLTV, Kanal-ID, Zeitpunkt und LSTE-Antwort prüfen.')
         if sys.argv[1:2] in (['--dvb-epgd-preview'], ['--dvb-epgd-publish'], ['--dvb-epgd-remove']):
             sys.exit('DVB-epgd-Übergabe nicht bestätigt. Zuordnung, Eigentümerdateien und Vorschau prüfen.')
         if sys.argv[1:2] in (['--dvb-extepg-publish'], ['--dvb-extepg-remove']):

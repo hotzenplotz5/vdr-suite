@@ -28,6 +28,65 @@ GUIDE = b'''<tv>
 
 
 class GuideTest(unittest.TestCase):
+    def test_native_readback_exact_scope_time_and_source(self):
+        # The guide spans the autumn clock change. Compare corrected UTC
+        # instants, not local clock labels or provider/channel names.
+        start = int(extepg.stamp('20261025024500 +0200').timestamp()) + 600
+        end = int(extepg.stamp('20261025021500 +0100').timestamp()) + 600
+        at = start + 60
+        def reply(native, title='News', begin=start, duration=end-start, extra=''):
+            return (f'220 fixture SVDRP VideoDiskRecorder\n215-C {native} Test\n'
+                    f'215-E 123 {begin} {duration} 4E 01\n215-T {title}\n'
+                    '215-D details not disclosed\n215-e\n' + extra +
+                    '215-c\n215 End of EPG data\n221 fixture closing connection\n').encode()
+        def verify(channel, data, guide=GUIDE, shift=10, instant=at):
+            return extepg.native_readback(guide, channel, 'One.de', shift, instant, data)
+        for channel in (ID, 'S19.2E-1-2-3-4', 'C-1-2-3', 'T-1-2-3'):
+            result = verify(channel, reply(channel))
+            self.assertEqual(result['comparison'], 'exact_in_native_reply')
+            self.assertEqual(result['eventId'], 123)
+            self.assertFalse(result['importVerified'])
+            self.assertEqual(result['sourceAttribution'], 'not_verified')
+            self.assertNotIn('News', json.dumps(result))
+        for changed in (reply(ID, title='Other'), reply(ID, duration=end-start+60),
+                        reply(ID, begin=start-60)):
+            self.assertEqual(verify(ID, changed)['comparison'], 'different_in_native_reply')
+        self.assertEqual(verify(ID, b'215 End of EPG data\n')['comparison'], 'not_observed')
+        self.assertEqual(verify(ID, reply(ID, begin=end, duration=60), instant=end)['comparison'],
+                         'no_expected_programme')
+        duplicate = f'215-E 456 {start} {end-start} 00 01\n215-T News\n215-e\n'
+        self.assertEqual(verify(ID, reply(ID, extra=duplicate))['comparison'], 'ambiguous')
+        repeated_guide = GUIDE.replace(b'</tv>', GUIDE[GUIDE.index(b'<programme'):GUIDE.index(b'</tv>')]+b'</tv>')
+        self.assertEqual(verify(ID, reply(ID), repeated_guide)['comparison'], 'ambiguous')
+        for bad in (reply('I-1-10002-1'), reply(ID).replace(b'215-e\n', b''),
+                    reply(ID).replace(b'215 End of EPG data\n', b''),
+                    reply(ID).replace(b'215-T News\n', b'215-T News\n215-T News\n'),
+                    reply(ID, begin=end), b'550 Channel not defined\n',
+                    reply(ID)+b'550 failed\n', b'x'*(1<<20)+b'x'):
+            with self.assertRaises((ValueError, UnicodeError)):
+                verify(ID, bad)
+        # Production CLI uses the same bounded input parser, from a pipe
+        # or saved file, and never needs a database/owner/service.
+        with tempfile.TemporaryDirectory() as root:
+            guide = Path(root)/'guide.xml.gz'
+            guide.write_bytes(gzip.compress(GUIDE))
+            cmd = [sys.executable,'-I','-B',str(Path(extepg.__file__)), '--native-readback',
+                   '--native-id',ID,'--xmltv-id','One.de','--xmltv',str(guide),
+                   '--minutes','10','--at',str(at)]
+            original = guide.read_bytes()
+            for payload, code in ((reply(ID),0),(reply(ID,title='Other'),2),(b'550 error',1)):
+                run = subprocess.run(cmd,input=payload,capture_output=True,timeout=10)
+                self.assertEqual(run.returncode,code,run.stderr)
+                if code != 1:
+                    self.assertFalse(json.loads(run.stdout)['importVerified'])
+            snapshot=Path(root)/'vdr.txt'
+            snapshot.write_bytes(reply(ID))
+            run=subprocess.run(cmd+['--svdrp-output',str(snapshot)],capture_output=True,timeout=10)
+            self.assertEqual(run.returncode,0,run.stderr)
+            self.assertEqual(guide.read_bytes(),original)
+            self.assertEqual(snapshot.read_bytes(),reply(ID))
+            self.assertEqual(set(Path(root).iterdir()),{guide,snapshot})
+
     def test_provider(self):
         for url in ['http://example.org/a', 'https://user:pass@example.org/',
                     'https://example.org:8080/a', 'https://example.org/a#token']:
