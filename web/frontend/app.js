@@ -4430,10 +4430,12 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   loadLabel.appendChild(load);
   const save=node('button',tr('saveMapping','Zuordnungsliste speichern'));
   save.type='button';
+  const saveCatalog=node('button',tr('saveCatalog','Senderbestand für EPG-Übergabe speichern'));
+  saveCatalog.type='button';
   const clear=node('button',tr('clearMapping','Neue leere Zuordnungsliste'));
   clear.type='button';
   const draftStatus=node('p','');draftStatus.setAttribute('role','status');
-  for (const element of [addButton,targetLabel,minutesLabel,list,loadLabel,save,clear,draftStatus]) draftBox.appendChild(element);
+  for (const element of [addButton,targetLabel,minutesLabel,list,loadLabel,save,saveCatalog,clear,draftStatus]) draftBox.appendChild(element);
   let draft=new Map(), sourceId='', importGeneration=0, exportRead=null;
   let root = null, index = new Map(), fileRead = null, inventoryRead = null, disposed = false;
   const current = () => !disposed && isCurrent();
@@ -4529,7 +4531,7 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
       if (current() && generation===importGeneration) draftStatus.textContent=tr('mappingFileError','Ungültige Zuordnungsliste oder anderes Backend. Die bisherige Liste bleibt erhalten.');
     } finally { if (current() && generation===importGeneration) load.value=''; }
   }
-  async function exportDraft() {
+  async function exportDraft(catalogOnly=false) {
     if (!current()) return;
     changeDraft();
     let cfg;
@@ -4557,12 +4559,26 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
       if (invalid.length) {
         draftStatus.textContent=tr('draftInvalid','Zuordnungen nicht bestätigt: ')+invalid.map(([id,key])=>id+' → '+key).join(', ');return;
       }
-      const url=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)+'\n'],{type:'application/json'}));
-      const anchor=document.createElement('a');anchor.href=url;anchor.download='vdr-suite-dvb-'+sourceId+'.json';
+      // The helper's existing catalog contract requires a complete native
+      // inventory, not merely the mapped stations. Export only the fields
+      // it actually consumes, never stream locators, names or metadata.
+      const exported = catalogOnly ? {
+        items:catalog.items.map(({backendId,channelId})=>({backendId,channelId})),
+        page:{limit:catalog.page.limit,hasMore:false,nextCursor:null},
+        meta:{partial:false,sources:[{backendId,state:'ok'}]},
+        links:{self:catalog.links.self,next:null}
+      } : cfg;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(exported,null,2)+'\n'],{type:'application/json'}));
+      const anchor=document.createElement('a');anchor.href=url;
+      anchor.download='vdr-suite-dvb-'+sourceId+(catalogOnly?'-catalog':'')+'.json';
       try { anchor.click(); } finally { setTimeout(()=>URL.revokeObjectURL(url),0); }
-      draftStatus.textContent=tr('exportedMapping','Datei zum Speichern bereitgestellt. Kein EPG-Import.');
+      draftStatus.textContent=catalogOnly
+        ? tr('exportedCatalog','Senderbestand zum Speichern bereitgestellt. Für die EPG-Übergabe werden auch die Zuordnungsliste und die ursprüngliche XMLTV-Datei benötigt.')
+        : tr('exportedMapping','Datei zum Speichern bereitgestellt. Kein EPG-Import.');
     } catch (_) {
-      if (active()) draftStatus.textContent=tr('exportError','Zuordnungsliste konnte nicht gespeichert werden. Senderbestand und Browser prüfen.');
+      if (active()) draftStatus.textContent=catalogOnly
+        ? tr('catalogExportError','Senderbestand konnte nicht gespeichert werden. Senderbestand und Browser prüfen.')
+        : tr('exportError','Zuordnungsliste konnte nicht gespeichert werden. Senderbestand und Browser prüfen.');
     } finally { if(exportRead===owner)exportRead=null;if(inventoryRead===owner)inventoryRead=null; }
   }
   async function checkMapping(add=false) {
@@ -4615,7 +4631,8 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   target.addEventListener('change',()=>{changeDraft();for(const row of draft.values())row.priority=null;renderDraft();if(draft.size)draftStatus.textContent=tr('prioritiesChanged','Für das gewählte EPG-System bitte Prioritäten neu auswählen.');});
   minutes.addEventListener('input',changeDraft);
   load.addEventListener('change',importDraft);
-  save.addEventListener('click',exportDraft);
+  save.addEventListener('click',()=>exportDraft());
+  saveCatalog.addEventListener('click',()=>exportDraft(true));
   clear.addEventListener('click',newDraft);
   for (const element of [fileLabel,search,choices,checkButton,status,results,draftBox]) details.appendChild(element);
   parent.appendChild(details);

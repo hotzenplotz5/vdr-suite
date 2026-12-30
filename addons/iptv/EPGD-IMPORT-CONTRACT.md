@@ -882,10 +882,26 @@ invalid guide prevents creation of that export; the draft remains
 editable. File, channel, configuration and navigation changes invalidate
 outstanding save evidence. No second EPG owner, server-side persistent
 state, provider fetch/upload, polling, privilege change or automatic
-publication. The section 21 helper revalidates the manifest against an
-operator-supplied catalog and XMLTV file before preparing the native owner
-proposal. Native owner application, installed browser, EPG reload/import
-and VDR cache acceptance remain NOT_VERIFIED.
+publication. **Senderbestand für EPG-Übergabe speichern** now exports the complete
+checked catalog as `vdr-suite-dvb-<source-id>-catalog.json`, with only
+the existing helper's required backend/channel identity and completeness
+fields (no channel names, provider URLs or other metadata). It uses the
+same fresh scoped inventory/XMLTV validation as saving the mapping;
+two explicit saves avoid an automatic multi-download. Old manifest files
+and both local publication commands retain their existing formats. Use
+the saved mapping, catalog and original XMLTV file in sections 23/24.
+They are operator-owned snapshots, not authorizations or proof of a
+current native mapping. The section 21 helper independently revalidates
+them before preparing the native owner proposal.
+
+Direct browser publication remains open: the existing IPTV publication
+route requires a genuine IPTV source with current generation/revision and
+configured private provider/target. Do not invent an IPTV source for DVB
+or upload the local file through an unrelated existing route. An explicit
+DVB API handoff would need its own approved input/owner contract and reuse
+of the existing administrator authorization, worker and operation owner.
+Native owner application, installed browser, EPG reload/import and VDR
+cache acceptance remain NOT_VERIFIED.
 
 
 ## 23. Explicit DVB ExtEPG source import (IPTV.6g)

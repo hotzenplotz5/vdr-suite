@@ -80,7 +80,10 @@ The common VDR & Backend Settings also support collecting multiple DVB
 mappings and reopening/saving the same portable file locally, with explicit
 owner-specific priorities and revalidation on save. See
 [section 22](EPGD-IMPORT-CONTRACT.md#22-dvb-mapping-list-in-settings-iptv6g).
-This is not a native EPG import.
+Save both the mapping list and **Senderbestand für EPG-Übergabe speichern**
+to obtain the two existing JSON inputs for the local owner helper. Use
+the original XMLTV file alongside them. No upload or native EPG import
+occurs in this browser step.
 
 For ExtEPG, include a current native mapping export (`--extepg-map`)
 and the existing Suite database location (`--database`) in the owner
