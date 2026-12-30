@@ -1308,3 +1308,56 @@ Production HTTP integration still has to connect the existing admin/CSRF
 gate, a bounded upload ingress before buffering, the native snapshot
 owner and Settings UI to this interface. Nothing in this slice registers
 a new HTTP route or claims an installed backend/import is verified.
+
+
+
+## 30. DVB HTTP preview and publication (IPTV.6g/6k)
+
+The existing administrator Browser Session/CSRF gate admits POST
+`/api/v1/addons/iptv/dvb-guide-preview` and
+`/api/v1/addons/iptv/dvb-guide-publish`. The current local backend write
+policy, durable admin grant and runtime generation are reused without
+requiring an active IPTV source or IPTV activation. No new permission or
+service. The security audit does not extract operation IDs from uploaded
+binary content. The existing worker and its journal remain authoritative.
+
+Wire format: one UTF-8 JSON metadata line (maximum 2048 bytes, followed by
+LF), then exactly `mappingBytes` mapping bytes, `xmltvBytes` raw or compressed
+XMLTV bytes and `ownerBytes` ExtEPG owner-export bytes, in that order. The
+metadata keys are ordered as in this example (lengths illustrative):
+
+```json
+{"backendId":"local","sourceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":"epgd","profileId":"","approval":"","mappingBytes":100,"xmltvBytes":200,"ownerBytes":0}
+```
+
+The existing input bounds are 1 MiB mapping, 64 MiB guide and 16 MiB
+ExtEPG export; epgd has zero owner bytes. The request uses fixed
+Content-Length; malformed, duplicate or transfer-encoded length is
+rejected with 400, exceeding the total wire limit with 413. These are
+route-specific checks performed before receiving further body bytes.
+Existing listener authentication runs on the complete request; this is
+a per-request upload bound, not a pre-authenticated streaming transport
+or a new global connection limit. No file paths, actor, generation or
+native inventory are client fields. A malformed envelope returns 422.
+
+Preview uses an empty approval and returns the existing redacted mapping,
+digest and native-import status. Publication supplies that digest plus
+the existing Idempotency-Key header, and returns 202 with operation ID and
+state. It is not proof of imported EPG. Each complete request acquires
+the existing native full-catalog projection on the serial Core owner,
+validates completeness, backend and distinct IDs, and captures an
+immutable sorted identity-only snapshot. This avoids reading the mutable
+backend registry on the worker thread. Preview uses the existing deferred
+read completion, publication the existing durable worker; the same
+admin/generation callback is rechecked on both paths. Snapshot changes
+between requests change the helper approval; no browser-supplied catalog
+can substitute for it.
+
+Focused tests cover binary envelope, mismatched lengths and private
+metadata, complete native inventory, real TCP ingress for malformed and
+oversized lengths, ordinary fragmented request regression and existing
+admin/CSRF gate behavior. Core daemon initialization and HTTP router
+syntax compilation passed. The full listener suite encountered a
+native OSD Unix-socket fixture failure locally; the targeted TCP tests
+passed independently. No production installation or live import
+acceptance performed. Settings UI is still to be connected.

@@ -161,14 +161,17 @@ public:
                         path == "/api/v1/addons/music/activation" ||
                         path == "/api/v1/addons/weather/activation" ||
                         path == "/api/v1/addons/iptv/activation");
+        const bool isDvbGuideMutation = isPost &&
+            (path == "/api/v1/addons/iptv/dvb-guide-preview" ||
+             path == "/api/v1/addons/iptv/dvb-guide-publish");
         const bool isAddonSourceMutation =
-            isPost && (path == "/api/v1/addons/rectools/sources" ||
+            isDvbGuideMutation || (isPost && (path == "/api/v1/addons/rectools/sources" ||
                        path == "/api/v1/addons/image/sources" ||
                        path == "/api/v1/addons/iptv/sources" ||
                        path == "/api/v1/addons/iptv/refresh" ||
                        path == "/api/v1/addons/iptv/import" ||
                        path == "/api/v1/addons/iptv/guide-publish" ||
-                       path == "/api/v1/addons/weather/settings");
+                       path == "/api/v1/addons/weather/settings"));
         const bool isAddonSourceRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/sources" ||
@@ -3343,7 +3346,7 @@ public:
                 "A verified Browser Session is required", "");
         }
         AuthorizationRequest requestToAuthorize;
-        requestToAuthorize.backendId = jsonStringValue(request.body, "backendId");
+        requestToAuthorize.backendId = isDvbGuideMutation ? "*" : jsonStringValue(request.body, "backendId");
         bool recordingActionSupported = true;
         bool publicAccountMutationSupported = true;
 
@@ -3777,7 +3780,7 @@ public:
             }
         }
 
-        const std::string operationId = (isMusicMutation || path == "/api/v1/addons/weather/settings") ? std::string{} : jsonStringValue(request.body, "operationId");
+        const std::string operationId = (isDvbGuideMutation || isMusicMutation || path == "/api/v1/addons/weather/settings") ? std::string{} : jsonStringValue(request.body, "operationId");
 
         if (gate.browserAuthenticated &&
             (browserSessionAuthenticator_ == nullptr ||

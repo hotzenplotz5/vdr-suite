@@ -30,6 +30,7 @@
 #include "../../../addons/music/include/MusicMutationApi.h"
 #include "../../../addons/weather/include/WeatherApi.h"
 #include "../../../addons/iptv/include/IptvBrowseApi.h"
+#include "DvbGuideHttpRequest.h"
 #include "../../../addons/iptv/include/IptvCatalogLogos.h"
 #include "../../../addons/iptv/include/IptvSourceMutation.h"
 #include "BackendRuntimeGeneration.h"
@@ -8008,16 +8009,18 @@ bool DaemonRuntime::initialize()
         enabled = repository && intent.intent.desiredEnabled;
         return std::nullopt;
     };
-    const auto authorizeRefresh=[this](const std::string& backend,const std::string& actorId,
+    const auto guideActorAuthorized=[this](const std::string& actorId) {
+        if(!backendAgentIdentityRepository_||!mediaImportGrantRepository_)return false;
+        const auto identity=backendAgentIdentityRepository_->findActor(actorId);
+        if(!identity||!identity->active||identity->revoked||identity->type!=ActorType::User)return false;
+        const auto grants=mediaImportGrantRepository_->findActiveGrantsForActor(actorId);
+        return grants.available&&std::any_of(grants.grants.begin(),grants.grants.end(),
+            [](const PermissionGrant& g){return g.permission=="role.admin"&&g.backendId=="*";});
+    };
+    const auto authorizeRefresh=[this,guideActorAuthorized](const std::string& backend,const std::string& actorId,
         std::int64_t activationRevision)->std::uint64_t {
                 auto lease=database_.acquireTransactionLease();
-                if(!backendAgentIdentityRepository_||!mediaImportGrantRepository_||!mediaImportActivationIntents_)
-                    return 0;
-                const auto identity=backendAgentIdentityRepository_->findActor(actorId);
-                if(!identity||!identity->active||identity->revoked||identity->type!=ActorType::User)return 0;
-                const auto grants=mediaImportGrantRepository_->findActiveGrantsForActor(actorId);
-                if(!grants.available||std::none_of(grants.grants.begin(),grants.grants.end(),
-                    [](const PermissionGrant& g){return g.permission=="role.admin"&&g.backendId=="*";}))return 0;
+                if(!mediaImportActivationIntents_||!guideActorAuthorized(actorId))return 0;
                 const auto current=mediaImportActivationIntents_->readForAdmission("iptv",backend);
                 return current.status==vdrsuite::addons::IntentStatus::ok&&current.intent.desiredEnabled&&
                     current.intent.revision==activationRevision ?
@@ -8096,6 +8099,72 @@ bool DaemonRuntime::initialize()
         }
         return helper;
     };
+    browserHttpServer->setDvbGuideMutation(
+        [this,guideHelper,guideActorAuthorized](const RequestSecurityContext& actor,const std::string& body,
+            const std::string& key,bool publish,DeferredProviderRead* deferred)->ApiResponse {
+            using namespace vdrsuite::iptv;
+            DvbGuideHttpRequest q;
+            if(!parseDvbGuideHttpRequest(body,publish,q))
+                return browse_detail::error(422,"invalid_dvb_guide_request");
+            auto* worker=iptvRefreshOperations_.get();
+            if(!worker||!backendRegistryService_||!backendAccessPolicy_)
+                return browse_detail::error(503,"dvb_guide_unavailable");
+            const auto backend=backendRegistryService_->getBackend(q.inputs.backend);
+            if(!backend||!backend->enabled||q.inputs.backend!=config_.suiteBridge().backendId)
+                return browse_detail::error(404,"dvb_guide_backend_unavailable");
+            const auto access=backendAccessPolicy_->canWriteToBackend(*backendRegistryService_,q.inputs.backend);
+            if(!access.backendFound||!access.allowed||access.readOnly)
+                return browse_detail::error(403,"dvb_guide_backend_write_denied");
+            q.inputs.actor=actor.actor.actorId;
+            {
+                auto lease=database_.acquireTransactionLease();
+                if(!guideActorAuthorized(q.inputs.actor))
+                    return browse_detail::error(403,"dvb_guide_denied");
+                q.inputs.generation=BackendRuntimeGenerationRepository(database_).latestGeneration(q.inputs.backend);
+            }
+            if(!q.inputs.generation)return browse_detail::error(503,"dvb_guide_backend_generation_unavailable");
+            const auto admission=[this,guideActorAuthorized,backend=q.inputs.backend,actorId=q.inputs.actor,
+                generation=q.inputs.generation] {
+                auto lease=database_.acquireTransactionLease();
+                return guideActorAuthorized(actorId)&&
+                    BackendRuntimeGenerationRepository(database_).latestGeneration(backend)==generation;
+            };
+            const auto helper=guideHelper();
+            if(helper.empty()||database_.filename().empty())return browse_detail::error(503,"dvb_guide_unavailable");
+            const DvbGuideWorker bridge(helper,std::filesystem::absolute(database_.filename()));
+            PublicChannelCollectionRequest catalog;
+            catalog.backendIds={q.inputs.backend};catalog.fullCatalog=true;catalog.nativeChannelOrder=true;
+            auto inventory=dvbGuideInventory(q.inputs.backend,PublicApiRuntime::instance().lookupChannelCollection(catalog));
+            if(!inventory)return browse_detail::error(503,"dvb_guide_native_inventory_unavailable");
+            // The serial owner's current full snapshot is immutable once
+            // handed to the worker. Reacquire for every preview/publication.
+            const DvbGuideWorker::Inventory snapshot=[inventory=std::make_shared<const std::string>(std::move(*inventory))] {
+                return std::optional<std::string>(*inventory);
+            };
+            if(publish) {
+                const auto result=bridge.submit(*worker,std::move(q.inputs),snapshot,admission,key,q.approval);
+                if(result.errorCode)return browse_detail::error(result.statusCode,result.errorCode);
+                return browse_detail::json(202,"{\"operationId\":"+browse_detail::quote(result.operation.operationId)+
+                    ",\"state\":"+browse_detail::quote(vdrsuite::operations::mutationOperationStateName(result.operation.state))+"}");
+            }
+            if(!deferred)return browse_detail::error(503,"dvb_guide_preview_unavailable");
+            const auto scope=q.inputs.backend;
+            const CacheRefreshScheduler schedule=[this,worker](const std::string&,std::function<void()> read) {
+                return worker->startRead([this,read=std::move(read)] {
+                    read();recordingCompletionWakeup_.notify();
+                });
+            };
+            if(tryDeferProviderRead<ApiResponse>(schedule,scope,
+                [bridge,inputs=std::move(q.inputs),snapshot,admission,worker] {
+                    const auto preview=bridge.preview(inputs,snapshot,admission,worker->stopRequested());
+                    return preview?dvbGuidePreviewResponse(inputs,*preview):
+                        browse_detail::error(503,"dvb_guide_preview_failed");
+                },[admission](ApiResponse result) {
+                    if(!admission())return browse_detail::error(409,"dvb_guide_preview_changed");
+                    return result;
+                },*deferred))return {};
+            return browse_detail::error(409,"dvb_guide_preview_busy");
+        });
     const auto sourceOperation=[this,iptvAdmission,authorizeRefresh,guideHelper](bool native,bool guide=false) {
         return [this,iptvAdmission,native,guide,authorizeRefresh,guideHelper](const RequestSecurityContext& actor,const std::string& body,
             const std::string& idempotencyKey)->ApiResponse {

@@ -134,6 +134,9 @@ public:
     void setIptvSourceMutation(AddonSourceMutation mutation) { iptvSourceMutation_=std::move(mutation); }
     using IptvRefreshMutation=std::function<ApiResponse(const RequestSecurityContext&,
         const std::string&,const std::string&)>;
+    using DvbGuideMutation=std::function<ApiResponse(const RequestSecurityContext&,
+        const std::string&,const std::string&,bool,DeferredProviderRead*)>;
+    void setDvbGuideMutation(DvbGuideMutation mutation) {dvbGuideMutation_=std::move(mutation);}
     void setIptvGuideMutation(IptvRefreshMutation mutation) {iptvGuideMutation_=std::move(mutation);}
     void setIptvImportMutation(IptvRefreshMutation mutation) {iptvImportMutation_=std::move(mutation);}
     void setIptvRefreshMutation(IptvRefreshMutation mutation) {iptvRefreshMutation_=std::move(mutation);}
@@ -190,6 +193,7 @@ private:
     IptvBrowseLookup iptvBrowseLookup_;
     AddonSourceMutation iptvSourceMutation_;
     IptvRefreshMutation iptvRefreshMutation_,iptvImportMutation_,iptvGuideMutation_;
+    DvbGuideMutation dvbGuideMutation_;
     IptvPlaybackMutation iptvPlaybackMutation_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>

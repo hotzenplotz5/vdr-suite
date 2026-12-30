@@ -160,14 +160,17 @@ int main()
     }
     assert(fixture.grantRepository.revokeGrant(fixture.actorId,"recordings.view","default"));
 
-    for(const std::string endpoint : {"import","guide-publish"}) {
+    for(const std::string endpoint : {"import","guide-publish","dvb-guide-preview","dvb-guide-publish"}) {
         auto request=fixture.mutationRequest("/api/v1/addons/iptv/"+endpoint,"default");
         assert(!fixture.gate.evaluate(request).allowed);
         fixture.addBrowserAuthentication(request,true);
         assert(fixture.gate.evaluate(request).rejection.statusCode==403);
         assert(fixture.grantRepository.ensureGrant(fixture.actorId,"role.admin","*"));
+        if(endpoint.rfind("dvb-guide-",0)==0)
+            request.body+="\n{\"operationId\":\"PRIVATE-UPLOADED-CONTENT\"}";
         const auto admitted=fixture.gate.evaluate(request);
         assert(admitted.allowed&&admitted.authorizationDecision.permission=="role.admin");
+        if(endpoint.rfind("dvb-guide-",0)==0)assert(admitted.operationId.empty());
         request.headers.erase("X-CSRF-Token");
         assert(fixture.gate.evaluate(request).rejection.statusCode==403);
         assert(fixture.grantRepository.revokeGrant(fixture.actorId,"role.admin","*"));

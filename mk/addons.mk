@@ -1012,6 +1012,8 @@ test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I core/daemon/include -I core/media/include -I core/agent/include -I addons/iptv/include -I core/addons/include -I core/operations/include -I core/sqlite/include \
 		core/media/src/MediaProcessRunner.cpp addons/iptv/tests/test_dvb_guide_worker.cpp -lcrypto -o "$(BUILD_DIR)/addons/test_dvb_guide_worker"
 	"$(BUILD_DIR)/addons/test_dvb_guide_worker"
+	$(CXX) $(CXXFLAGS) -Werror addons/iptv/tests/test_dvb_guide_http_request.cpp -o "$(BUILD_DIR)/addons/test_dvb_guide_http_request"
+	"$(BUILD_DIR)/addons/test_dvb_guide_http_request"
 	DVB_GUIDE_WORKER_TEST="$(abspath $(BUILD_DIR)/addons/test_dvb_guide_worker)" python3 -B addons/iptv/tests/test_epgd_publication.py
 	python3 -B addons/iptv/tests/test_mld_channelmap_owner.py
 	python3 -B addons/iptv/tests/test_check_recording.py

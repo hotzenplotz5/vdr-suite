@@ -1,4 +1,5 @@
 #include "TestHttpServer.h"
+#include "DvbGuideHttpIngress.h"
 #include "LocalMediaEncodingAdmin.h"
 #include "TestDatabasePath.h"
 
@@ -2491,6 +2492,14 @@ HttpServerResponse TestHttpServer::handleRequest(
             apiResponse=iptvPlaybackMutation_
                 ? iptvPlaybackMutation_(gate.context,request.body,gate.authorizationDecision.backendId)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_stream_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (vdrsuite::http::dvb_guide::route(request.path))
+        {
+            apiResponse=dvbGuideMutation_
+                ? dvbGuideMutation_(gate.context,request.body,requestHeaderValue(request,"Idempotency-Key"),
+                    pathWithoutQuery(request.path)==vdrsuite::http::dvb_guide::Publish,
+                    request.deferLiveTimerRead?&deferredProviderRead:nullptr)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"dvb_guide_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/guide-publish")
         {

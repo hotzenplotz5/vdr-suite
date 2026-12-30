@@ -3,6 +3,7 @@
 #include "CoreHomeReadTiming.h"
 
 #include "HttpServerRequest.h"
+#include "DvbGuideHttpIngress.h"
 #include "HttpServerResponse.h"
 #include "DeviceLiveEventHub.h"
 #include "BrowserLiveEventSubscription.h"
@@ -336,6 +337,7 @@ std::string reasonPhrase(int statusCode)
     if (statusCode == 404) return "Not Found";
     if (statusCode == 405) return "Method Not Allowed";
     if (statusCode == 409) return "Conflict";
+    if (statusCode == 413) return "Payload Too Large";
     if (statusCode == 500) return "Internal Server Error";
     if (statusCode == 503) return "Service Unavailable";
     return "OK";
@@ -486,6 +488,8 @@ struct PendingHttpRequest {
     HttpServerRequest request;
     std::size_t expectedContentLength = 0;
     bool parsed = false;
+    bool dvbUpload = false;
+    int ingressError = 0;
 
     PendingHttpRequest(int fd, bool localPeer) : local(localPeer), socket(fd) {}
     ~PendingHttpRequest() { if (socket >= 0) ::close(socket); }
@@ -509,10 +513,19 @@ struct PendingHttpRequest {
                 headers.append(buffer, static_cast<std::size_t>(count));
                 if (!hasCompleteHeaders(headers)) continue;
                 request = parseRequest(headers);
-                expectedContentLength = contentLength(request);
+                dvbUpload = request.method=="POST" && vdrsuite::http::dvb_guide::route(request.path);
+                if (dvbUpload) {
+                    ingressError = vdrsuite::http::dvb_guide::contentLength(headers,expectedContentLength);
+                    if (!ingressError && request.body.size()>expectedContentLength) ingressError=400;
+                    if (ingressError) return Read::complete;
+                } else expectedContentLength = contentLength(request);
                 parsed = true;
                 std::string{}.swap(headers);
             } else {
+                if (dvbUpload && static_cast<std::size_t>(count)>expectedContentLength-request.body.size()) {
+                    ingressError=400;
+                    return Read::complete;
+                }
                 request.body.append(buffer, static_cast<std::size_t>(count));
             }
             if (hasCompleteBody(request, expectedContentLength))
@@ -1432,6 +1445,18 @@ int SimpleHttpListener::runUntilStopped()
             reportCorePerf("http.socket_write", started);
             return written;
         };
+
+        if (completed->ingressError) {
+            HttpServerResponse invalid;
+            invalid.statusCode=completed->ingressError;
+            invalid.headers["Content-Type"]="application/json";
+            invalid.headers["Cache-Control"]="no-store";
+            invalid.body=completed->ingressError==413?R"({"error":{"code":"dvb_guide_upload_too_large"}})":
+                R"({"error":{"code":"invalid_dvb_guide_upload_length"}})";
+            writeClientResponse(serializeResponse(invalid,false));
+            close(clientSocket);
+            continue;
+        }
 
         std::string rawResponse;
         bool imageResponse = false;

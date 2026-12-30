@@ -1,4 +1,5 @@
 #include "SimpleHttpListener.h"
+#include "DvbGuideHttpIngress.h"
 #include "HttpListenerWakeup.h"
 
 #include <algorithm>
@@ -431,6 +432,47 @@ void testFragmentedRequestBodyPreservesBytes()
     assert(end != std::string::npos);
     assert(response.find("Content-Length: " + std::to_string(payload.size()) + "\r\n") != std::string::npos);
     assert(response.substr(end + 4) == payload);
+}
+
+void testDvbGuideUploadIngress()
+{
+    using namespace vdrsuite::http::dvb_guide;
+    class EchoServer : public IHttpServer {
+    public:
+        mutable std::atomic<int> calls{0};
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override {
+            ++calls;
+            HttpServerResponse response;
+            response.body=request.body;
+            return response;
+        }
+    } server;
+    const int port=reserveAvailablePort();
+    std::atomic<bool> stopped{false};
+    HttpListenerWakeup wakeup;
+    SimpleHttpListener listener("127.0.0.1",port,server,[&]{return stopped.load();},[]{},std::chrono::seconds(5));
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&]{assert(listener.runUntilStopped()==0);});
+    const auto request=[&](const std::string& path,const std::string& headers,const std::string& body) {
+        const int client=connectWithRetry(port);
+        sendAll(client,"POST "+path+" HTTP/1.1\r\nHost: localhost\r\n"+headers+"Connection: close\r\n\r\n"+body);
+        const auto result=receiveAll(client);
+        close(client);
+        return result;
+    };
+    const std::string path(Preview);
+    assert(request(path,"Content-Length: "+std::to_string(BodyLimit+1)+"\r\n","").find("HTTP/1.1 413")==0);
+    assert(request(path+"?x=1","content-length: 9999999999999999999999999\r\n","").find("HTTP/1.1 413")==0);
+    assert(request(path,"Content-Length: 4\r\ncontent-length: 4\r\n","").find("HTTP/1.1 400")==0);
+    assert(request(path,"Transfer-Encoding: chunked\r\nContent-Length: 4\r\n","").find("HTTP/1.1 400")==0);
+    assert(request(path,"","").find("HTTP/1.1 400")==0);
+    assert(server.calls==0);
+    const std::string binary("a\0b\n",4);
+    const auto valid=request(path,"content-length: 4\r\n",binary);
+    assert(valid.find("HTTP/1.1 200")==0&&valid.substr(valid.find("\r\n\r\n")+4)==binary);
+    assert(request("/echo","Content-Length: 4\r\n",binary).find("HTTP/1.1 200")==0);
+    assert(server.calls==2);
+    stopped=true;wakeup.notify();worker.join();
 }
 
 void testWorkerWakePrecedesSimultaneouslyReadyClient()
@@ -1241,6 +1283,7 @@ int main()
     testPartialRequestTimeout();
     testIncompleteRequestsDoNotBlockDispatch();
     testFragmentedRequestBodyPreservesBytes();
+    testDvbGuideUploadIngress();
     testWorkerWakePrecedesSimultaneouslyReadyClient();
     testWorkerWakeDuringPartialRequest(false);
     testWorkerWakeDuringPartialRequest(true);
