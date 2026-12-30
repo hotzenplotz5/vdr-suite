@@ -714,4 +714,126 @@ async function run(){
   password.value='private';picker.emit('change');assert.equal(password.value,'');
   password.value='private';owner.dispose();assert.equal(password.value,'');console.log('IPTV mount and settings: PASS');
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+async function runVod(){
+  const parent=doc.createElement('main'),stream=events(),reads=[],metadata=[],images=[],revoked=[];
+  const id='a'.repeat(32),id2='c'.repeat(32),liveGeneration='b'.repeat(32),vodGeneration='d'.repeat(32),vodGeneration2='e'.repeat(32);
+  const movie={id:'vod_'+id+'_m_p1',title:'Film <Original>',year:2021,category:'Kino',plot:'Originaltext'};
+  const show={id:'vod_'+id+'_s_p9',title:'Serie',year:2022};
+  const ep={id:'vod_'+id+'_e_p10',seriesId:show.id,title:'Erwachen',season:1,episode:1};
+  const special={id:'vod_'+id+'_e_p11',seriesId:show.id,title:'Special',season:0,episode:1};
+  const other={id:'vod_'+id2+'_m_p7',title:'Anderer Film',year:0};
+  let sources=[
+    {sourceId:id,name:'Xtream',kind:'xtream',generation:liveGeneration,catalogCurrent:true,vodGeneration,vodCurrent:true},
+    {sourceId:id2,name:'M3U',kind:'m3u-file',generation:liveGeneration,catalogCurrent:true,vodGeneration:vodGeneration2,vodCurrent:false}
+  ];
+  let expanded=false,delayed=null,delayedMetadata=null,revokedAccess=false,loadFailure=false;
+  let serial=0,liveStarted=0,liveDestroyed=0;
+  window.VdrSuiteLivePlayback={createLivePanel(){return {element:doc.createElement('video'),start(){++liveStarted;},destroy(){++liveDestroyed;return Promise.resolve();}};}};
+  window.Blob=Blob;window.URL={createObjectURL:()=> 'blob:fixture-'+(++serial),revokeObjectURL:url=>revoked.push(url)};
+  const api={
+    getIptvLibrary:async()=>{if(revokedAccess)throw Object.assign(new Error(),{status:403});
+      return {backendId:'local',enabled:true,sources:sources.map(s=>({...s}))};},
+    getIptvGroups:async()=>({sourceId:id,generation:liveGeneration,items:[],nextAfter:null}),
+    getIptvChannels:async({query:q,signal})=>{
+      reads.push({...q,signal});
+      const result={sourceId:q.sourceId,generation:q.generation,items:[],nextOffset:null,total:0};
+      if(!q.vod)return {...result,items:[{entryId:'iptv_'+'f'.repeat(32),name:'Live fixture',kind:'live'}],nextAfter:null};
+      if(q.vod==='movie'){
+        if(delayed&&q.sourceId===id)return delayed;
+        return {...result,items:[q.sourceId===id?movie:other],total:q.sourceId===id?25:1,nextOffset:q.sourceId===id&&q.offset===0?24:null};
+      }
+      if(q.vod==='series')return {...result,items:q.sourceId===id?[show]:[],total:q.sourceId===id?1:0};
+      if(q.vod==='seasons'){
+        if(q.loadEpisodes==='1'){
+          if(loadFailure)return {...result,items:[0,1],episodeRefreshFailed:true};
+          expanded=true;
+        }
+        return {...result,items:expanded?[0,1]:[]};
+      }
+      if(q.vod==='episode')return {...result,items:q.season===1?[ep]:q.season===0?[special]:[],total:1};
+      throw new Error('unexpected VOD query');
+    },
+    resolveIptvVodMetadata:async o=>{
+      metadata.push(o);
+      if(delayedMetadata)return delayedMetadata;
+      const candidate={providerId:'tmdb',externalNamespace:o.series?'tv-episode':o.item.id.includes('_s_')?'tv':'movie',externalId:'1',posterReference:'/poster.jpg',overview:'TMDB plot'};
+      return {status:'matched',movie:candidate,series:candidate,episode:candidate};
+    },
+    getMetadataArtworkImage:async o=>{images.push(o);return {contentType:'image/jpeg',bytes:new Uint8Array([255,216,255]).buffer};}
+  };
+  const view=window.VdrSuiteIptv.mount(parent,{api,backendId:'local',createSource:()=>stream,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
+  const press=async label=>{const el=parent.find(e=>e.tagName==='button'&&e.textContent===label);assert(el,label);el.emit('click');await flush();};
+  const card=title=>parent.find(e=>e.className==='iptv-vod-card'&&e.children.some(x=>x.textContent===title));
+  const select=title=>parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value===title));
+  await flush();assert.equal(reads.filter(r=>r.vod).length,0);assert.equal(metadata.length,0);
+  await press('Live fixture');assert.equal(liveStarted,1);
+  await press('Senderkatalog');
+  await press('Filme');
+  assert.equal(liveDestroyed,0,'opening VOD must not interrupt active live TV');
+  assert(parent.find(e=>e.tagName==='fieldset'&&e.children.some(x=>x.textContent==='Senderkatalog (IPTV-org)')).hidden);
+  assert.equal(reads.at(-1).vod,'movie');assert.equal(reads.at(-1).generation,vodGeneration);
+  assert(card(movie.title));assert.equal(metadata.length,0);assert.equal(images.length,0);
+  assert(parent.find(e=>e.className==='iptv-stations').hidden);
+  assert(parent.find(e=>e.textContent==='25 Titel'));
+  await press('Weitere Titel');assert.equal(reads.at(-1).offset,24);
+  await press('Vorherige Titel');assert.equal(reads.at(-1).offset,0);
+  card(movie.title).emit('click');await flush();
+  assert.equal(metadata.length,1);assert.equal(metadata[0].item.id,movie.id);assert.equal(metadata[0].headers['X-CSRF-Token'],'fixture');
+  assert.equal(images.length,1);assert(parent.find(e=>e.tagName==='img'&&e.src==='blob:fixture-1'));
+  assert(parent.find(e=>e.textContent==='Originaltext'));
+  card(movie.title).emit('click');await flush();assert.equal(metadata.length,1,'same selection does not repeat lookup');
+  await press('Details schließen');assert(revoked.includes('blob:fixture-1'));
+  const search=parent.find(e=>e.tagName==='input'&&e.placeholder==='Titel suchen');
+  search.value='Über';await press('Titel suchen');assert.equal(reads.at(-1).search,'Über');
+  await press('Serien');assert(card(show.title));assert.equal(reads.at(-1).vod,'series');assert.equal(metadata.length,1);
+  card(show.title).emit('click');await flush();await flush();
+  assert.equal(reads.filter(r=>r.loadEpisodes==='1').length,1);
+  assert.equal(reads.find(r=>r.loadEpisodes==='1').seriesId,show.id);
+  assert.equal(reads.at(-1).vod,'episode');assert.equal(reads.at(-1).season,0);
+  const beforeSpecial=metadata.length;await press('Folge 1 · Special');
+  assert.equal(metadata.length,beforeSpecial,'season-zero special keeps series artwork and native detail');
+  const season=select('1');season.value='1';season.emit('change');await flush();
+  assert.equal(reads.at(-1).season,1);
+  await press('Folge 1 · Erwachen');
+  assert.equal(metadata.at(-1).item.id,ep.id);assert.equal(metadata.at(-1).series.id,show.id);
+  const before=reads.length,metaBefore=metadata.length;
+  stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();
+  assert.equal(reads.length,before,'same VOD generation must not reopen series or fetch artwork');
+  assert.equal(metadata.length,metaBefore);
+  const beforeResync=reads.length,oldEpisodeNode=parent.find(e=>e.textContent==='Folge 1 · Erwachen');
+  stream.emit('resync',{});await flush();
+  assert.equal(reads.length,beforeResync+2);
+  assert.equal(reads[beforeResync].vod,'seasons');assert.equal(reads[beforeResync].loadEpisodes,undefined);
+  assert.equal(reads.at(-1).vod,'episode');assert.equal(reads.at(-1).season,1);
+  assert.equal(metadata.length,metaBefore,'resync does not repeat artwork');
+  assert.equal(parent.find(e=>e.textContent==='Folge 1 · Erwachen'),oldEpisodeNode,'unchanged readback preserves the episode button');
+  loadFailure=true;await press('Folgen aktualisieren');
+  assert(parent.find(e=>e.textContent.includes('Aktualisierung fehlgeschlagen')));
+  await press('Filme');
+  assert(revoked.includes('blob:fixture-2')&&revoked.includes('blob:fixture-3'));
+  let resolveOld;
+  delayed=new Promise(r=>{resolveOld=r;});
+  await press('Titel suchen');const old=reads.at(-1);
+  const picker=select(id2);picker.value=id2;picker.emit('change');await flush();
+  assert(old.signal.aborted);assert(card(other.title));assert.equal(liveDestroyed,1,'changing playlist still releases live playback');assert(parent.find(e=>e.textContent.includes('Bisheriger VOD-Katalog')));
+  resolveOld({sourceId:id,generation:vodGeneration,items:[movie],total:1,nextOffset:null});await flush();
+  assert(!card(movie.title),'late old source page must not render');
+  assert(card(other.title));
+  let finishMetadata;
+  delayedMetadata=new Promise(r=>{finishMetadata=r;});
+  card(other.title).emit('click');await flush();
+  const oldMetadata=metadata.at(-1),imageCount=images.length;
+  await press('Live-TV');assert(oldMetadata.signal.aborted);
+  finishMetadata({status:'matched',movie:{providerId:'tmdb',externalId:'4',posterReference:'/old.jpg'}});
+  await flush();assert.equal(images.length,imageCount);
+  assert(!parent.find(e=>e.className==='iptv-stations').hidden);
+  assert.equal(reads.at(-1).sourceId,id2);assert.equal(reads.at(-1).vod,undefined);
+  await press('Filme');assert(card(other.title));
+  revokedAccess=true;stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();
+  assert(!card(other.title),'revoked access must clear VOD');
+  view.dispose();assert(stream.closed);assert.equal(parent.children.length,0);
+  delete window.Blob;delete window.URL;
+  console.log('IPTV VOD mount, catalog/SSE, metadata and cancellation: PASS');
+}
+
+run().then(runVod).catch(e=>{console.error(e);process.exitCode=1;});

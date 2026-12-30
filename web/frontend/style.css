@@ -5981,3 +5981,25 @@ body.channel-sorter-dragging * {
   .iptv-stations[data-compact="true"] > li > .iptv-moves { grid-column: 5; }
   .iptv-stations[data-compact="true"] > li > .iptv-star { grid-column: 6; }
 }
+
+/* IPTV VOD: local catalog first, optional artwork only on selected details. */
+.iptv-mode button[aria-pressed="true"], .iptv-browser button.iptv-vod-card[aria-pressed="true"] { background: #facc65; color: #141d2e; }
+.iptv-vod { display: grid; gap: .75rem; min-width: 0; }
+.iptv-vod-search { display: flex; flex-wrap: wrap; gap: .5rem; }
+.iptv-vod :is(input,select) { min-width: 0; padding: .65rem; border: 1px solid #415978; border-radius: .55rem; background: #14243c; color: #f1f5f9; font: inherit; }
+.iptv-vod-search input { flex: 1 1 12rem; }
+.iptv-vod-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,12rem),1fr)); gap: .65rem; }
+.iptv-browser button.iptv-vod-card { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: .4rem; text-align: left; min-height: 5rem; background: #243650; border: 1px solid #415978; border-radius: .65rem; overflow-wrap: anywhere; }
+.iptv-vod-card small { font-size: .82rem; opacity: .9; }
+.iptv-vod-detail { display: grid; gap: .7rem; border: 1px solid #415978; border-radius: .75rem; padding: .85rem; background: #14243c; }
+.iptv-vod-detail > button { justify-self: start; }
+.iptv-vod-description { display: flex; flex-wrap: wrap; gap: .9rem; align-items: flex-start; }
+.iptv-vod-poster { flex: 0 0 min(30%,9rem); }
+.iptv-vod-poster img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: contain; border-radius: .5rem; background: #0a1626; }
+.iptv-vod-info { flex: 1 1 12rem; display: grid; gap: .5rem; min-width: 0; overflow-wrap: anywhere; }
+.iptv-vod-info h4 { margin: 0; }
+.iptv-vod-info p { line-height: 1.5; }
+.iptv-vod-hierarchy { display: grid; gap: .6rem; }
+.iptv-vod-hierarchy > :is(label,button) { justify-self: start; }
+.iptv-vod-episodes { display: grid; gap: .4rem; }
+.iptv-vod-episodes button { text-align: left; background: #243650; }

@@ -254,6 +254,261 @@
     }
     return {preview,enqueue,disposeGuide(){guideOwner.abort();queue.length=0;}};
   }
+  // VOD is a view over the existing source catalog, not a second catalog,
+  // playback owner or metadata cache. Only an explicit selection resolves
+  // metadata; ordinary pages remain bounded local reads.
+  function vodLibrary(doc,options,host) {
+    const api=options.api,limit=24,episodeLimit=50;
+    host.className='iptv-vod';host.hidden=true;
+    const search=element(doc,'input');search.type='search';search.maxLength=256;
+    search.placeholder='Titel suchen';search.setAttribute('aria-label','VOD-Titel suchen');
+    const submitSearch=()=>{term=search.value||'';void loadPage(0);};
+    const apply=button(doc,'Titel suchen',submitSearch);
+    search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submitSearch();}});
+    const controls=element(doc,'div');controls.className='iptv-vod-search';
+    controls.appendChild(search);controls.appendChild(apply);
+    const notice=element(doc,'p');notice.setAttribute('role','status');
+    const grid=element(doc,'div');grid.className='iptv-vod-grid';
+    const pageNav=element(doc,'div');pageNav.className='iptv-pagination';pageNav.hidden=true;
+    const back=button(doc,'Vorherige Titel',()=>void loadPage(Math.max(0,offset-limit)));
+    const count=element(doc,'span'),next=button(doc,'Weitere Titel',()=>{if(nextOffset!==null)void loadPage(nextOffset);});
+    for(const node of [back,count,next])pageNav.appendChild(node);
+    const detail=element(doc,'section');detail.className='iptv-vod-detail';detail.hidden=true;
+    for(const node of [controls,notice,detail,grid,pageNav])host.appendChild(node);
+    let active=false,mode='movie',source=null,scope='',term='',offset=0,nextOffset=null;
+    let pageRequest=null,seriesRequest=null,episodeRequest=null,detailRun=null,episodeRun=null;
+    let selectedCard=null,series=null,season=null,episodeOffset=0,episodeNext=null,readbackHierarchy=null;
+    const validSource=s=>s&&/^[a-f0-9]{32}$/.test(s.sourceId)&&/^[a-f0-9]{32}$/.test(s.vodGeneration||'');
+    const sourceKeyFor=s=>s?[s.sourceId,s.vodGeneration||'',String(s.vodCurrent)].join(':'):'';
+    const query=(snapshot,params)=>({sourceId:snapshot.sourceId,generation:snapshot.vodGeneration,...params});
+    const scoped=(data,snapshot)=>data&&data.sourceId===snapshot.sourceId&&data.generation===snapshot.vodGeneration&&Array.isArray(data.items);
+    const itemValid=(item,type,snapshot)=>item&&typeof item.id==='string'&&
+      item.id.length<=128&&item.id.startsWith('vod_'+snapshot.sourceId+'_'+type+'_')&&
+      /^[A-Za-z0-9_]+$/.test(item.id)&&typeof item.title==='string'&&item.title.length>0;
+    const previousNotice=()=>source&&!source.vodCurrent?'Bisheriger VOD-Katalog – Aktualisierung erforderlich. ':'';
+    const cleanRequest=controller=>controller?.abort();
+    function disposeImage(run) {
+      if(!run)return;
+      run.controller.abort();
+      if(run.url){global.URL?.revokeObjectURL(run.url);run.url=null;}
+    }
+    function clearEpisode(){
+      cleanRequest(episodeRequest);episodeRequest=null;disposeImage(episodeRun);episodeRun=null;
+    }
+    function clearDetail(restore=false){
+      cleanRequest(seriesRequest);seriesRequest=null;clearEpisode();
+      disposeImage(detailRun);detailRun=null;series=null;season=null;readbackHierarchy=null;
+      detail.hidden=true;detail.replaceChildren();
+      if(selectedCard){selectedCard.setAttribute('aria-pressed','false');if(restore)selectedCard.focus?.();}
+      selectedCard=null;
+    }
+    function cancelPage(){
+      cleanRequest(pageRequest);pageRequest=null;clearDetail();
+    }
+    function denied(error){
+      if(![401,403,404].includes(error?.status))return false;
+      reset(null);notice.textContent=message(error);options.onRevoked?.();return true;
+    }
+    function nav(busy){
+      back.disabled=busy||offset===0;next.disabled=busy||nextOffset===null;
+      pageNav.hidden=offset===0&&nextOffset===null;
+    }
+    function itemSubtitle(item) {
+      return [item.year>0?String(item.year):'',item.category,item.language,item.quality,
+        Number.isInteger(item.rating)&&item.rating>=0&&item.rating<=100?(item.rating/10).toFixed(1)+' / 10':''].filter(Boolean).join(' · ');
+    }
+    async function renderMetadata(run,item,parent) {
+      if(typeof api.resolveIptvVodMetadata!=='function'||typeof api.getMetadataArtworkImage!=='function')return;
+      // The central episode contract deliberately excludes season zero.
+      // Keep native details and the series poster instead of fabricating coordinates.
+      if(parent&&item.season<1)return;
+      const signal=run.controller.signal;
+      try{
+        const result=await api.resolveIptvVodMetadata({backendId:options.backendId,item,
+          ...(parent?{series:parent}:{}),headers:options.mutationHeaders?.()||{},signal});
+        if(signal.aborted||!active)return;
+        if(!result||result.status!=='matched')return;
+        const candidate=parent?(result.episode||result.series):mode==='movie'?result.movie:result.series;
+        if(!item.plot&&typeof candidate?.overview==='string'&&candidate.overview){
+          run.plot.textContent=candidate.overview;run.plot.hidden=false;
+        }
+        const poster=candidate?.posterReference?candidate:parent?result.series:null;
+        if(!poster?.posterReference||!global.Blob||!global.URL?.createObjectURL)return;
+        const image=await api.getMetadataArtworkImage({backendId:options.backendId,candidate:poster,signal});
+        if(signal.aborted||!active||!image||!['image/jpeg','image/png','image/webp'].includes(image.contentType))return;
+        const url=global.URL.createObjectURL(new global.Blob([image.bytes],{type:image.contentType}));
+        run.url=url;
+        const img=element(doc,'img');img.alt='';img.decoding='async';img.src=url;
+        img.addEventListener('error',()=>{
+          if(run.url===url){global.URL.revokeObjectURL(url);run.url=null;run.poster.replaceChildren();run.poster.hidden=true;}
+        },{once:true});
+        run.poster.replaceChildren(img);run.poster.hidden=false;
+      }catch(_){/* Optional metadata never blocks the original catalog. */}
+    }
+    function details(item,parent,target){
+      const run={controller:new AbortController(),url:null,itemId:item.id,itemTitle:item.title,itemPlot:item.plot};
+      const article=element(doc,'article');article.className='iptv-vod-description';
+      run.poster=element(doc,'div');run.poster.className='iptv-vod-poster';run.poster.hidden=true;
+      const body=element(doc,'div');body.className='iptv-vod-info';
+      body.appendChild(element(doc,'h4',item.title));
+      const subtitle=itemSubtitle(item);
+      if(subtitle)body.appendChild(element(doc,'small',subtitle));
+      run.plot=element(doc,'p',typeof item.plot==='string'?item.plot:'');run.plot.hidden=!item.plot;
+      body.appendChild(run.plot);
+      article.appendChild(run.poster);article.appendChild(body);
+      target.appendChild(article);
+      void renderMetadata(run,item,parent);
+      return run;
+    }
+    function showItem(item,card){
+      if(!active||!source)return;
+      if(selectedCard===card&&!detail.hidden){detail.scrollIntoView?.({block:'nearest'});return;}
+      clearDetail();selectedCard=card;card.setAttribute('aria-pressed','true');detail.hidden=false;
+      detail.appendChild(button(doc,'Details schließen',()=>clearDetail(true)));
+      detailRun=details(item,null,detail);
+      if(mode==='series'){series=item;openHierarchy(item);}
+      detail.scrollIntoView?.({block:'nearest'});
+    }
+    async function loadPage(at){
+      cancelPage();if(!active)return;
+      if(!validSource(source)){
+        grid.replaceChildren();offset=0;nextOffset=null;nav(false);
+        notice.textContent='Noch kein VOD-Katalog. Aktualisiere die Playlist in den IPTV-Einstellungen.';return;
+      }
+      const snapshot=source,controller=new AbortController();pageRequest=controller;
+      notice.textContent=previousNotice()+'Lade Titel …';nav(true);
+      try{
+        const data=await api.getIptvChannels({...clientOptions(options,controller.signal),
+          query:query(snapshot,{vod:mode,offset:at,limit,search:term})});
+        if(!active||pageRequest!==controller||controller.signal.aborted||source!==snapshot)return;
+        if(!scoped(data,snapshot)){notice.textContent='VOD-Katalog hat sich geändert. Bitte erneut suchen.';return;}
+        const items=data.items.filter(item=>itemValid(item,mode==='movie'?'m':'s',snapshot));
+        if(selectedCard)clearDetail();
+        offset=at;nextOffset=Number.isSafeInteger(data.nextOffset)&&data.nextOffset>at?data.nextOffset:null;
+        count.textContent=items.length?(offset+1)+'–'+(offset+items.length)+(Number.isSafeInteger(data.total)?' / '+data.total:''):'';
+        grid.replaceChildren(...items.map(item=>{
+          const card=button(doc,'',()=>showItem(item,card));card.className='iptv-vod-card';
+          card.setAttribute('aria-pressed','false');
+          card.appendChild(element(doc,'strong',item.title));
+          const subtitle=itemSubtitle(item);if(subtitle)card.appendChild(element(doc,'small',subtitle));
+          return card;
+        }));
+        notice.textContent=previousNotice()+(items.length?(Number.isSafeInteger(data.total)?data.total+' Titel':items.length+' Titel'):'Keine passenden Titel.');
+      }catch(error){if(active&&pageRequest===controller&&!controller.signal.aborted&&!denied(error))notice.textContent=previousNotice()+message(error);}
+      finally{if(active&&pageRequest===controller)nav(false);}
+    }
+    function openHierarchy(item){
+      const snapshot=source,run=detailRun;
+      const hierarchy=element(doc,'section');hierarchy.className='iptv-vod-hierarchy';
+      const seasonPicker=element(doc,'select');seasonPicker.setAttribute('aria-label','Staffel');
+      const seasonStatus=element(doc,'p');seasonStatus.setAttribute('role','status');
+      const episodeStatus=element(doc,'p');episodeStatus.setAttribute('role','status');
+      const episodes=element(doc,'div');episodes.className='iptv-vod-episodes';
+      const episodeDetails=element(doc,'section');
+      const episodeNav=element(doc,'div');episodeNav.className='iptv-pagination';episodeNav.hidden=true;
+      const prevEpisode=button(doc,'Vorherige Folgen',()=>void loadEpisodes(Math.max(0,episodeOffset-episodeLimit)));
+      const episodeCount=element(doc,'span');
+      const nextEpisode=button(doc,'Weitere Folgen',()=>{if(episodeNext!==null)void loadEpisodes(episodeNext);});
+      for(const node of [prevEpisode,episodeCount,nextEpisode])episodeNav.appendChild(node);
+      const canExpand=!!snapshot.vodCurrent&&['xtream','xtream-live'].includes(snapshot.kind);
+      const expand=button(doc,'Folgen aktualisieren',()=>void loadSeasons(true));expand.hidden=!canExpand;
+      for(const node of [field(doc,'Staffel',seasonPicker),expand,seasonStatus,episodeStatus,episodes,episodeNav,episodeDetails])
+        hierarchy.appendChild(node);
+      detail.appendChild(hierarchy);
+      const valid=()=>active&&source===snapshot&&series===item&&detailRun===run&&!run.controller.signal.aborted;
+      let seasonsBusy=false,shownSeasons=[],episodeSignature='';
+      function episodeNavigation(busy){
+        prevEpisode.disabled=busy||episodeOffset===0;
+        nextEpisode.disabled=busy||episodeNext===null;
+        episodeNav.hidden=episodeOffset===0&&episodeNext===null;
+      }
+      async function loadEpisodes(at,keepDetail=false){
+        cleanRequest(episodeRequest);episodeRequest=null;
+        if(!keepDetail){disposeImage(episodeRun);episodeRun=null;episodeDetails.replaceChildren();}
+        const chosen=season;if(!valid()||chosen===null)return;
+        const controller=new AbortController();episodeRequest=controller;
+        const live=()=>valid()&&episodeRequest===controller&&!controller.signal.aborted&&season===chosen;
+        episodeStatus.textContent='Lade Folgen …';episodeNavigation(true);
+        try{
+          const data=await api.getIptvChannels({...clientOptions(options,controller.signal),
+            query:query(snapshot,{vod:'episode',seriesId:item.id,season:chosen,offset:at,limit:episodeLimit})});
+          if(!live())return;
+          if(!scoped(data,snapshot)){episodeStatus.textContent='Katalog hat sich geändert.';return;}
+          const rows=data.items.filter(ep=>itemValid(ep,'e',snapshot)&&ep.seriesId===item.id&&ep.season===chosen&&Number.isInteger(ep.episode)&&ep.episode>0);
+          if(episodeRun&&!rows.some(ep=>ep.id===episodeRun.itemId&&ep.title===episodeRun.itemTitle&&ep.plot===episodeRun.itemPlot)){
+            disposeImage(episodeRun);episodeRun=null;episodeDetails.replaceChildren();
+          }
+          episodeOffset=at;episodeNext=Number.isSafeInteger(data.nextOffset)&&data.nextOffset>at?data.nextOffset:null;
+          episodeCount.textContent=rows.length?(at+1)+'–'+(at+rows.length)+(Number.isSafeInteger(data.total)?' / '+data.total:''):'';
+          const signature=JSON.stringify(rows);
+          if(!keepDetail||signature!==episodeSignature){
+            episodes.replaceChildren(...rows.map(ep=>button(doc,'Folge '+ep.episode+' · '+ep.title,()=>{
+              if(!valid()||season!==chosen||episodeRun?.itemId===ep.id)return;disposeImage(episodeRun);episodeDetails.replaceChildren();
+              episodeRun=details(ep,item,episodeDetails);episodeDetails.scrollIntoView?.({block:'nearest'});
+            })));
+            episodeSignature=signature;
+          }
+          episodeStatus.textContent=rows.length?'':'Keine Folgen in dieser Staffel.';
+        }catch(error){if(live()&&!denied(error))episodeStatus.textContent=message(error);}
+        finally{if(live())episodeNavigation(false);}
+      }
+      async function loadSeasons(fetchProvider,readback=false){
+        if(!valid()||(fetchProvider&&!canExpand))return;
+        cleanRequest(seriesRequest);const controller=new AbortController();seriesRequest=controller;
+        const live=()=>valid()&&seriesRequest===controller&&!controller.signal.aborted;
+        seasonsBusy=true;expand.disabled=true;seasonStatus.textContent=fetchProvider?'Aktualisiere Folgen …':'Lade Staffeln …';
+        try{
+          const data=await api.getIptvChannels({...clientOptions(options,controller.signal),
+            query:query(snapshot,{vod:'seasons',seriesId:item.id,...(fetchProvider?{loadEpisodes:'1'}:{})})});
+          if(!live())return;
+          if(!scoped(data,snapshot)){seasonStatus.textContent='Katalog hat sich geändert.';return;}
+          const seasonNumbers=[...new Set(data.items.filter(n=>Number.isSafeInteger(n)&&n>=0&&n<=9999))].sort((a,b)=>a-b);
+          if(!seasonNumbers.length&&!fetchProvider&&!readback&&canExpand){void loadSeasons(true);return;}
+          const previous=season;
+          season=seasonNumbers.includes(previous)?previous:seasonNumbers[0]??null;
+          if(seasonNumbers.join(',')!==shownSeasons.join(',')){
+            seasonPicker.replaceChildren(...seasonNumbers.map(n=>option(doc,String(n),n===0?'Specials':'Staffel '+n)));
+            shownSeasons=seasonNumbers;
+          }
+          seasonPicker.value=season===null?'':String(season);
+          seasonStatus.textContent=data.episodeRefreshFailed?'Aktualisierung fehlgeschlagen – bisherige Folgen bleiben erhalten.':
+            season===null?'Keine Staffeln verfügbar.':'';
+          if(season!==null){
+            if(readback&&previous===season)void loadEpisodes(episodeOffset,true);
+            else{episodes.replaceChildren();episodeOffset=0;episodeNext=null;void loadEpisodes(0);}
+          }
+          else{clearEpisode();episodes.replaceChildren();episodeDetails.replaceChildren();episodeOffset=0;episodeNext=null;episodeNavigation(false);}
+        }catch(error){if(live()&&!denied(error))seasonStatus.textContent=message(error)+' – bisherige Folgen bleiben erhalten.';}
+        finally{if(live()){seasonsBusy=false;expand.disabled=false;}}
+      }
+      seasonPicker.addEventListener('change',()=>{
+        if(!valid()||!/^\d+$/.test(seasonPicker.value))return;
+        season=Number(seasonPicker.value);episodeOffset=0;episodeNext=null;episodes.replaceChildren();void loadEpisodes(0);
+      });
+      readbackHierarchy=()=>{if(valid()&&!seasonsBusy)void loadSeasons(false,true);};
+      season=null;episodeOffset=0;episodeNext=null;void loadSeasons(false);
+    }
+    function reset(sourceValue){
+      cancelPage();source=sourceValue;scope=sourceKeyFor(sourceValue);
+      term='';search.value='';offset=0;nextOffset=null;grid.replaceChildren();count.textContent='';nav(false);
+    }
+    return {
+      show(kind,sourceValue){
+        if(active&&mode===kind&&scope===sourceKeyFor(sourceValue))return;
+        active=true;host.hidden=false;mode=kind;reset(sourceValue);void loadPage(0);
+      },
+      sync(sourceValue,resync=false){
+        if(!active)return;
+        if(scope===sourceKeyFor(sourceValue)){
+          if(resync)readbackHierarchy?.();
+          return;
+        }
+        reset(sourceValue);void loadPage(0);
+      },
+      hide(){active=false;host.hidden=true;reset(null);},
+      dispose(){active=false;reset(null);}
+    };
+  }
   function mount(parent,options) {
     let initial=options.initialFavorite;
     const doc=parent.ownerDocument,api=options.api;
@@ -306,10 +561,16 @@
     });
     const favoriteNotice=element(doc,'p');favoriteNotice.setAttribute('role','status');
     favoriteNotice.hidden=true;
-    for(const node of [field(doc,'Playlist',source),field(doc,'Gruppe',group),
-      field(doc,'Suche',search),apply,field(doc,'HLS-Qualität',quality),favoriteFilter,pages])
-      toolbar.appendChild(node);
-    root.appendChild(heading);root.appendChild(status);root.appendChild(toolbar);
+    const liveControls=[field(doc,'Gruppe',group),field(doc,'Suche',search),apply,field(doc,'HLS-Qualität',quality),favoriteFilter,pages];
+    toolbar.appendChild(field(doc,'Playlist',source));
+    for(const node of liveControls)toolbar.appendChild(node);
+    const modeControls=element(doc,'div');modeControls.className='iptv-views iptv-mode';
+    const modeButtons=new Map();
+    for(const [kind,label] of [['live','Live-TV'],['movie','Filme'],['series','Serien']]){
+      const control=button(doc,label,()=>switchMode(kind));
+      control.setAttribute('aria-pressed',String(kind==='live'));modeButtons.set(kind,control);modeControls.appendChild(control);
+    }
+    root.appendChild(heading);root.appendChild(modeControls);root.appendChild(status);root.appendChild(toolbar);
     const views=element(doc,'div');views.className='iptv-views';
     const layoutKey='vdr-suite.iptv.list.v1.'+options.backendId;
     let compact=false,onlyRecent=false,recent=[],showMatches=false;
@@ -563,8 +824,25 @@
     const pagination=element(doc,'div'),counter=element(doc,'span');
     pagination.className='iptv-pagination';
     for(const node of [channelsBack,counter,channelsNext])pagination.appendChild(node);
-    for(const node of [playerHost,transport,alternativesPanel,list,pagination])root.appendChild(node);
+    const vodHost=element(doc,'section'),vod=vodLibrary(doc,options,vodHost);
+    for(const node of [playerHost,transport,alternativesPanel,list,pagination,vodHost])root.appendChild(node);
     parent.replaceChildren(root);
+    let viewMode='live',liveDirty=false;
+    function switchMode(kind){
+      if(kind===viewMode)return;
+      viewMode=kind;for(const [value,control] of modeButtons)control.setAttribute('aria-pressed',String(value===kind));
+      const live=kind==='live';status.hidden=!live;
+      for(const node of liveControls)node.hidden=!live;
+      views.hidden=list.hidden=!live;
+      pages.hidden=!live||(groupsBack.disabled&&groupsNext.disabled);
+      if(live){
+        vod.hide();navigation();
+        if(liveDirty){liveDirty=false;loadPages();}
+      }else{
+        resetCatalog();catalogPanel.hidden=true;catalogButton.setAttribute('aria-expanded','false');favoriteNotice.hidden=true;navigation();
+        vod.show(kind,selected);
+      }
+    }
     let disposed=false,libraryEpoch=0,pageEpoch=0,groupEpoch=0,channelEpoch=0,libraryAbort=null,pageAbort=null;
     let sources=[],selected=null,filter=null,query='',groupCursor=null,channelCursor=null;
     const current=()=>!disposed&&root.isConnected!==false;
@@ -577,7 +855,7 @@
     }
     const failed=new Set();
     function navigation(){
-      pagination.hidden=channelPages.length<2&&channelCursor===null;
+      pagination.hidden=viewMode!=='live'||(channelPages.length<2&&channelCursor===null);
       channelsBack.disabled=reading||channelPages.length<2;
       channelsNext.disabled=reading||channelCursor===null;
       previousButton.disabled=reading||(!adjacent(-1)&&channelsBack.disabled);
@@ -731,6 +1009,7 @@
         if(target!==selected){
           initial=null;failed.clear();selected=target;source.value=target.sourceId;restoreFavorites(target);
           filter=null;loadPages();if(!catalogPanel.hidden)void browseCatalog(0);
+          if(viewMode!=='live')vod.sync(target);
         }
         void play(target,candidate);
       }catch(error){if(validAlternative(run))alternativesNotice.textContent=message(error);}
@@ -855,7 +1134,7 @@
         group.replaceChildren(...choices);group.value=filter===null?'all':'g:'+filter;
         groupCursor=data.nextAfter;
       } catch(error) {if(current()&&epoch===pageEpoch&&request===groupEpoch)status.textContent=message(error);}
-      finally{if(current()&&request===groupEpoch){groupsBack.disabled=groupPages.length<2;groupsNext.disabled=groupCursor===null;pages.hidden=groupsBack.disabled&&groupsNext.disabled;}}
+      finally{if(current()&&request===groupEpoch){groupsBack.disabled=groupPages.length<2;groupsNext.disabled=groupCursor===null;pages.hidden=viewMode!=='live'||(groupsBack.disabled&&groupsNext.disabled);}}
     }
     function timerInterval(timer) {
       if(timer.weekdays&&timer.weekdays!=='-------')return null;
@@ -1082,13 +1361,14 @@
       if(!selected||!selected.generation){status.textContent='Noch kein importierter Katalog.';return;}
       void loadGroups(null);void loadChannels(null);
     }
-    async function reload() {
+    async function reload(resync=false) {
       if(!current())return;resetAlternatives();const epoch=++libraryEpoch;if(libraryAbort)libraryAbort.abort();libraryAbort=new AbortController();
       try {
         const data=await api.getIptvLibrary(clientOptions(options,libraryAbort.signal));
         if(!current()||epoch!==libraryEpoch||data.backendId!==options.backendId)return;
-        if(!data.enabled){histories.clear();restoreFavorites(null);void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;resetCatalog();status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
+        if(!data.enabled){histories.clear();restoreFavorites(null);void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;resetCatalog();vod.sync(null);status.hidden=false;status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
         if(alternativeRun)resetAlternatives();
+        status.hidden=viewMode!=='live';
         const previous=selected;sources=data.sources;selected=sources.find(item=>initial&&item.sourceId===initial.sourceId)||sources.find(item=>previous&&item.sourceId===previous.sourceId)||sources[0]||null;
         restoreFavorites(selected);
         if(initial&&selected&&selected.generation===initial.generation&&selected.sourceId===initial.sourceId&&saved.has(initial.entryId))onlyFavorites=true;
@@ -1099,17 +1379,26 @@
         if(!selected||!selected.catalogCurrent||previous&&
           (previous.sourceId!==selected.sourceId||previous.generation!==selected.generation))void stopPlayback();
         source.replaceChildren(...sources.map(item=>option(doc,item.sourceId,item.name)));source.value=selected?selected.sourceId:'';
-        loadPages();if(!catalogPanel.hidden)void browseCatalog(0);
-      } catch(error) {if(current()&&epoch===libraryEpoch){resetAlternatives();resetCatalog();clearPages();status.textContent=message(error);if([401,403,404].includes(error.status)){histories.clear();restoreFavorites(null);void stopPlayback();if(options.onRevoked)options.onRevoked();}}}
+        if(viewMode==='live'){loadPages();if(!catalogPanel.hidden)void browseCatalog(0);}
+        else{
+          if(previous?.sourceId!==selected?.sourceId||previous?.generation!==selected?.generation||reading){
+            clearPages();liveDirty=true;
+          }
+          vod.sync(selected,resync===true);
+        }
+      } catch(error) {if(current()&&epoch===libraryEpoch){resetAlternatives();resetCatalog();clearPages();liveDirty=true;status.hidden=false;status.textContent=message(error);if([401,403,404].includes(error.status)){histories.clear();restoreFavorites(null);void stopPlayback();source.replaceChildren();sources=[];selected=null;vod.sync(null);if(options.onRevoked)options.onRevoked();}}}
     }
-    source.addEventListener('change',()=>{initial=null;failed.clear();void stopPlayback();selected=sources.find(item=>item.sourceId===source.value)||null;restoreFavorites(selected);filter=null;loadPages();if(!catalogPanel.hidden)void browseCatalog(0);});
+    source.addEventListener('change',()=>{initial=null;failed.clear();void stopPlayback();selected=sources.find(item=>item.sourceId===source.value)||null;restoreFavorites(selected);filter=null;
+      if(viewMode==='live'){loadPages();if(!catalogPanel.hidden)void browseCatalog(0);}
+      else{clearPages();liveDirty=true;vod.sync(selected);}
+    });
     group.addEventListener('change',()=>{filter=group.value==='all'?null:group.value.slice(2);resetChannels();void loadChannels(null);});
     search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();loadPages();}});
     const stream=options.createSource?options.createSource():null;
     listen(stream,'update',event=>{try{const data=JSON.parse(event.data);if(data.backendId===options.backendId&&data.changedDomains.includes('iptv'))void reload();}catch(_){}});
-    listen(stream,'resync',()=>void reload());
+    listen(stream,'resync',()=>void reload(true));
     void reload();
-    return {dispose(){disposed=true;resetCatalog();disposeGuide();++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
+    return {dispose(){disposed=true;vod.dispose();resetCatalog();disposeGuide();++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
   }
   // Xtream's playlist export uses the existing private M3U source contract.
   function xtreamExport(server,user,password,output) {
