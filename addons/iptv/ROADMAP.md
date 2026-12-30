@@ -31,7 +31,7 @@ Maintainer-requested status legend: 🟢 implemented and real acceptance documen
 | IPTV.6l recovery and native acceptance | 🟡 | Read-only exact native DVB/IPTV airing comparison, paired before/after observations and interrupted first DVB publication fixture implemented; real owner coordination, installed readback, timer/recording/playback and acceptance outstanding. |
 | IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope, optional native event identity and position-specific A/V sample check; real timer/searchtimer/recording/playback and capacity acceptance open. |
 | IPTV.8a VOD catalog | 🔵 | Source-level catalog model and Xtream/M3U projection with loopback tests; not persisted, routed or visible. Installed-provider acceptance open. See the IPTV.8a section. |
-| IPTV.8b VOD persistence and search | 🟡 | Limited Unicode case folding in catalog search implemented (🔵 for search scope); stable hierarchical persistence, refresh and backend wiring remain open pending schema approval. |
+| IPTV.8b VOD persistence and search | 🟡 | Limited Unicode case folding in catalog search implemented (🔵 for search scope); stable hierarchical persistence, refresh and backend wiring remain open; the two-table schema was approved by the maintainer on 30.12.2026. |
 | IPTV.8–13 remaining VOD, downloads, archive, providers, client parity and final packaging | ⚪ | Dedicated remaining phases not closed; earlier package/client groundwork retained. |
 
 This status index supplements, not replaces, the detailed evidence below. Blue is not a claim of full production integration or CI success. No new gate or runtime change.
@@ -682,9 +682,9 @@ Implemented: `IptvSearchFold.h` folds ASCII, Latin-1, Latin Extended-A, Greek an
 
 Already durable without change: M3U VOD entries as flat `kind=vod` rows with search, groups, paging and last-good generations.
 
-Not implemented: persisting movies, series, seasons, episodes and their metadata. The existing tables have no columns for them; packing them into name, hint or classification fields is rejected. AGENTS requires explicit approval first.
+Not implemented: persisting movies, series, seasons, episodes and their metadata. The existing tables have no columns for them; packing them into name, hint or classification fields is rejected. On 30.12.2026 the maintainer expressly approved the two proposed VOD tables and their associated indexes in the existing SQLite database. This approval does not authorize unrelated schema changes, new services, gates or permission rules.
 
-Proposal for approval (two tables, no new service or database):
+Approved design (two tables, no new service or database):
 
 ```sql
 CREATE TABLE iptv_vod_state (
