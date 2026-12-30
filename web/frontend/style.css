@@ -5775,7 +5775,8 @@ body.channel-sorter-dragging * {
   padding: .5rem .65rem;
   font: inherit;
 }
-.dvb-guide-settings p:empty { display: none; }
+.dvb-guide-settings p:empty, .dvb-guide-settings [hidden] { display: none; }
+.dvb-guide-publication { margin-top: 1.25rem; }
 
 .settings-card.iptv-settings {
   min-width: 0;

@@ -1170,6 +1170,42 @@
       }));
     }
 
+    // DVB uses a bounded metadata line and raw Blob parts, preserving gzipped
+    // XMLTV without base64 or a second decoded copy. The server owns inventory.
+    function requestDvbGuide(input, body, publish) {
+      iptvPath(input,'sources');
+      const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[0-9a-f]+$(?![\s\S])/.test(v);
+      if(!body||Object.keys(body).some(k=>!['sourceId','target','profileId','approval','mapping','xmltv','ownerExport'].includes(k))||
+         !hex(body.sourceId,32)||!['epgd','extepg'].includes(body.target)||
+         (body.profileId!==''&&!hex(body.profileId,32))||
+         (publish?!hex(body.approval,64):body.approval!=='')||
+         typeof body.mapping!=='string'||typeof Blob!=='function'||!(body.xmltv instanceof Blob)||
+         body.xmltv.size<1||body.xmltv.size>64*1024*1024||
+         (body.target==='extepg'?!(body.ownerExport instanceof Blob)||body.ownerExport.size>16*1024*1024:body.ownerExport!=null)||
+         (publish&&(typeof input.idempotencyKey!=='string'||!/^[!-~]{1,160}$(?![\s\S])/.test(input.idempotencyKey))))
+        throw new Error('Invalid DVB guide upload');
+      const mapping=new Blob([body.mapping]);
+      if(mapping.size<1||mapping.size>1024*1024)throw new Error('Invalid DVB guide mapping size');
+      const owner=body.ownerExport||new Blob([]);
+      const meta=JSON.stringify({backendId:input.backendId,sourceId:body.sourceId,target:body.target,
+        profileId:body.profileId,approval:body.approval,mappingBytes:mapping.size,
+        xmltvBytes:body.xmltv.size,ownerBytes:owner.size})+'\n';
+      const headers=Object.assign({Accept:'application/json'},defaultHeaders,copyHeaders(input.headers));
+      for(const name of Object.keys(headers))
+        if(['content-type','content-length','transfer-encoding','idempotency-key'].includes(name.toLowerCase()))delete headers[name];
+      headers['Content-Type']='application/octet-stream';
+      if(publish)headers['Idempotency-Key']=input.idempotencyKey;
+      const path='/api/v1/addons/iptv/dvb-guide-'+(publish?'publish':'preview');
+      return fetchImpl(buildUrl(baseUrl,path),{
+        method:'POST',headers,cache:'no-store',signal:input.signal,
+        credentials:input.credentials!==undefined?input.credentials:normalized.credentials,
+        body:new Blob([meta,mapping,body.xmltv,owner],{type:'application/octet-stream'})
+      }).then(response=>parseJsonBody(response).then(data=>{
+        if(!response.ok)throw new VdrSuitePublicClientError(path,response.status,data,response);
+        return data;
+      }));
+    }
+
     function submitEpgTimer(input) {
       const p = input.payload;
       // Same identity grammar as EPG event GET; no legacy event ID guessing.
@@ -3442,6 +3478,8 @@
         return requestPublicJsonPost('/api/v1/addons/iptv/sources',options,
           iptvSourcePayload(options,body)).then(result=>result.data);
       },
+      previewDvbGuide(options,body) {return requestDvbGuide(options,body,false);},
+      publishDvbGuide(options,body) {return requestDvbGuide(options,body,true);},
       publishIptvGuide(options,body) {
         iptvPath(options,'sources');
         if(!body||Object.keys(body).some(k=>!['sourceId','expectedRevision','generation','guideVersion','providerVersion','digest','switchBackend'].includes(k))||

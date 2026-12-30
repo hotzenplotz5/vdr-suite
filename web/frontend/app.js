@@ -4385,12 +4385,15 @@ function dvbGuideCurrentInventory(result, backendId, nativeId) {
   }
   return (Array.isArray(nativeId)?nativeId:[nativeId]).every(id=>nativeDvbGuideId(id) && seen.has(id));
 }
-function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
+// Only an opaque operation reference/status survives a Settings rerender.
+// Guide/mapping bytes and approvals belong exclusively to the mounted editor.
+const dvbGuideOperations = new Map();
+function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative, publicationOptions={}) {
   const node = (tag,text) => addText(document.createElement(tag),text);
   const details = document.createElement('details');
   details.className='dvb-guide-settings';
   details.appendChild(node('summary',frontendTranslate('settings.dvbGuide.title','DVB-XMLTV-Zuordnung prüfen')));
-  details.appendChild(node('p',frontendTranslate('settings.dvbGuide.hint','DVB-Sender oben auswählen, eine XMLTV-Datei öffnen und den passenden Programmsender wählen. Die Datei bleibt im Browser; es wird nichts veröffentlicht.')));
+  details.appendChild(node('p',frontendTranslate('settings.dvbGuide.hint','DVB-Sender oben auswählen, eine XMLTV-Datei öffnen und den passenden Programmsender wählen. Bei der lokalen Prüfung bleibt die Datei im Browser.')));
   const file = document.createElement('input');
   file.type='file'; file.accept='.xml,.xmltv,.gz,application/xml,application/gzip';
   const fileLabel = node('label',frontendTranslate('settings.dvbGuide.file','XMLTV-Datei'));
@@ -4407,10 +4410,11 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   status.setAttribute('role','status');
   const results = node('p','');
   results.setAttribute('role','status');
-  const tr = (key, fallback)=>frontendTranslate('settings.dvbGuide.'+key,fallback);
+  const translationPrefix='settings.dvbGuide.';
+  const tr = (key, fallback)=>frontendTranslate(translationPrefix+key,fallback);
   const draftBox=document.createElement('section');
   draftBox.appendChild(node('h4',tr('draftTitle','Zuordnungsliste')));
-  draftBox.appendChild(node('p',tr('draftHint','Sender hinzufügen, EPG-System und Prioritäten wählen. Die Liste kann als JSON-Datei gespeichert und wieder geöffnet werden. Noch kein EPG-Import.')));
+  draftBox.appendChild(node('p',tr('draftHint','Sender hinzufügen, EPG-System und Prioritäten wählen. Die Liste kann gespeichert, wieder geöffnet und für eine Server-Vorschau verwendet werden.')));
   const addButton=node('button',tr('addMapping','Sender zur Liste hinzufügen'));
   addButton.type='button';
   const target=document.createElement('select');
@@ -4436,9 +4440,179 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   clear.type='button';
   const draftStatus=node('p','');draftStatus.setAttribute('role','status');
   for (const element of [addButton,targetLabel,minutesLabel,list,loadLabel,save,saveCatalog,clear,draftStatus]) draftBox.appendChild(element);
+  const publicationAvailable=typeof api.previewDvbGuide==='function'&&typeof api.publishDvbGuide==='function';
+  const publicationBox=document.createElement('section');
+  publicationBox.className='dvb-guide-publication';
+  publicationBox.appendChild(node('h4',tr('publicationTitle','EPG-Übergabe')));
+  publicationBox.appendChild(node('p',tr('publicationHint','Die Server-Vorschau überträgt Zuordnung und XMLTV an die Suite, verändert aber keine EPG-Dateien. Erst die bestätigte Übergabe startet einen Auftrag.')));
+  const profile=document.createElement('input');profile.type='text';profile.maxLength=32;profile.autocomplete='off';
+  const profileLabel=node('label',tr('profile','Vorhandenes EPG-Profil (optional)'));profileLabel.appendChild(profile);
+  publicationBox.appendChild(profileLabel);
+  publicationBox.appendChild(node('p',tr('profileHint','32-stellige Profil-ID des eingerichteten EPG-Systems. Leer verwendet die ID der Zuordnungsliste.')));
+  const ownerFile=document.createElement('input');ownerFile.type='file';ownerFile.accept='.conf,.txt,text/plain';
+  const ownerLabel=node('label',tr('ownerFile','ExtEPG: aktueller channelmap-Export'));ownerLabel.appendChild(ownerFile);
+  publicationBox.appendChild(ownerLabel);
+  const previewButton=node('button',tr('serverPreview','Server-Vorschau erstellen'));previewButton.type='button';
+  const publishButton=node('button',tr('publish','EPG-Übergabe bestätigen'));publishButton.type='button';publishButton.disabled=true;
+  const previewStatus=node('p','');previewStatus.setAttribute('role','status');
+  const operationStatus=node('p','');operationStatus.setAttribute('role','status');
+  const operationRefresh=node('button',tr('operationRefresh','Auftragsstatus aktualisieren'));operationRefresh.type='button';
+  for(const el of [previewButton,publishButton,previewStatus,operationStatus,operationRefresh])publicationBox.appendChild(el);
+  if(publicationAvailable)draftBox.appendChild(publicationBox);
+  let guideFile=null, publicationPreview=null, candidate=null, operationStream=null, watchedRecord=null;
+  let operationRead=null, operationReadAgain=false;
   let draft=new Map(), sourceId='', importGeneration=0, exportRead=null;
   let root = null, index = new Map(), fileRead = null, inventoryRead = null, disposed = false;
   const current = () => !disposed && isCurrent();
+  const opaque=(value,n)=>typeof value==='string'&&value.length===n&&/^[0-9a-f]+$(?![\s\S])/.test(value);
+  const operationActive=record=>record&&(record.submitting||['accepted','queued','dispatching','executed_unverified'].includes(record.state));
+  const publicationRecord=()=>dvbGuideOperations.get(backendId);
+  const randomId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  function publicationControls() {
+    ownerLabel.hidden=target.value!=='extepg';
+    const active=operationActive(publicationRecord());
+    previewButton.disabled=!!publicationPreview||!!active;
+    publishButton.disabled=!candidate||!!publicationPreview||!!active;
+    publishButton.textContent=candidate?.retry
+      ? tr('retryPublish','Gleichen Auftrag erneut senden') : tr('publish','EPG-Übergabe bestätigen');
+    operationRefresh.hidden=!publicationRecord()?.id;
+  }
+  function invalidatePublication() {
+    if(publicationPreview)publicationPreview.abort();
+    publicationPreview=null;candidate=null;previewStatus.textContent='';
+    publicationControls();
+  }
+  function closePublicationStream() {
+    if(operationStream)operationStream.close();
+    operationStream=null;
+  }
+  function displayOperation(record) {
+    if(!record){operationStatus.textContent='';return;}
+    const state=record.state;
+    const label=record.submitting?tr('submitting','EPG-Übergabe wird beauftragt …'):
+      state==='succeeded'?tr('operationDone','EPG-Übergabeauftrag ausgeführt. Eine Übernahme durch den EPG-Dienst oder den VDR ist nicht bestätigt.'):
+      state==='outcome_unknown'||state==='submission_unknown'?tr('operationUnknown','Ergebnis nicht bestätigt. Nicht automatisch wiederholen; EPG-Dienst und Auftragsstatus prüfen.'):
+      operationActive(record)?tr('operationRunning','EPG-Übergabe läuft …'):
+      tr('operationFailed','EPG-Übergabe nicht ausgeführt. Neue Vorschau erstellen.');
+    operationStatus.textContent=label+(record.id?' · '+record.id:'');
+  }
+  async function readPublicationOperation() {
+    const record=publicationRecord();
+    if(!current()||!record?.id)return;
+    if(operationRead){operationReadAgain=true;return;}
+    const owner=new AbortController();operationRead=owner;
+    try {
+      const result=await api.getOperation({operationId:record.id,cache:'no-store',signal:owner.signal});
+      if(!current()||operationRead!==owner||publicationRecord()!==record)return;
+      const data=result?.data;
+      if(!data||data.operationId!==record.id||data.backendId!==backendId||
+         !['accepted','queued','dispatching','executed_unverified','succeeded','outcome_unknown','failed_before_dispatch','failed_verified','rejected','conflict','cancelled'].includes(data.state))throw new Error();
+      record.state=data.state;displayOperation(record);
+      if(!operationActive(record))closePublicationStream();
+      publicationControls();
+    } catch (_) {
+      if(current()&&operationRead===owner&&publicationRecord()===record)
+        operationStatus.textContent=tr('operationReadError','Auftragsstatus derzeit nicht verfügbar. Erneut abrufen.')+' · '+record.id;
+    } finally {
+      if(operationRead===owner) {
+        operationRead=null;
+        if(operationReadAgain){operationReadAgain=false;if(current())void readPublicationOperation();}
+      }
+    }
+  }
+  function syncPublicationOperation() {
+    if(!current())return;
+    const record=publicationRecord();
+    if(watchedRecord!==record) {
+      if(watchedRecord?.listener===syncPublicationOperation)watchedRecord.listener=null;
+      watchedRecord=record;
+      closePublicationStream();
+      if(operationRead){operationRead.abort();operationRead=null;}
+      operationReadAgain=false;
+    }
+    if(record)record.listener=syncPublicationOperation;
+    displayOperation(record);publicationControls();
+    if(record?.id&&operationActive(record)&&!operationStream) {
+      try {
+        const stream=publicationOptions.createOperationSource?.(record.id);
+        if(stream) {
+          operationStream=stream;
+          const active=()=>current()&&operationStream===stream&&publicationRecord()===record;
+          stream.onopen=()=>{if(active())void readPublicationOperation();};
+          stream.addEventListener('operation',event=>{try{
+            if(active()&&JSON.parse(event.data).operationId===record.id)void readPublicationOperation();
+          }catch(_){}});
+          stream.addEventListener('resync',()=>{if(active())void readPublicationOperation();});
+        }
+      } catch (_) { /* manual refresh remains available */ }
+    }
+    if(record?.id)void readPublicationOperation();
+  }
+  function currentManifest() {
+    if(!sourceId)sourceId=randomId();
+    return dvbGuideManifest(JSON.stringify({version:1,backend:backendId,source:sourceId,target:target.value,
+      mapping:Object.fromEntries(Array.from(draft,([id,row])=>[id,row.key])),
+      minutes:minutes.value===''?null:Number(minutes.value),
+      priorities:Object.fromEntries(Array.from(draft,([id,row])=>[id,row.priority]))}),backendId);
+  }
+  async function previewPublication() {
+    if(!current()||!publicationAvailable||operationActive(publicationRecord())||publicationPreview)return;
+    invalidatePublication();
+    let cfg;
+    try{cfg=currentManifest();}catch(_){
+      previewStatus.textContent=tr('draftIncomplete','Bitte Sender hinzufügen, EPG-System, Prioritäten und gültige Zeitkorrektur wählen.');return;
+    }
+    if(!root||!guideFile){previewStatus.textContent=tr('selectFile','Bitte aktuelle XMLTV-Datei öffnen.');return;}
+    const profileId=profile.value.trim(),owner=cfg.target==='extepg'?ownerFile.files?.[0]:null;
+    if(profileId&&!opaque(profileId,32)){previewStatus.textContent=tr('profileError','Bitte eine gültige Profil-ID eingeben.');return;}
+    if(cfg.target==='extepg'&&!owner){previewStatus.textContent=tr('ownerRequired','Bitte aktuellen ExtEPG-channelmap-Export öffnen.');return;}
+    const payload={sourceId:cfg.source,target:cfg.target,profileId,approval:'',mapping:JSON.stringify(cfg),xmltv:guideFile,ownerExport:owner};
+    const request=new AbortController();publicationPreview=request;publicationControls();
+    previewStatus.textContent=tr('previewRunning','Server-Vorschau wird erstellt …');
+    const active=()=>current()&&publicationPreview===request&&!request.signal.aborted;
+    try{
+      const data=await api.previewDvbGuide({backendId,headers:publicationOptions.mutationHeaders?.()||{},signal:request.signal},payload);
+      if(!active())return;
+      const labels={
+        owner_pending:tr('ownerPending','epgd-Zuordnung steht noch aus.'),
+        present_in_owner_file:tr('ownerPresent','epgd-Zuordnung in Owner-Datei vorhanden.'),
+        complete_in_export:tr('ownerComplete','ExtEPG-Zuordnungen im Export vollständig.'),
+        partial_in_export:tr('ownerPartial','ExtEPG-Zuordnungen im Export teilweise vorhanden.'),
+        unmapped_in_export:tr('ownerUnmapped','ExtEPG-Zuordnung im Export fehlt.'),
+        conflict:tr('ownerConflict','Konflikt mit vorhandenen ExtEPG-Zuordnungen.')
+      };
+      const states=cfg.target==='epgd'?['owner_pending','present_in_owner_file']:
+        ['complete_in_export','partial_in_export','unmapped_in_export','conflict'];
+      if(!data||data.backend!==backendId||data.source!==cfg.source||data.target!==cfg.target||
+        data.mapped!==Object.keys(cfg.mapping).length||data.nativeImport!=='not_verified'||!states.includes(data.mapping)||
+        (data.mapping==='conflict'?data.digest!==null:!opaque(data.digest,64)))throw new Error();
+      previewStatus.textContent=tr('previewReady','Server-Vorschau geprüft. Keine Veröffentlichung und kein bestätigter Import.')+
+        ' · '+tr('mappedCount','Sender: ')+data.mapped+' · '+labels[data.mapping];
+      if(data.digest)candidate={payload:{...payload,approval:data.digest},key:'dvb-guide-'+randomId()};
+    }catch(_){if(active())previewStatus.textContent=tr('previewError','Server-Vorschau nicht verfügbar. Zuordnung, EPG-Profil, Owner-Datei und Server prüfen.');}
+    finally{if(publicationPreview===request){publicationPreview=null;publicationControls();}}
+  }
+  async function publishPublication() {
+    if(!current()||!candidate||publicationPreview||operationActive(publicationRecord()))return;
+    const approved=candidate;
+    const record={id:'',state:'accepted',submitting:true,listener:null};
+    dvbGuideOperations.set(backendId,record);syncPublicationOperation();
+    try{
+      const result=await api.publishDvbGuide({backendId,headers:publicationOptions.mutationHeaders?.()||{},idempotencyKey:approved.key},approved.payload);
+      if(dvbGuideOperations.get(backendId)!==record)return;
+      if(typeof result?.operationId!=='string'||!/^op_[0-9a-f]{32}$(?![\s\S])/.test(result.operationId))throw new Error();
+      record.id=result.operationId;record.state='accepted';
+      if(current()&&candidate===approved){candidate=null;previewStatus.textContent='';}
+    }catch(_){
+      if(dvbGuideOperations.get(backendId)===record)record.state='submission_unknown';
+      if(current()&&candidate===approved)approved.retry=true;
+      // If the same preview is still present, an explicit retry uses the
+      // identical immutable payload and key. Never auto-replay.
+    }finally{
+      record.submitting=false;
+      if(dvbGuideOperations.get(backendId)===record)record.listener?.();
+    }
+  }
   function invalidateNative() {
     if (inventoryRead) inventoryRead.abort();
     inventoryRead=null;
@@ -4468,14 +4642,15 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
     if (!current()) return;
     if (fileRead) fileRead.abort();
     const owner=new AbortController();fileRead=owner;
-    root=null;index=new Map();search.value='';refreshChoices();
+    guideFile=null;invalidatePublication();root=null;index=new Map();search.value='';refreshChoices();
     status.textContent='';
-    if (!file.files?.[0]) return;
+    const incoming=file.files?.[0];
+    if (!incoming) return;
     status.textContent=frontendTranslate('settings.dvbGuide.loading','XMLTV-Datei wird geprüft …');
     try {
-      const parsed=await readDvbGuideFile(file.files[0],owner.signal);
+      const parsed=await readDvbGuideFile(incoming,owner.signal);
       if (!current() || fileRead!==owner || owner.signal.aborted) return;
-      root=parsed;index=dvbGuideIndex(root);refreshChoices();renderDraft();
+      root=parsed;guideFile=incoming;index=dvbGuideIndex(root);refreshChoices();renderDraft();
     } catch (_) {
       if (current() && fileRead===owner && !owner.signal.aborted)
         status.textContent=frontendTranslate('settings.dvbGuide.fileError','XMLTV-Datei kann nicht gelesen werden (ungültiges Format, zu groß oder GZIP nicht unterstützt).');
@@ -4483,6 +4658,7 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   }
   function changeDraft() {
     importGeneration++;
+    invalidatePublication();
     invalidateNative();
     draftStatus.textContent='';
   }
@@ -4514,7 +4690,7 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
     }
   }
   function newDraft() {
-    changeDraft();draft=new Map();sourceId='';target.value='';minutes.value='0';load.value='';renderDraft();
+    changeDraft();draft=new Map();sourceId='';target.value='';minutes.value='0';load.value='';profile.value='';ownerFile.value='';renderDraft();publicationControls();
   }
   async function importDraft() {
     if (!current() || !load.files?.[0]) return;
@@ -4524,8 +4700,9 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
       if (incoming.size<1 || incoming.size>1024*1024) throw new Error();
       const cfg=dvbGuideManifest(new TextDecoder('utf-8',{fatal:true}).decode(await incoming.arrayBuffer()),backendId);
       if (!current() || generation!==importGeneration) return;
+      invalidatePublication();
       draft=new Map(Object.entries(cfg.mapping).map(([id,key])=>[id,{key,priority:cfg.priorities[id]}]));
-      sourceId=cfg.source;target.value=cfg.target;minutes.value=String(cfg.minutes);renderDraft();
+      sourceId=cfg.source;target.value=cfg.target;minutes.value=String(cfg.minutes);profile.value='';ownerFile.value='';renderDraft();publicationControls();
       draftStatus.textContent=tr('loadedMapping','Zuordnungsliste geöffnet. Beim Speichern werden alle Sender und XMLTV-Daten erneut geprüft.');
     } catch (_) {
       if (current() && generation===importGeneration) draftStatus.textContent=tr('mappingFileError','Ungültige Zuordnungsliste oder anderes Backend. Die bisherige Liste bleibt erhalten.');
@@ -4536,11 +4713,7 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
     changeDraft();
     let cfg;
     try {
-      if (!sourceId) sourceId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-      cfg=dvbGuideManifest(JSON.stringify({version:1,backend:backendId,source:sourceId,target:target.value,
-        mapping:Object.fromEntries(Array.from(draft,([id,row])=>[id,row.key])),
-        minutes:minutes.value===''?null:Number(minutes.value),
-        priorities:Object.fromEntries(Array.from(draft,([id,row])=>[id,row.priority]))}),backendId);
+      cfg=currentManifest();
     } catch (_) {
       draftStatus.textContent=tr('draftIncomplete','Bitte Sender hinzufügen, EPG-System, Prioritäten und gültige Zeitkorrektur wählen.');return;
     }
@@ -4628,19 +4801,25 @@ function appendDvbGuideSettings(parent, backendId, api, isCurrent, getNative) {
   choices.addEventListener('change',invalidateNative);
   checkButton.addEventListener('click',()=>checkMapping());
   addButton.addEventListener('click',()=>checkMapping(true));
-  target.addEventListener('change',()=>{changeDraft();for(const row of draft.values())row.priority=null;renderDraft();if(draft.size)draftStatus.textContent=tr('prioritiesChanged','Für das gewählte EPG-System bitte Prioritäten neu auswählen.');});
+  target.addEventListener('change',()=>{changeDraft();profile.value='';ownerFile.value='';for(const row of draft.values())row.priority=null;renderDraft();publicationControls();if(draft.size)draftStatus.textContent=tr('prioritiesChanged','Für das gewählte EPG-System bitte Prioritäten neu auswählen.');});
   minutes.addEventListener('input',changeDraft);
   load.addEventListener('change',importDraft);
   save.addEventListener('click',()=>exportDraft());
   saveCatalog.addEventListener('click',()=>exportDraft(true));
   clear.addEventListener('click',newDraft);
+  profile.addEventListener('input',invalidatePublication);
+  ownerFile.addEventListener('change',invalidatePublication);
+  previewButton.addEventListener('click',previewPublication);
+  publishButton.addEventListener('click',publishPublication);
+  operationRefresh.addEventListener('click',readPublicationOperation);
   for (const element of [fileLabel,search,choices,checkButton,status,results,draftBox]) details.appendChild(element);
   parent.appendChild(details);
   refreshChoices();
-  return {invalidateNative,dispose(){disposed=true;importGeneration++;if(fileRead)fileRead.abort();invalidateNative();root=null;index.clear();draft.clear();sourceId='';file.value='';load.value='';list.replaceChildren();choices.replaceChildren();status.textContent='';draftStatus.textContent='';}};
+  if(publicationAvailable){publicationControls();queueMicrotask(syncPublicationOperation);}
+  return {invalidateNative,dispose(){disposed=true;invalidatePublication();closePublicationStream();if(operationRead)operationRead.abort();operationRead=null;if(watchedRecord?.listener===syncPublicationOperation)watchedRecord.listener=null;guideFile=null;ownerFile.value='';profile.value='';importGeneration++;if(fileRead)fileRead.abort();invalidateNative();root=null;index.clear();draft.clear();sourceId='';file.value='';load.value='';list.replaceChildren();choices.replaceChildren();status.textContent='';draftStatus.textContent='';}};
 }
 
-function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) {
+function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv, publicationOptions={}) {
   const card = document.createElement('article');
   card.className = 'module-placeholder settings-card';
   const node = (tag, text) => addText(document.createElement(tag), text);
@@ -4766,7 +4945,7 @@ function appendNativeGuideSettings(parent, backendId, api, isCurrent, openIptv) 
   card.appendChild(controls);
   card.appendChild(status);
   card.appendChild(events);
-  mapping=appendDvbGuideSettings(card,backendId,api,current,()=>selected.get(channels.value));
+  mapping=appendDvbGuideSettings(card,backendId,api,current,()=>selected.get(channels.value),publicationOptions);
   parent.appendChild(card);
   return {dispose(){disposed=true;cancel();mapping.dispose();resetResults();channels.replaceChildren();selected.clear();}};
 }
@@ -4947,7 +5126,10 @@ function renderSettingsView(data) {
     } catch (_) { /* Keep independent settings usable. */ }
     if (api) nativeGuideSettings = appendNativeGuideSettings(sections.get('backend'), backendId, api,
       () => browserSessionFrontendActive && selectedModule === 'settings' && selectedEpgBackendId() === backendId,
-      () => selectCategory('addons'));
+      () => selectCategory('addons'),{
+        mutationHeaders:()=>window.VdrSuiteBrowserSession?.csrfHeaders?.()||{},
+        createOperationSource:id=>window.VdrSuiteClientApi?.createClientOperationUpdateSource?.(id)
+      });
   }
 
   const runtimeCard = document.createElement('article');
@@ -5764,6 +5946,7 @@ let browserSessionFrontendBound = false;
 
 function renderAuthenticationRequiredFrontend() {
   disposeNativeGuideSettings();
+  dvbGuideOperations.clear();
   epgTimelineRead = null;
   epgTimelinePendingDomains.clear();
   epgLoadedBackendId = '';

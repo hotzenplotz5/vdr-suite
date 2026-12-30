@@ -1361,3 +1361,43 @@ syntax compilation passed. The full listener suite encountered a
 native OSD Unix-socket fixture failure locally; the targeted TCP tests
 passed independently. No production installation or live import
 acceptance performed. Settings UI is still to be connected.
+
+## 31. DVB Settings preview and explicit handoff (IPTV.6g/6k)
+
+The common Settings → VDR & Backend mapping list retains its local checks
+and portable mapping/catalog exports. Server preview is a separate user
+action and uploads the original selected XMLTV file (plain or gzip), the
+mapping draft and, for ExtEPG, the current owner export. An optional
+existing 32-character profile identity selects the private profile; an
+empty identity resolves to the draft's source identity. The browser
+does not configure target paths or send inventory. The reference JS
+client builds the section 30 byte envelope with raw Blobs and the
+existing browser session CSRF headers. The server remains the authority
+for authorization, inventory, profile and approval validation.
+
+Preview must match the backend, source, target, mapping count and
+supported owner-evidence state. Only a valid digest enables the separate
+explicit publication button. Edits to the input file, mapping, target,
+priority, time correction, profile or owner export invalidate the
+approval and cancel pending previews. Preview is not publication.
+Publication sends exactly the approved payload with a new opaque
+idempotency key. Uncertain submission can be explicitly retried with
+the identical payload and key while that preview remains mounted.
+There is no automatic replay or automatic backend switch.
+
+The existing actor-scoped operation SSE channel triggers scoped reads
+on initial attachment, reconnect and relevant operation/resync events;
+manual refresh remains available. A resolved handoff is not a
+confirmed owner-file adoption or native VDR import. Only the opaque
+operation identity and status survive a Settings rerender in memory,
+not the original files or approval payload. Leaving the view closes
+its stream and cancels reads, not an already submitted operation.
+After a page reload or sign-out the in-memory association is lost;
+verify an uncertain handoff through its known operation ID or the
+native owner before requesting another publication.
+
+Focused binary-framing and client/DOM tests cover stale preview,
+explicit submission, unchanged retry and operation updates. The
+installed browser, effective proxy upload limit, daemon runtime,
+real MLD/yaVDR owner adoption and native import remain unverified.
+No installation, new persistent state, permission or service.

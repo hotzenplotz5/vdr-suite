@@ -178,5 +178,77 @@ const tick=()=>new Promise(r=>setImmediate(r));
   const boundary=el('tv',{},[channel('A'),event('A','99991231230000 +0000','99991231235900 +0000')]);
   assert.equal(h.dvbGuideEvidenceForKeys(boundary,h.dvbGuideIndex(boundary),['A'],60).get('A'),'invalid-programme');
 
+  // Explicit server preview, immutable binary handoff, retry and SSE readback.
+  const parent4=el('section'), requests=[], submissions=[], streams=[];
+  let deferredPreview, previewPending=false, failPublish=true, operationState='accepted', reads=0;
+  const opId='op_'+'1'.repeat(32);
+  const api4={
+    getChannels:async()=>full(),
+    previewDvbGuide(opts,payload){
+      requests.push({opts,payload});
+      const result={backend:'home',source:payload.sourceId,target:payload.target,
+        mapped:Object.keys(JSON.parse(payload.mapping).mapping).length,
+        mapping:payload.target==='epgd'?'owner_pending':'complete_in_export',
+        digest:'a'.repeat(64),nativeImport:'not_verified'};
+      if(previewPending)return new Promise(resolve=>{deferredPreview=()=>resolve(result);});
+      return Promise.resolve(result);
+    },
+    async publishDvbGuide(opts,payload){
+      submissions.push({opts,payload});if(failPublish)throw new Error('network');
+      return {operationId:opId,state:'accepted'};
+    },
+    async getOperation({operationId}){reads++;assert.equal(operationId,opId);
+      return {data:{operationId,backendId:'home',state:operationState}};}
+  };
+  const pubOptions={mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),
+    createOperationSource(id){
+      assert.equal(id,opId);
+      const stream={handlers:{},closed:false,addEventListener(name,fn){this.handlers[name]=fn;},
+        close(){this.closed=true;},emit(name,value){this.handlers[name]({data:JSON.stringify(value)});}};
+      streams.push(stream);return stream;
+    }};
+  const owner4=h.appendDvbGuideSettings(parent4,'home',api4,()=>true,()=>selected,pubOptions);
+  const scope4=parent4.children[0], draft4=scope4.children.at(-1), pub=draft4.children.at(-1);
+  const [, , profileLabel,,ownerLabel,preview,publish,previewStatus,operationStatus]=pub.children;
+  const profile=profileLabel.children[0], ownerInput=ownerLabel.children[0];
+  const file4=scope4.find(e=>e.type==='file'), load4=draft4.children[6].children[0],
+    minutes4=draft4.children[4].children[0];
+  file4.files=[gzip];await file4.emit('change');
+  load4.files=[new Blob([data])];await load4.emit('change');
+  assert.equal(requests.length,0);assert.equal(publish.disabled,true);await publish.emit('click');
+  assert.equal(submissions.length,0);
+  previewPending=true;const stalePreview=preview.emit('click');minutes4.value='30';minutes4.emit('input');
+  assert(requests[0].opts.signal.aborted);deferredPreview();await stalePreview;assert(publish.disabled);
+  previewPending=false;
+  load4.files=[new Blob([JSON.stringify(secondCfg)])];await load4.emit('change');
+  ownerInput.files=[];await preview.emit('click');assert.equal(requests.length,1);assert(!ownerLabel.hidden);
+  ownerInput.files=[new Blob(['owner\n'])];ownerInput.emit('change');
+  profile.value='c'.repeat(32);profile.emit('input');await preview.emit('click');
+  assert.equal(requests.at(-1).payload.profileId,profile.value);
+  assert.equal(requests.at(-1).payload.ownerExport,ownerInput.files[0]);assert(!publish.disabled);
+  load4.files=[new Blob([data])];await load4.emit('change');assert(publish.disabled);assert(ownerLabel.hidden);
+  await preview.emit('click');assert.equal(requests.at(-1).payload.xmltv,gzip);
+  assert.equal(requests.at(-1).payload.ownerExport,null);
+  assert.equal(requests.at(-1).opts.headers['X-CSRF-Token'],'fixture');
+  assert(previewStatus.textContent.includes('Keine Veröffentlichung'));
+  await publish.emit('click');assert.equal(submissions.length,1);
+  assert(operationStatus.textContent.includes('nicht bestätigt'));assert(!publish.disabled);
+  assert(publish.textContent.includes('erneut'));
+  failPublish=false;await publish.emit('click');await tick();
+  assert.equal(submissions.length,2);
+  assert.equal(submissions[0].opts.idempotencyKey,submissions[1].opts.idempotencyKey);
+  assert.strictEqual(submissions[0].payload,submissions[1].payload);
+  assert.equal(submissions[1].payload.approval,'a'.repeat(64));
+  assert(publish.disabled);assert.equal(streams.length,1);
+  const stream=streams[0], beforeReads=reads;
+  stream.emit('operation',{operationId:'op_other'});await tick();assert.equal(reads,beforeReads);
+  stream.onopen();await tick();assert(reads>beforeReads);
+  operationState='succeeded';stream.emit('operation',{operationId:opId});await tick();
+  assert(stream.closed);assert(operationStatus.textContent.includes('nicht bestätigt'));
+  owner4.dispose();
+  const parent5=el('section'), priorReads=reads;
+  const owner5=h.appendDvbGuideSettings(parent5,'home',api4,()=>true,()=>selected,pubOptions);
+  await tick();assert(reads>priorReads);assert.equal(submissions.length,2);owner5.dispose();
+
   console.log('DVB local mapping preview: PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});

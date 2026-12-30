@@ -157,6 +157,37 @@ async function run(){
     catalogCategory:'news',catalogOffset:'20',catalogQuery:'Köln'}))assert.equal(url.searchParams.get(key),value);
   assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,catalogBrowse:'1',catalogOffset:-1}}));
   assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,catalogBrowse:'1',catalogCountry:'../'}}));
+  // Raw binary framing, UTF-8 byte lengths and the explicit approval boundary.
+  const xmltv=new Blob([Uint8Array.of(31,139,0,10,255)]);
+  const ownerExport=new Blob(['owner\n']);
+  const upload={sourceId,target:'extepg',profileId:'',approval:'',mapping:'{"name":"Köln"}',xmltv,ownerExport};
+  const uploadOpts={...options,headers:{'X-CSRF-Token':'fixture','content-type':'text/plain','content-length':'1','idempotency-key':'wrong'}};
+  await api.previewDvbGuide(uploadOpts,upload);
+  const request=calls.at(-1), bytes=Buffer.from(await request.init.body.arrayBuffer()), lf=bytes.indexOf(10);
+  const meta=JSON.parse(bytes.subarray(0,lf).toString());
+  const mappingBytes=Buffer.from(upload.mapping);
+  assert.deepEqual(meta,{backendId:'local',sourceId,target:'extepg',profileId:'',approval:'',
+    mappingBytes:mappingBytes.length,xmltvBytes:xmltv.size,ownerBytes:ownerExport.size});
+  assert.deepEqual(bytes.subarray(lf+1),Buffer.concat([mappingBytes,Buffer.from(await xmltv.arrayBuffer()),Buffer.from(await ownerExport.arrayBuffer())]));
+  assert.equal(request.url,'https://suite.invalid/vdr-suite/api/v1/addons/iptv/dvb-guide-preview');
+  assert.equal(request.init.credentials,'same-origin');
+  assert.equal(request.init.headers['Content-Type'],'application/octet-stream');
+  assert.equal(request.init.headers['X-CSRF-Token'],'fixture');
+  assert(!Object.keys(request.init.headers).some(k=>['content-length','idempotency-key'].includes(k.toLowerCase())));
+  const approved={...upload,target:'epgd',ownerExport:null,approval:'c'.repeat(64),profileId:sourceId};
+  await api.publishDvbGuide({...uploadOpts,idempotencyKey:'dvb-guide-fixture'},approved);
+  const sent=calls.at(-1), sentBytes=Buffer.from(await sent.init.body.arrayBuffer());
+  assert.equal(sent.url,'https://suite.invalid/vdr-suite/api/v1/addons/iptv/dvb-guide-publish');
+  assert.equal(sent.init.headers['Idempotency-Key'],'dvb-guide-fixture');
+  assert.equal(JSON.parse(sentBytes.subarray(0,sentBytes.indexOf(10))).approval,approved.approval);
+  const before=calls.length;
+  for(const bad of [{...upload,approval:'c'.repeat(64)},{...upload,ownerExport:null},
+    {...upload,inventory:[]},{...upload,profileId:'../wrong'},{...upload,target:'epgd'},
+    {...upload,xmltv:new Blob([])},{...upload,mapping:''}])
+    assert.throws(()=>api.previewDvbGuide(uploadOpts,bad));
+  assert.throws(()=>api.publishDvbGuide(uploadOpts,approved));
+  assert.throws(()=>api.publishDvbGuide({...uploadOpts,idempotencyKey:'valid'},upload));
+  assert.equal(calls.length,before);
   console.log('IPTV public v1 client: PASS');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

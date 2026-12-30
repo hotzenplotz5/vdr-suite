@@ -112,7 +112,7 @@ The Core process bridge supports private staging, scoped preview and journaled
 publication ([section 29](EPGD-IMPORT-CONTRACT.md#29-core-to-helper-process-bridge-iptv6g6k)).
 Authenticated HTTP upload routes now use the native Core inventory and existing
 worker ([section 30](EPGD-IMPORT-CONTRACT.md#30-dvb-http-preview-and-publication-iptv6g6k)).
-The Settings browser controls and installed daemon/backend acceptance remain open.
+Settings now connects these routes through an explicit server preview, separate publication confirmation and existing actor-scoped operation SSE. Browser-local exports remain available. Actual installed daemon/browser, owner adoption and native import acceptance remain open ([section 31](EPGD-IMPORT-CONTRACT.md#31-dvb-settings-preview-and-explicit-handoff-iptv6g6k)).
 No MLD owner adoption or epgd runtime import is claimed.
 
 For native EPG acceptance on either DVB or IPTV, compare a fresh
