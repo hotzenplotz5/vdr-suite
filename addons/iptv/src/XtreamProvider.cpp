@@ -155,6 +155,87 @@ std::string get(const std::string& url, size_t limit, const Cancel& stop) {
         curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status) || status!=200) return {};
     return std::move(buffer.body);
 }
+// Panels mix strings, numbers and null. Containers are skipped as absent.
+bool scalar(Cursor& c, std::string& out) {
+    out.clear();
+    if (c.consumeNullIf()) return true;
+    auto probe = c;
+    if (probe.consumeIf('"')) return c.string(out,65536) && out.find('\0')==out.npos;
+    if (probe.consumeIf('{') || probe.consumeIf('[')) return skip(c);
+    if (probe.consumeIf('t') || probe.consumeIf('f')) return skip(c);
+    double n=0;
+    if (!c.number(n)) return false;
+    if (n>=0 && n<=9007199254740991.0 && n==static_cast<double>(static_cast<std::uint64_t>(n)))
+        out=std::to_string(static_cast<std::uint64_t>(n));
+    else out=std::to_string(n);
+    return true;
+}
+std::uint64_t number(const std::string& s) {
+    std::uint64_t value=0;
+    const auto result=std::from_chars(s.data(),s.data()+s.size(),value);
+    return result.ec==std::errc{} && result.ptr==s.data()+s.size() ? value : 0;
+}
+std::string bounded(std::string s, std::size_t max) {
+    if (s.size()<=max) return s;
+    while (max && (static_cast<unsigned char>(s[max])&0xc0)==0x80) --max;
+    s.resize(max);
+    return s;
+}
+// Shared metadata keys of VOD lists and episode "info" objects.
+bool metadata(Cursor& c, const std::string& key, VodItem& item) {
+    std::string value;
+    if (key=="plot") {
+        if (!scalar(c,value)) return false;
+        item.plot=bounded(std::move(value),4096);
+    } else if (key=="rating") {
+        if (!scalar(c,value)) return false;
+        double rating=-1;
+        const auto r=std::from_chars(value.data(),value.data()+value.size(),rating);
+        if (r.ec==std::errc{} && rating>0 && rating<=10) item.rating=static_cast<int>(rating*10+0.5);
+    } else if (key=="releaseDate" || key=="release_date" || key=="releasedate" || key=="year") {
+        if (!scalar(c,value)) return false;
+        if (const int year=vod_detail::yearOf(value)) item.year=year;
+    } else if (key=="container_extension") {
+        if (!scalar(c,value)) return false;
+        if (value.size()<=8 && std::all_of(value.begin(),value.end(),[](unsigned char ch){return std::isalnum(ch);}))
+            item.container=vod_detail::lower(value);
+    } else return skip(c);
+    return true;
+}
+// One VOD list: rows with a unique provider ID. Duplicates reject the reply.
+bool vodList(const std::string& body, const char* idKey, const std::string& prefix,
+    const std::map<std::uint64_t,std::string>& groups, std::size_t max,
+    std::vector<VodItem>& out, std::size_t& skipped, const M3uCancellationCheck& stop) {
+    Cursor c(body);
+    std::set<std::uint64_t> ids;
+    return array(c,[&] {
+        if ((stop && stop()) || out.size()+skipped>=max) return false;
+        VodItem item;
+        std::string id,category,name;
+        if (!object(c,[&](const auto& key) {
+            if (key==idKey) return scalar(c,id);
+            if (key=="category_id") return scalar(c,category);
+            if (key=="name") return scalar(c,name);
+            return metadata(c,key,item);
+        })) return false;
+        item.providerId=number(id);
+        const auto title=normalizeVodTitle(bounded(name,4096));
+        if (!item.providerId || title.title.empty()) { ++skipped; return true; }
+        if (!ids.insert(item.providerId).second) return false;
+        item.id=prefix+std::to_string(item.providerId);
+        item.title=title.title;
+        item.language=title.language;
+        item.quality=title.quality;
+        if (title.year) item.year=title.year;
+        const auto group=groups.find(number(category));
+        if (group!=groups.end()) item.category=group->second;
+        out.push_back(std::move(item));
+        return true;
+    }) && c.finished();
+}
+bool vodSourceId(const std::string& id) {
+    return id.size()==32 && id.find_first_not_of("0123456789abcdef")==id.npos;
+}
 }
 
 static std::string accountEndpoint(const std::string& url) {
@@ -236,6 +317,89 @@ std::optional<M3uCatalog> fetchXtreamLive(const std::string& url,const XtreamAcc
     });
     if(!valid||!c.finished()||result.entries.empty()||(stop&&stop()))return {};
     return result;
+}
+
+std::optional<VodCatalog> fetchXtreamVod(const std::string& url,const std::string& sourceId,
+    const XtreamAccount& info,const M3uLimits& limits,const M3uCancellationCheck& stop) {
+    const auto endpoint=accountEndpoint(url);
+    if(endpoint.empty() || !vodSourceId(sourceId) || info.state!=State::Active ||
+        (stop&&stop()) || !http_detail::initializeCurl())return {};
+    const auto maxBytes=std::min<std::size_t>(limits.maxBytes,64*1024*1024);
+    VodCatalog result;
+    const auto read=[&](const char* categoryAction,const char* listAction,const char* idKey,
+                        const char* kind,std::vector<VodItem>& out) {
+        const auto names=categories(get(endpoint+"&action="+categoryAction,2*1024*1024,stop));
+        if(!names)return false;
+        std::map<std::uint64_t,std::string> groups;
+        for(const auto& item:*names)groups.emplace(item.id,item.name);
+        return vodList(get(endpoint+"&action="+listAction,maxBytes,stop),idKey,
+            "vod_"+sourceId+"_"+kind+"_p",groups,limits.maxEntries,out,result.skipped,stop);
+    };
+    // All or nothing: a partial reply never replaces an earlier catalog.
+    if(!read("get_vod_categories","get_vod_streams","stream_id","m",result.movies) ||
+       !read("get_series_categories","get_series","series_id","s",result.series) ||
+       (stop&&stop()))return {};
+    return result;
+}
+
+std::optional<std::vector<VodEpisode>> fetchXtreamEpisodes(const std::string& url,
+    const std::string& sourceId,const XtreamAccount& info,std::uint64_t seriesId,
+    const M3uCancellationCheck& stop) {
+    const auto endpoint=accountEndpoint(url);
+    if(endpoint.empty() || !vodSourceId(sourceId) || !seriesId || info.state!=State::Active ||
+        (stop&&stop()) || !http_detail::initializeCurl())return {};
+    const auto body=get(endpoint+"&action=get_series_info&series_id="+std::to_string(seriesId),
+        8*1024*1024,stop);
+    const auto prefix="vod_"+sourceId+"_";
+    std::vector<VodEpisode> rows;
+    std::set<std::uint64_t> ids;
+    bool found=false;
+    Cursor c(body);
+    // Season number comes from the map key or the row; rows without are dropped.
+    const auto season=[&](const std::string& key) {
+        return array(c,[&] {
+            if((stop&&stop())||rows.size()>=10000)return false;
+            VodEpisode e;
+            std::string id,num,own,title;
+            if(!object(c,[&](const auto& field) {
+                if(field=="id")return scalar(c,id);
+                if(field=="episode_num")return scalar(c,num);
+                if(field=="season")return scalar(c,own);
+                if(field=="title")return scalar(c,title);
+                if(field=="info") {
+                    auto probe=c;
+                    if(probe.consumeIf('{'))
+                        return object(c,[&](const auto& k){return metadata(c,k,e);});
+                    return skip(c);
+                }
+                return metadata(c,field,e);
+            }))return false;
+            const auto s=key.empty()?own:key;
+            e.providerId=number(id);
+            if(!e.providerId||s.empty()||s.size()>4||s.find_first_not_of("0123456789")!=s.npos||
+                !number(num)||number(num)>100000)return true;
+            if(!ids.insert(e.providerId).second)return false;
+            e.id=prefix+"e_p"+std::to_string(e.providerId);
+            e.seriesId=prefix+"s_p"+std::to_string(seriesId);
+            e.season=static_cast<int>(number(s));
+            e.episode=static_cast<int>(number(num));
+            e.title=vod_detail::squeeze(bounded(title,4096));
+            rows.push_back(std::move(e));
+            return true;
+        });
+    };
+    const bool valid=object(c,[&](const auto& key) {
+        if(key!="episodes")return skip(c);
+        found=true;
+        auto probe=c;
+        if(probe.consumeIf('{'))return object(c,[&](const auto& number){return season(number);});
+        return array(c,[&]{
+            auto nested=c;
+            return nested.consumeIf('[')?season({}):false;
+        });
+    });
+    if(!valid||!found||!c.finished()||(stop&&stop()))return {};
+    return rows;
 }
 
 bool validXtreamExport(const std::string& url) { return !accountEndpoint(url).empty(); }

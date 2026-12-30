@@ -30,6 +30,7 @@ Maintainer-requested status legend: 🟢 implemented and real acceptance documen
 | IPTV.6k backend discovery, selection and explicit browser handoff | 🔵 | Delivered source-level IPTV UI and coordinated local DVB withdrawal/switch and Settings catalog export; authorized DVB helper, source-independent durable worker submission and Core-to-helper process bridge and authenticated DVB HTTP preview/publication routes implemented; Settings preview, explicit publication and SSE status implemented; daemon runtime and real target acceptance open. Parent backend integration remains partial. |
 | IPTV.6l recovery and native acceptance | 🟡 | Read-only exact native DVB/IPTV airing comparison, paired before/after observations and interrupted first DVB publication fixture implemented; real owner coordination, installed readback, timer/recording/playback and acceptance outstanding. |
 | IPTV.7a/b native EPG timer actions and capacity evidence | 🔵 | Implemented stated UI/diagnostic scope, optional native event identity and position-specific A/V sample check; real timer/searchtimer/recording/playback and capacity acceptance open. |
+| IPTV.8a VOD catalog | 🔵 | Source-level catalog model and Xtream/M3U projection with loopback tests; not persisted, routed or visible. Installed-provider acceptance open. See the IPTV.8a section. |
 | IPTV.8–13 remaining VOD, downloads, archive, providers, client parity and final packaging | ⚪ | Dedicated remaining phases not closed; earlier package/client groundwork retained. |
 
 This status index supplements, not replaces, the detailed evidence below. Blue is not a claim of full production integration or CI success. No new gate or runtime change.
@@ -655,3 +656,21 @@ Only the active video playing event counts. Clearing history, revocation or
 leaving the module removes the corresponding history. No history is persisted.
 The mock DOM regression includes 51 favorites, Home order and playback events.
 Real-device keyboard, touch and playback acceptance remain open.
+
+## IPTV.8a — VOD catalog (30.12.2026)
+
+Implemented at source level:
+
+- `IptvVodCatalog.h`: movies, series, seasons and episodes; title, year, language and quality normalization; bounded search and offset pages (at most 100).
+- M3U: only entries already classified as VOD by existing explicit hints. `SxxEyy` / `1x02` names form series. `tvg-type=series` without a marker is counted as skipped.
+- Xtream: movie and series lists all-or-nothing; episodes per series on demand. No stream URL is built, `direct_source` is ignored.
+- IDs are source-scoped. Provider numbers are used for Xtream and numeric `/movie/` or `/series/` M3U files; otherwise a title key. Equal M3U titles are kept apart by path, so their IDs change when a twin appears or the path changes.
+
+Test: `make test-addon-iptv-vod` (loopback fixtures only).
+
+Open for the next slice:
+
+- Persisting hierarchy, IDs and metadata needs an approved schema decision; the current table holds flat rows only and M3U entry IDs there are unchanged.
+- Refresh wiring, backend route, UI, artwork/TMDB (provider image URLs are not taken over), collections, progress, next episode and playback.
+- Search folds ASCII case only; offsets are valid for one catalog snapshot.
+- Real Xtream panel and M3U acceptance: NOT_VERIFIED.

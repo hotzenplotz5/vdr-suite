@@ -939,8 +939,17 @@ test-addon-iptv-match:
 	"$(BUILD_DIR)/addons/test_iptv_catalog_match"
 	node web/frontend/tests/test_iptv_catalog_logo.js
 
+.PHONY: test-addon-iptv-vod
+test-addon-iptv-vod:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/agent/include $$($(PKG_CONFIG) --cflags libcurl) \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/XtreamProvider.cpp \
+		addons/iptv/tests/test_iptv_vod_catalog.cpp \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_catalog"
+	python3 addons/iptv/tests/test_iptv_vod_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_catalog"
+
 .PHONY: test-addon-iptv-m3u
-test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match
+test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match test-addon-iptv-vod
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include \
 		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp \
