@@ -31,6 +31,10 @@ std::optional<VodCatalog> fetchXtreamVod(const std::string& privateExport,
 std::optional<std::vector<VodEpisode>> fetchXtreamEpisodes(const std::string& privateExport,
     const std::string& sourceId,const XtreamAccount& account,std::uint64_t seriesId,
     const M3uCancellationCheck& stop={});
+// Backend-only locator construction. The item must come from the current
+// provider catalog, not request data. This does not open a stream.
+std::optional<std::string> xtreamVodLocator(const std::string& privateExport,
+    const std::string& type,const VodItem& item);
 bool validXtreamExport(const std::string& url);
 std::optional<XtreamAccount> inspectXtream(const std::string& privateExport,
     const std::function<bool()>& cancelled = {});

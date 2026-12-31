@@ -732,6 +732,18 @@ std::optional<VodItem> IptvCatalogRepository::vodSeries(const SourceMetadata& so
     if(!vodKey(s,source,state.generation)||!s.text(4,series)||s.step()!=SQLITE_ROW)return {};
     return readVod(s);
 }
+std::optional<VodItem> IptvCatalogRepository::vodPlayable(const SourceMetadata& source,
+    const VodState& state,const std::string& type,const std::string& id) {
+    if((type!="movie"&&type!="episode")||!validVodId(source,id)||
+        state.generation.empty()||state.revision!=source.revision)return {};
+    auto lease=db_.acquireTransactionLease();
+    const auto current=vodState(source);
+    if(!current||!sameVod(*current,state))return {};
+    Statement s(db_,(std::string("SELECT ")+VodColumns+
+        " FROM iptv_vod_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND vod_id=?4 AND type=?5").c_str());
+    if(!vodKey(s,source,state.generation)||!s.text(4,id)||!s.text(5,type)||s.step()!=SQLITE_ROW)return {};
+    return readVod(s);
+}
 bool IptvCatalogRepository::saveVodEpisodes(const SourceMetadata& source,const VodState& state,const std::string& series,
     const std::vector<VodEpisode>& episodes,const std::function<bool()>& mayPublish) {
     auto lease=db_.acquireTransactionLease();

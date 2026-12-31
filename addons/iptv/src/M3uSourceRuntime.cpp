@@ -400,6 +400,23 @@ M3uSourceRuntime::MappingResult M3uSourceRuntime::saveMapping(const SourceMetada
     }
     return repository_.saveCatalogMapping(source,mapping)?MappingResult::saved:MappingResult::conflict;
 }
+std::optional<std::string> M3uSourceRuntime::resolveXtreamVod(const SourceMetadata& source,
+    const VodState& state,const std::string& type,const std::string& id) {
+    const auto current=repository_.read(source.backendId,source.sourceId);
+    if(!current||current->revision!=source.revision||
+        (current->kind!="xtream"&&current->kind!="xtream-live"))return {};
+    const auto item=repository_.vodPlayable(*current,state,type,id);
+    if(!item||!item->providerId)return {};
+    Fd dir(openDirectory(directory_));
+    if(!privateDirectory(dir.value))return {};
+    const auto input=readDefinition(dir.value,*current,MaxFile);
+    if(!input)return {};
+    const auto locator=xtreamVodLocator(*input,type,*item);
+    // Configuration or lazy episode refresh may have raced the private read.
+    const auto latest=repository_.vodPlayable(*current,state,type,id);
+    if(!latest||latest->providerId!=item->providerId||latest->container!=item->container)return {};
+    return locator;
+}
 std::optional<std::string> M3uSourceRuntime::resolve(const SourceMetadata& expected,const std::string& entryId) {
     return catalog_.resolve(expected,entryId);
 }

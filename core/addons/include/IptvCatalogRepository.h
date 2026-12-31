@@ -132,6 +132,10 @@ public:
         const std::string& seriesId,int season,const VodQuery&);
     std::optional<std::vector<int>> vodSeasons(const SourceMetadata&,const VodState&,const std::string& seriesId);
     std::optional<VodItem> vodSeries(const SourceMetadata&,const VodState&,const std::string& seriesId);
+    // Playback admission uses the exact current VOD generation and revision;
+    // unlike browse, it must never accept a last-good row after source edits.
+    std::optional<VodItem> vodPlayable(const SourceMetadata&,const VodState&,
+        const std::string& type,const std::string& id);
     bool saveVodEpisodes(const SourceMetadata&,const VodState&,const std::string& seriesId,
         const std::vector<VodEpisode>& episodes,const std::function<bool()>& mayPublish = {});
 private:

@@ -31,11 +31,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         b'{"stream_id":"15","category_id":2,"name":"Two","language":"en","country":"GB"},{"stream_type":"movie"}]')
                 self.reply(live.replace(b'"15"', b'"12"') if REQUESTS.count(self.path) == 3 else live)
             elif self.path.endswith('&action=get_vod_streams'):
-                self.reply(b'[{"stream_id":7,"name":"Movie","category_id":1}]')
+                self.reply(b'[{"stream_id":7,"name":"Movie","category_id":1,"container_extension":"mp4","direct_source":"https://ignored.invalid/"}]')
             elif self.path.endswith('&action=get_series'):
                 self.reply(b'[{"series_id":9,"name":"Series","category_id":1}]')
             elif '&action=get_series_info&series_id=9' in self.path:
-                self.reply(b'{"episodes":{"1":[{"id":11,"episode_num":1,"title":"First"}]}}')
+                self.reply(b'{"episodes":{"1":[{"id":11,"episode_num":1,"title":"First","container_extension":"mkv"}]}}')
             elif '&action=' in self.path:
                 self.reply(b'[{"category_id":"1","category_name":"DE | SPORT"}]')
             else:

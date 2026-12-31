@@ -105,6 +105,12 @@ int main() {
     assert(!state.generation.empty()&&state.revision==folded->revision);
     const auto vp=repo.vodPage(*folded,state,"movie",{"ÜBER","Kino",0,1});
     assert(vp&&vp->total==1&&vp->items[0].id==movie.id&&vp->items[0].providerId==UINT64_MAX);
+    assert(repo.vodPlayable(*folded,state,"movie",movie.id)->providerId==UINT64_MAX);
+    assert(repo.vodPlayable(*folded,state,"episode",episode.id)->id==episode.id);
+    assert(!repo.vodPlayable(*folded,state,"series",show.id));
+    assert(!repo.vodPlayable(*folded,state,"episode",movie.id));
+    assert(!repo.vodPlayable(*folded,state,"movie",episode.id));
+    assert(!repo.vodPlayable(*b,state,"movie",movie.id));
     assert(repo.vodSeasons(*folded,state,show.id)==std::vector<int>{1});
     assert(repo.vodEpisodes(*folded,state,show.id,1,{})->items[0].id==episode.id);
     assert(!repo.vodPage(*b,state,"movie",{}));
@@ -127,11 +133,14 @@ int main() {
     vc.episodes.clear();assert(repo.publishVod(*folded,state,vc,true));
     auto newer=*repo.vodState(*folded);assert(newer.generation!=state.generation);
     assert(!repo.vodPage(*folded,state,"movie",{}));
+    assert(!repo.vodPlayable(*folded,state,"movie",movie.id));
     assert(repo.vodEpisodes(*folded,newer,show.id,1,{})->total==2);
     assert(!repo.saveVodEpisodes(*folded,state,show.id,{episode}));
     assert(repo.update(*folded,"changed","m3u-file"));
     const auto updatedVod=*repo.read("a",folded->sourceId);
     assert(repo.vodState(updatedVod)->generation==newer.generation);
+    assert(!repo.vodPlayable(updatedVod,newer,"movie",movie.id));
+    assert(!repo.vodPlayable(*folded,newer,"movie",movie.id));
     assert(!repo.saveVodEpisodes(updatedVod,newer,show.id,{episode}));
     assert(repo.publishVod(updatedVod,newer,vc,true));
     assert(repo.vodSeasons(updatedVod,*repo.vodState(updatedVod),show.id)->empty());

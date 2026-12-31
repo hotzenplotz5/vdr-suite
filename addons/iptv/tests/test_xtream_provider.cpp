@@ -7,6 +7,25 @@ int main(int argc, char** argv) {
     using State = XtreamAccount::State;
     assert(argc==2);
     const std::string base=argv[1];
+    const auto exportUrl=base+"/nested/get.php?username=user&password=pass&type=m3u_plus&output=ts";
+    VodItem movie;movie.providerId=7;movie.container="mp4";
+    assert(xtreamVodLocator(exportUrl,"movie",movie)==base+"/nested/movie/user/pass/7.mp4");
+    assert(xtreamVodLocator(exportUrl,"episode",movie)==base+"/nested/series/user/pass/7.mp4");
+    assert(!xtreamVodLocator(exportUrl,"series",movie));
+    assert(!xtreamVodLocator(base+"/get.php?username=%2e%2e&password=p&type=m3u_plus&output=ts","movie",movie));
+    assert(!xtreamVodLocator(base+"/get.php?username=a/b&password=p&type=m3u_plus&output=ts","movie",movie));
+    assert(xtreamVodLocator(base+"/get.php?username=a%2Bb&password=x%26y&type=m3u_plus&output=ts","movie",movie)
+        ==base+"/movie/a%2Bb/x%26y/7.mp4");
+    assert(!xtreamVodLocator(base+"/get.php?username=a%2Fb&password=p&type=m3u_plus&output=ts","movie",movie));
+    assert(!xtreamVodLocator(base+"/get.php?username=a%252Fb&password=p&type=m3u_plus&output=ts","movie",movie));
+    assert(!xtreamVodLocator(base+"/get.php?username=a%GG&password=p&type=m3u_plus&output=ts","movie",movie));
+    for(const auto container: {"", "../mp4", "mp4?token=x", "unknown"}) {
+        movie.container=container;
+        assert(!xtreamVodLocator(exportUrl,"movie",movie));
+    }
+    movie.container="mp4";movie.providerId=0;
+    assert(!xtreamVodLocator(exportUrl,"movie",movie));
+
     const auto read=[&](const std::string& path) {
         return inspectXtream(base+"/"+path+"/get.php?username=a%2Bb&password=x%26y&type=m3u_plus&output=ts");
     };

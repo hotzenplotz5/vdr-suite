@@ -402,6 +402,48 @@ std::optional<std::vector<VodEpisode>> fetchXtreamEpisodes(const std::string& ur
     return rows;
 }
 
+std::optional<std::string> xtreamVodLocator(const std::string& url,
+    const std::string& type,const VodItem& item) {
+    const auto endpoint=accountEndpoint(url);
+    if(endpoint.empty()||!item.providerId||(type!="movie"&&type!="episode"))return {};
+    // Never infer an extension from the live export format or accept a
+    // provider-supplied path. Unknown containers are intentionally unavailable.
+    static const std::set<std::string> containers{"mp4","mkv","ts","webm","m4v","mov","avi","mpg","mpeg","flv","wmv"};
+    if(!containers.count(item.container))return {};
+    const auto user=endpoint.find("?username=")+10;
+    const auto pass=endpoint.find("&password=",user);
+    const auto username=endpoint.substr(user,pass-user),password=endpoint.substr(pass+10);
+    // Query credentials become path segments. Preserve valid encoded
+    // credentials (e.g. %2B or %26), but never permit a path separator,
+    // a dot segment or a double escape to change the requested resource.
+    const auto safe=[](const std::string& segment) {
+        const auto hex=[](unsigned char c)->int {
+            if(c>='0'&&c<='9')return c-'0';
+            if(c>='A'&&c<='F')return c-'A'+10;
+            if(c>='a'&&c<='f')return c-'a'+10;
+            return -1;
+        };
+        std::string decoded;
+        for(std::size_t i=0;i<segment.size();++i) {
+            unsigned char c=segment[i];
+            if(c=='%') {
+                if(i+2>=segment.size())return false;
+                const int hi=hex(segment[i+1]),lo=hex(segment[i+2]);
+                if(hi<0||lo<0)return false;
+                c=static_cast<unsigned char>(hi*16+lo);i+=2;
+            } else if(std::string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~").find(c)==std::string::npos) {
+                return false;
+            }
+            if(c<32||c==127||c=='/'||c=='\\'||c=='%'||c=='?'||c=='#')return false;
+            decoded+=static_cast<char>(c);
+        }
+        return !decoded.empty()&&decoded!="."&&decoded!="..";
+    };
+    if(!safe(username)||!safe(password))return {};
+    const auto base=url.substr(0,url.find('?')-std::string("/get.php").size());
+    return base+(type=="movie"?"/movie/":"/series/")+username+"/"+password+"/"+
+        std::to_string(item.providerId)+"."+item.container;
+}
 bool validXtreamExport(const std::string& url) { return !accountEndpoint(url).empty(); }
 
 std::optional<XtreamAccount> inspectXtream(const std::string& url,const Cancel& stop) {
