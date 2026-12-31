@@ -737,14 +737,44 @@ async function runVod(){
   const firstPage=[ep,duplicate,...Array.from({length:48},(_,index)=>numbered(index+2))];
   let serial=0,liveStarted=0,liveDestroyed=0;
   window.document=doc;
-  const mutations=[];let delayedCreate=null;
-  const sessionFor=body=>({mediaSession:{id:'ms_fixture',backendId:body.backendId,resourceKind:body.resourceKind,
-    resourceId:body.resourceId,presentationProfileId:'vod-progressive-direct',
-    playbackContract:{contractVersion:1,resourceMode:'vod'},
-    mediaPath:'/api/v1/media/sessions/ms_fixture/vod/video'}});
+  const pageHandlers=new Set();
+  window.addEventListener=(name,handler)=>{if(name==='pagehide')pageHandlers.add(handler);};
+  window.removeEventListener=(name,handler)=>{if(name==='pagehide')pageHandlers.delete(handler);};
+  const keepaliveRequests=[];
+  window.fetch=async(path,options)=>{
+    keepaliveRequests.push({path,body:JSON.parse(options.body),keepalive:options.keepalive});
+    try{const result=await window.VdrSuiteClientApi.requestJson(path,options);return {ok:true,json:async()=>result};}
+    catch(error){return {ok:false,status:error.status||503};}
+  };
+  const mutations=[],progressReads=[],saved=new Map();let delayedCreate=null,currentResource=null;
+  const stateFor=resource=>saved.get(resource)||{positionSeconds:0,completed:false,revision:0};
+  const sessionFor=body=>{
+    currentResource=body.resourceId;
+    return {mediaSession:{id:'ms_fixture',backendId:body.backendId,resourceKind:body.resourceKind,
+      resourceId:body.resourceId,presentationProfileId:'vod-progressive-direct',
+      playbackContract:{contractVersion:1,resourceMode:'vod'},progress:stateFor(body.resourceId),
+      mediaPath:'/api/v1/media/sessions/ms_fixture/vod/video'}};
+  };
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
     assert.equal(path,'/api/v1/addons/iptv/playback-sessions');
-    const body=JSON.parse(options.body);mutations.push(body);
+    const body=JSON.parse(options.body);
+    if(body.operation==='state'){
+      progressReads.push(body);return {resourceId:body.resourceId,progress:stateFor(body.resourceId)};
+    }
+    if(body.operation==='history'){
+      progressReads.push(body);
+      const items=[...saved].filter(([key,value])=>key.startsWith('iptv-vod:'+body.sourceId+':'+body.generation+':')&&value.positionSeconds>0&&!value.completed)
+        .map(([key,progress])=>{const parts=key.split(':');return {id:parts[4],type:parts[3],title:parts[4]===movie.id?movie.title:'Folge',progress};});
+      return {sourceId:body.sourceId,generation:body.generation,items};
+    }
+    mutations.push(body);
+    if(body.operation==='progress'||body.operation==='progress-stop'){
+      const old=stateFor(currentResource);
+      if(body.expectedRevision!==old.revision)throw Object.assign(new Error('conflict'),{status:409});
+      const progress={positionSeconds:body.positionSeconds,completed:body.completed,revision:old.revision+1};
+      saved.set(currentResource,progress);
+      return {progress};
+    }
     if(body.operation==='stop')return {};
     return delayedCreate||sessionFor(body);
   }};
@@ -819,6 +849,56 @@ async function runVod(){
   assert(parent.find(e=>e.tagName==='video'&&e.src==='/api/v1/media/sessions/ms_fixture/vod/video'));
   await press('Wiedergabe stoppen');
   assert.equal(mutations[1].operation,'stop');assert.equal(mutations[1].resourceKind,'iptv-vod');
+  const movieResource='iptv-vod:'+id+':'+vodGeneration+':movie:'+movie.id;
+  const currentVideo=()=>parent.find(e=>e.tagName==='video'&&e.src);
+  await press('Abspielen');
+  let movieVideo=currentVideo();movieVideo.duration=200;movieVideo.currentTime=0;
+  movieVideo.emit('loadedmetadata');movieVideo.emit('playing');
+  const beforeProgress=mutations.length;
+  movieVideo.currentTime=15;movieVideo.emit('timeupdate');await flush();
+  assert.equal(mutations.length,beforeProgress,'no per-timeupdate write traffic');
+  movieVideo.currentTime=45;movieVideo.emit('timeupdate');await flush();
+  assert.equal(mutations.at(-1).operation,'progress');assert.equal(mutations.at(-1).expectedRevision,0);
+  assert.equal(stateFor(movieResource).positionSeconds,45);
+  movieVideo.currentTime=51;movieVideo.emit('pause');await flush();
+  assert.equal(stateFor(movieResource).positionSeconds,51);
+  movieVideo.currentTime=65;await press('Wiedergabe stoppen');
+  assert.equal(mutations.at(-1).operation,'progress-stop');assert.equal(stateFor(movieResource).positionSeconds,65);
+  assert(parent.find(e=>e.textContent==='Fortsetzen: '+movie.title+' · 01:05'));
+  await press('Fortsetzen');
+  movieVideo=currentVideo();movieVideo.duration=200;movieVideo.currentTime=0;movieVideo.emit('loadedmetadata');
+  assert.equal(movieVideo.currentTime,65,'resume seeks on native metadata readiness');
+  await press('Von Anfang');
+  movieVideo=currentVideo();movieVideo.duration=200;movieVideo.currentTime=0;movieVideo.emit('loadedmetadata');
+  assert.equal(movieVideo.currentTime,0,'explicit restart does not seek to saved position');
+  movieVideo.emit('playing');movieVideo.currentTime=200;movieVideo.emit('ended');await flush();
+  assert(stateFor(movieResource).completed);assert.equal(stateFor(movieResource).positionSeconds,0);
+  assert(parent.find(e=>e.textContent==='Gesehen'&&!e.hidden));
+  assert(!parent.find(e=>e.textContent==='Fortsetzen: '+movie.title+' · 01:05'));
+  await press('Wiedergabe stoppen');assert.equal(mutations.at(-1).operation,'stop');
+  // CAS conflict from another player is never blindly re-issued.
+  await press('Erneut abspielen');
+  movieVideo=currentVideo();movieVideo.duration=200;movieVideo.currentTime=0;movieVideo.emit('loadedmetadata');movieVideo.emit('playing');
+  saved.set(movieResource,{positionSeconds:99,completed:false,revision:stateFor(movieResource).revision+1});
+  movieVideo.currentTime=45;movieVideo.emit('timeupdate');await flush();
+  const afterConflict=mutations.length;
+  movieVideo.currentTime=90;movieVideo.emit('pause');await flush();
+  assert.equal(mutations.length,afterConflict,'stale actor session must not overwrite progress');
+  await press('Wiedergabe stoppen');assert.equal(mutations.at(-1).operation,'stop');
+  assert.equal(stateFor(movieResource).positionSeconds,99);
+  // An actual progress notification refreshes the mounted rail/detail.
+  stream.emit('update',{backendId:'local',changedDomains:['continueWatching']});await flush();
+  assert(parent.find(e=>e.textContent==='Fortsetzen: '+movie.title+' · 01:39'));
+  await press('Fortsetzen');
+  movieVideo=currentVideo();movieVideo.duration=200;movieVideo.currentTime=0;movieVideo.emit('loadedmetadata');movieVideo.emit('playing');
+  assert.equal(movieVideo.currentTime,99);
+  movieVideo.currentTime=105;
+  for(const handler of [...pageHandlers])handler();
+  await flush();
+  assert.equal(keepaliveRequests.at(-1).keepalive,true);
+  assert.equal(keepaliveRequests.at(-1).body.operation,'progress-stop');
+  assert.equal(stateFor(movieResource).positionSeconds,105);
+  await press('Wiedergabe stoppen');
   await press('Details schließen');assert(revoked.includes('blob:fixture-1'));
   const search=parent.find(e=>e.tagName==='input'&&e.placeholder==='Titel suchen');
   search.value='Über';await press('Titel suchen');assert.equal(reads.at(-1).search,'Über');
@@ -912,8 +992,8 @@ async function runVod(){
   revokedAccess=true;stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();
   assert(!card(other.title),'revoked access must clear VOD');
   view.dispose();assert(stream.closed);assert.equal(parent.children.length,0);
-  delete window.Blob;delete window.URL;
-  console.log('IPTV VOD mount, catalog/SSE, metadata, next episodes and cancellation: PASS');
+  delete window.Blob;delete window.URL;delete window.fetch;delete window.addEventListener;delete window.removeEventListener;
+  console.log('IPTV VOD mount, catalog/SSE, metadata, next episodes, progress/resume, completion and cancellation: PASS');
 }
 
 run().then(runVod).catch(e=>{console.error(e);process.exitCode=1;});

@@ -64,6 +64,7 @@ int main(int argc,char** argv) {
     MediaHlsArtifactReader artifacts("/tmp");
     MediaFileSourceRegistry sources;
     MediaByteSessionRuntime sessions(repository,issuer,sources);
+    ContinueWatchingRepository history(db);assert(history.ensureSchema());
     const std::string sourceId(32,'a'),generation(32,'b');
     const auto identity="iptv-vod:"+sourceId+":"+generation+":movie:vod_"+sourceId+"_m_p7";
     const auto parsed=parseVodPlaybackIdentity(identity);
@@ -76,8 +77,13 @@ int main(int argc,char** argv) {
     const auto request=parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"resourceId\":\""+identity+"\"}");
     assert(request&&!request->stop&&request->resourceId==identity);
     assert(!parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"resourceId\":\""+identity+"\",\"url\":\"http://example.test\"}"));
-    auto issued=createVodSession(sessions,"actor-fixture",*request,source);
-    assert(issued.statusCode==201);
+    const auto key=vodHistoryKey(*request->identity);
+    assert(vodHistoryIdentity(key,sourceId,generation)->id==parsed->id);
+    assert(!vodHistoryIdentity(key,generation,sourceId));
+    assert(history.updateVod("actor-fixture","default",key,41,false,"previous",0).status==
+        ContinueWatchingMutationStatus::applied);
+    auto issued=createVodSession(sessions,"actor-fixture",*request,source,history.readVod("actor-fixture","default",key));
+    assert(issued.statusCode==201&&issued.body.find("\"positionSeconds\":41")!=std::string::npos);
     assert(issued.body.find("token=private")==std::string::npos);
     const auto idStart=issued.body.find("\"id\":\"")+6;
     const auto sessionId=issued.body.substr(idStart,issued.body.find('"',idStart)-idStart);
@@ -88,6 +94,42 @@ int main(int argc,char** argv) {
     assert(stop&&stop->stop);
     assert(stopVodSession(sessions,"another",*stop).statusCode==404);
     assert(sessions.stop("actor-fixture","default","music-track",sessionId)==MediaByteSessionRuntime::Stop::NotFound);
+    const auto progressJson="{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"sessionId\":\""+sessionId+
+        "\",\"operation\":\"progress\",\"operationId\":\"p1\",\"positionSeconds\":93,"
+        "\"completed\":false,\"expectedRevision\":1}";
+    const auto progress=parseVodSessionRequest(progressJson);
+    assert(progress&&progress->positionSeconds==93&&progress->expectedRevision==1);
+    assert(!parseVodSessionRequest(progressJson.substr(0,progressJson.size()-1)+",\"actorId\":\"other\"}"));
+    const VodProgressUpdate update=[&](const std::string& actor,const std::string& backend,const std::string& key,
+        int pos,bool done,const std::string& op,std::int64_t rev){
+        return history.updateVod(actor,backend,key,pos,done,op,rev);
+    };
+    assert(updateVodSessionProgress(sessions,"other",*progress,update).statusCode==404);
+    auto wrongBackend=*progress;wrongBackend.backend="other";
+    assert(updateVodSessionProgress(sessions,"actor-fixture",wrongBackend,update).statusCode==404);
+    assert(updateVodSessionProgress(sessions,"actor-fixture",*progress,update).statusCode==200);
+    assert(history.readVod("actor-fixture","default",key)->positionSeconds==93);
+    const auto historyRequest=parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\","
+        "\"operation\":\"history\",\"sourceId\":\""+sourceId+"\",\"generation\":\""+generation+"\"}");
+    assert(historyRequest&&historyRequest->operation=="history");
+    const auto current=history.listVod("actor-fixture","default",vodHistoryPrefix(sourceId));
+    assert(current&&current->size()==1);
+    const auto projection=vodHistoryResponse(*historyRequest,*current,[&](const VodPlaybackIdentity& id)->std::optional<VodItem>{
+        if(id.id!=parsed->id)return {};
+        VodItem item;item.id=id.id;item.title="Fixture title";return item;
+    });
+    assert(projection.statusCode==200&&projection.body.find("Fixture title")!=std::string::npos);
+    assert(projection.body.find("\"positionSeconds\":93")!=std::string::npos&&projection.body.find("token=private")==std::string::npos);
+    const auto removed=vodHistoryResponse(*historyRequest,*current,[](const VodPlaybackIdentity&)->std::optional<VodItem>{return {};});
+    assert(removed.body.find("\"items\":[]")!=std::string::npos);
+
+    assert(updateVodSessionProgress(sessions,"actor-fixture",*progress,update).statusCode==200);
+    auto stale=*progress;stale.operationId="stale";stale.positionSeconds=12;
+    assert(updateVodSessionProgress(sessions,"actor-fixture",stale,update).statusCode==409);
+    auto completed=*progress;completed.expectedRevision=2;completed.completed=true;completed.positionSeconds=0;completed.operationId="done";
+    assert(updateVodSessionProgress(sessions,"actor-fixture",completed,update).statusCode==200);
+    assert(history.readVod("actor-fixture","default",key)->completed);
+
     MediaGatewayHttpServer gateway(std::make_unique<Fallback>(),auth,routes,artifacts,
         "/tmp",nullptr,[&](const std::string& id,const std::string& actor,
         const std::string& backend,bool publicPath){
@@ -119,9 +161,26 @@ int main(int argc,char** argv) {
     assert(drain(full)==bytes(0,Length));
     auto inFlight=gateway.handleRequest(http);
     assert(inFlight.statusCode==200&&!inFlight.streamBodyRead().empty());
-    assert(stopVodSession(sessions,"actor-fixture",*stop).statusCode==200);
+    auto finalProgress=*progress;finalProgress.operation="progress-stop";finalProgress.stop=true;
+    finalProgress.operationId="last";finalProgress.expectedRevision=3;finalProgress.positionSeconds=12;
+    const auto finalResponse=finishVodSessionProgress(sessions,"actor-fixture",finalProgress,update);
+    assert(finalResponse.statusCode==200&&finalResponse.body.find("\"positionSeconds\":12")!=std::string::npos);
+    assert(finalResponse.headers.at("Set-Cookie").find("Max-Age=0")!=std::string::npos);
+    assert(history.readVod("actor-fixture","default",key)->positionSeconds==12);
     assert(inFlight.streamBodyRead().empty()&&!source->available());
     assert(stopVodSession(sessions,"actor-fixture",*stop).statusCode==200);
+    assert(updateVodSessionProgress(sessions,"actor-fixture",completed,update).statusCode==404);
     assert(gateway.handleRequest(http).statusCode==401);
+    // A competing actor-local checkpoint wins CAS, but cannot prevent release.
+    auto second=createVodSession(sessions,"actor-fixture",*request,changed,history.readVod("actor-fixture","default",key));
+    assert(second.statusCode==201);
+    const auto secondStart=second.body.find("\"id\":\"")+6;
+    auto conflictStop=finalProgress;
+    conflictStop.sessionId=second.body.substr(secondStart,second.body.find('"',secondStart)-secondStart);
+    conflictStop.operationId="stale-close";conflictStop.positionSeconds=7;
+    const auto conflictResponse=finishVodSessionProgress(sessions,"actor-fixture",conflictStop,update);
+    assert(conflictResponse.statusCode==409&&conflictResponse.headers.count("Set-Cookie"));
+    assert(!sessions.activeResource("actor-fixture","default","iptv-vod",conflictStop.sessionId));
+    assert(history.readVod("actor-fixture","default",key)->positionSeconds==12);
     std::cout<<"IPTV finite VOD HTTP and MediaGateway: PASS\n";
 }

@@ -54,6 +54,17 @@ struct ContinueWatchingItem
     std::int64_t revision = 0;
 };
 
+// Typed VOD projection of the existing ContinueWatching table. The legacy
+// physical recording_id column is an opaque key; never passed to Recording resolvers.
+struct VodProgressState
+{
+    std::string resourceId;
+    int positionSeconds = 0;
+    bool completed = false;
+    std::int64_t revision = 0;
+    std::string lastActivityAt;
+};
+
 class ContinueWatchingRepository
 {
 public:
@@ -89,7 +100,19 @@ public:
         const std::string& backendId,
         const std::string& backendNativeId) const;
 
+    std::optional<VodProgressState> readVod(
+        const std::string& actorId, const std::string& backendId, const std::string& resourceId) const;
+    std::optional<std::vector<VodProgressState>> listVod(
+        const std::string& actorId, const std::string& backendId, const std::string& sourcePrefix) const;
+    ContinueWatchingMutationResult updateVod(
+        const std::string& actorId, const std::string& backendId, const std::string& resourceId,
+        int positionSeconds, bool completed, const std::string& operationId, std::int64_t expectedRevision);
+
 private:
+    ContinueWatchingMutationResult updateResourceConditional(
+        const std::string& actorId, const std::string& backendId, const std::string& resourceId,
+        const std::string& backendNativeId, const std::string& kind, int positionSeconds,
+        bool completed, const std::string& operationId, std::int64_t expectedRevision);
     std::vector<ContinueWatchingState> findScoped(
         const std::string& actorId,
         const std::string& backendId,

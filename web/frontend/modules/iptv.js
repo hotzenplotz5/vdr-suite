@@ -274,9 +274,12 @@
     const count=element(doc,'span'),next=button(doc,'Weitere Titel',()=>{if(nextOffset!==null)void loadPage(nextOffset);});
     for(const node of [back,count,next])pageNav.appendChild(node);
     const detail=element(doc,'section');detail.className='iptv-vod-detail';detail.hidden=true;
-    for(const node of [controls,notice,detail,grid,pageNav])host.appendChild(node);
+    const history=element(doc,'section');history.className='iptv-vod-history';history.hidden=true;
+    const historyList=element(doc,'div');historyList.className='iptv-vod-episodes';history.appendChild(element(doc,'h4','Weiterschauen'));history.appendChild(historyList);
+    for(const node of [controls,notice,history,detail,grid,pageNav])host.appendChild(node);
     let active=false,mode='movie',source=null,scope='',term='',offset=0,nextOffset=null;
-    let pageRequest=null,seriesRequest=null,episodeRequest=null,detailRun=null,episodeRun=null;
+    let pageRequest=null,seriesRequest=null,episodeRequest=null,detailRun=null,episodeRun=null,historyRequest=null;
+    let historyRows=[];
     let selectedCard=null,series=null,season=null,episodeOffset=0,episodeNext=null,readbackHierarchy=null;
     const validSource=s=>s&&/^[a-f0-9]{32}$/.test(s.sourceId)&&/^[a-f0-9]{32}$/.test(s.vodGeneration||'');
     const sourceKeyFor=s=>s?[s.sourceId,s.vodGeneration||'',String(s.vodCurrent)].join(':'):'';
@@ -287,6 +290,62 @@
       /^[A-Za-z0-9_]+$/.test(item.id)&&typeof item.title==='string'&&item.title.length>0;
     const previousNotice=()=>source&&!source.vodCurrent?'Bisheriger VOD-Katalog – Aktualisierung erforderlich. ':'';
     const cleanRequest=controller=>controller?.abort();
+    const identity=(snapshot,item,type)=>'iptv-vod:'+snapshot.sourceId+':'+snapshot.vodGeneration+':'+type+':'+item.id;
+    function validProgress(value){
+      return value&&Number.isSafeInteger(value.positionSeconds)&&value.positionSeconds>=0&&
+        Number.isSafeInteger(value.revision)&&value.revision>=0&&typeof value.completed==='boolean'&&
+        (!value.completed||value.positionSeconds===0);
+    }
+    function progressTime(seconds){
+      const h=Math.floor(seconds/3600),m=Math.floor(seconds/60)%60,n=seconds%60;
+      return (h?h+':':'')+String(m).padStart(2,'0')+':'+String(n).padStart(2,'0');
+    }
+    function progressRequest(body,signal){
+      const client=typeof api.requestJson==='function'?api:global.VdrSuiteClientApi;
+      if(typeof client?.requestJson!=='function')return Promise.reject(new Error('progress_unavailable'));
+      return Promise.resolve(client.requestJson('/api/v1/addons/iptv/playback-sessions',{
+        method:'POST',headers:{'Content-Type':'application/json',...(options.mutationHeaders?.()||{})},
+        body:JSON.stringify({resourceKind:'iptv-vod',backendId:options.backendId,...body}),
+        cache:'no-store',credentials:'same-origin',signal
+      }));
+    }
+    function renderHistory(){
+      const snapshot=source;
+      history.hidden=!active||!historyRows.length;
+      historyList.replaceChildren(...historyRows.map(row=>button(doc,
+        'Fortsetzen: '+row.title+' · '+progressTime(row.progress.positionSeconds),
+        ()=>void options.playVod?.(snapshot,row,row.type))));
+    }
+    async function refreshHistory(){
+      if(!active||!validSource(source)||!source.vodCurrent)return;
+      cleanRequest(historyRequest);
+      const snapshot=source,controller=new AbortController();historyRequest=controller;
+      try{
+        const data=await progressRequest({operation:'history',sourceId:snapshot.sourceId,generation:snapshot.vodGeneration},controller.signal);
+        if(!active||historyRequest!==controller||controller.signal.aborted||source!==snapshot||!scoped(data,snapshot))return;
+        historyRows=data.items.filter(row=>['movie','episode'].includes(row.type)&&
+          itemValid(row,row.type==='movie'?'m':'e',snapshot)&&validProgress(row.progress)&&
+          !row.progress.completed&&row.progress.positionSeconds>0).slice(0,50);
+        renderHistory();
+      }catch(error){
+        if(!active||historyRequest!==controller||controller.signal.aborted)return;
+        if([401,403].includes(error?.status)){historyRows=[];renderHistory();}
+      }
+    }
+    function updateProgress(snapshot,item,type,progress){
+      if(!active||sourceKeyFor(snapshot)!==scope||!validProgress(progress))return;
+      for(const run of [detailRun,episodeRun])if(run?.itemId===item.id)run.updateProgress?.(progress);
+      const old=historyRows.find(row=>row.id===item.id&&row.type===type);
+      if(old&&old.progress.revision>progress.revision)return;
+      if(!old&&(progress.completed||!progress.positionSeconds))return;
+      if(old&&old.progress.revision===progress.revision)return;
+      cleanRequest(historyRequest);historyRequest=null;
+      historyRows=historyRows.filter(row=>row.id!==item.id||row.type!==type);
+      if(!progress.completed&&progress.positionSeconds>0)
+        historyRows.unshift({id:item.id,title:item.title,type,progress});
+      historyRows=historyRows.slice(0,50);renderHistory();
+    }
+
     function disposeImage(run) {
       if(!run)return;
       run.controller.abort();
@@ -356,8 +415,30 @@
       run.plot=element(doc,'p',typeof item.plot==='string'?item.plot:'');run.plot.hidden=!item.plot;
       body.appendChild(run.plot);
       if((parent||mode==='movie')&&source?.vodCurrent&&typeof options.playVod==='function'){
-        const snapshot=source;
-        body.appendChild(button(doc,'Abspielen',()=>void options.playVod(snapshot,item,parent?'episode':'movie')));
+        const snapshot=source,type=parent?'episode':'movie',resourceId=identity(snapshot,item,type);
+        const label=element(doc,'small');label.hidden=true;
+        const playButton=button(doc,'Abspielen',()=>void options.playVod(snapshot,item,type));
+        const startOver=button(doc,'Von Anfang',()=>void options.playVod(snapshot,item,type,false));startOver.hidden=true;
+        body.appendChild(label);body.appendChild(playButton);body.appendChild(startOver);
+        run.updateProgress=progress=>{
+          if(run.controller.signal.aborted||!validProgress(progress)||progress.revision<(run.progress?.revision||0))return;
+          run.progress=progress;
+          playButton.textContent=progress.completed?'Erneut abspielen':progress.positionSeconds>0?'Fortsetzen':'Abspielen';
+          startOver.hidden=progress.completed||progress.positionSeconds===0;
+          label.hidden=!progress.completed&&!progress.positionSeconds;
+          label.textContent=progress.completed?'Gesehen':progress.positionSeconds>0?'Fortschritt: '+progressTime(progress.positionSeconds):'';
+        };
+        run.readProgress=async()=>{
+          try{
+            const data=await progressRequest({operation:'state',resourceId},run.controller.signal);
+            if(!run.controller.signal.aborted&&active&&source===snapshot&&data?.resourceId===resourceId)run.updateProgress(data.progress);
+          }catch(error){
+            if([401,403].includes(error?.status)&&!run.controller.signal.aborted){
+              run.progress=null;label.hidden=true;playButton.textContent='Abspielen';startOver.hidden=true;
+            }
+          }
+        };
+        void run.readProgress();
       }
       article.appendChild(run.poster);article.appendChild(body);
       target.appendChild(article);
@@ -537,22 +618,24 @@
       season=null;episodeOffset=0;episodeNext=null;void loadSeasons(false);
     }
     function reset(sourceValue){
-      cancelPage();source=sourceValue;scope=sourceKeyFor(sourceValue);
+      cancelPage();cleanRequest(historyRequest);historyRequest=null;historyRows=[];source=sourceValue;scope=sourceKeyFor(sourceValue);renderHistory();
       term='';search.value='';offset=0;nextOffset=null;grid.replaceChildren();count.textContent='';nav(false);
     }
     return {
       show(kind,sourceValue){
         if(active&&mode===kind&&scope===sourceKeyFor(sourceValue))return;
-        active=true;host.hidden=false;mode=kind;reset(sourceValue);void loadPage(0);
+        active=true;host.hidden=false;mode=kind;reset(sourceValue);void loadPage(0);void refreshHistory();
       },
       sync(sourceValue,resync=false){
         if(!active)return;
         if(scope===sourceKeyFor(sourceValue)){
-          if(resync)readbackHierarchy?.();
+          if(resync){readbackHierarchy?.();void refreshHistory();}
           return;
         }
-        reset(sourceValue);void loadPage(0);
+        reset(sourceValue);void loadPage(0);void refreshHistory();
       },
+      refreshProgress(){if(active){void refreshHistory();void detailRun?.readProgress?.();void episodeRun?.readProgress?.();}},
+      updateProgress,
       hide(){active=false;host.hidden=true;reset(null);},
       dispose(){active=false;reset(null);}
     };
@@ -1080,7 +1163,7 @@
       if(!alternativeRun&&!/catalog_changed|unauthorized|forbidden/i.test(detail))
         void startAlternatives(selected,item,epoch);
     }
-    async function playVod(selection,item,type) {
+    async function playVod(selection,item,type,resume=true) {
       const valid=()=>current()&&selected&&selected.sourceId===selection.sourceId&&
         selected.vodGeneration===selection.vodGeneration&&selected.vodCurrent;
       if(!valid()||typeof global.VdrSuiteLivePlayback?.createVodPanel!=='function')return;
@@ -1089,7 +1172,7 @@
       if(!valid()||epoch!==playbackEpoch)return;
       const id='iptv-vod:'+selection.sourceId+':'+selection.vodGeneration+':'+type+':'+item.id;
       try{
-        playback=global.VdrSuiteLivePlayback.createVodPanel({id,title:item.title},options.backendId);
+        playback=global.VdrSuiteLivePlayback.createVodPanel({id,title:item.title,resume,onProgress:progress=>{if(current())vod.updateProgress(selection,item,type,progress);}},options.backendId);
       }catch(_){playerHost.replaceChildren(element(doc,'p','VOD-Player nicht verfügbar.'));return;}
       playerHost.replaceChildren(playback.element);transport.hidden=false;navigation();
       playerHost.scrollIntoView?.({block:'nearest'});
@@ -1461,7 +1544,7 @@
     group.addEventListener('change',()=>{filter=group.value==='all'?null:group.value.slice(2);resetChannels();void loadChannels(null);});
     search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();loadPages();}});
     const stream=options.createSource?options.createSource():null;
-    listen(stream,'update',event=>{try{const data=JSON.parse(event.data);if(data.backendId===options.backendId&&data.changedDomains.includes('iptv'))void reload();}catch(_){}});
+    listen(stream,'update',event=>{try{const data=JSON.parse(event.data);if(data.backendId===options.backendId){if(data.changedDomains.includes('iptv'))void reload();if(data.changedDomains.includes('continueWatching'))vod.refreshProgress();}}catch(_){}});
     listen(stream,'resync',()=>void reload(true));
     void reload();
     return {dispose(){disposed=true;vod.dispose();resetCatalog();disposeGuide();++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};

@@ -734,6 +734,31 @@ std::vector<std::string> ContinueWatchingApiRuntime::takePendingProgressBackends
     return result;
 }
 
+std::optional<VodProgressState> ContinueWatchingApiRuntime::vodProgress(
+    const std::string& actor,const std::string& backend,const std::string& resourceId) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return repository_?repository_->readVod(actor,backend,resourceId):std::nullopt;
+}
+
+std::optional<std::vector<VodProgressState>> ContinueWatchingApiRuntime::vodHistory(
+    const std::string& actor,const std::string& backend,const std::string& sourcePrefix) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return repository_?repository_->listVod(actor,backend,sourcePrefix):std::nullopt;
+}
+
+ContinueWatchingMutationResult ContinueWatchingApiRuntime::updateVodProgress(
+    const std::string& actor,const std::string& backend,const std::string& resourceId,
+    int positionSeconds,bool completed,const std::string& operationId,std::int64_t expectedRevision) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(!repository_)return {};
+    const auto result=repository_->updateVod(actor,backend,resourceId,positionSeconds,completed,operationId,expectedRevision);
+    if(result.status==ContinueWatchingMutationStatus::applied)pendingProgressBackends_.insert(backend);
+    return result;
+}
+
 PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRequest(
     const std::string& body)
 {

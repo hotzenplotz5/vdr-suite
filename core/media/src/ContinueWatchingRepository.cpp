@@ -70,6 +70,8 @@ bool ContinueWatchingRepository::ensureSchema()
         "last_activity_at TEXT NOT NULL,"
         "last_operation_id TEXT NOT NULL,"
         "revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),"
+        "resource_kind TEXT NOT NULL DEFAULT 'recording',"
+        "completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1)),"
         "PRIMARY KEY(actor_id, backend_id, recording_id)"
         ");") &&
         (tableHasColumn(database_.handle(), "continue_watching_state", "backend_native_id") ||
@@ -80,6 +82,12 @@ bool ContinueWatchingRepository::ensureSchema()
          database_.execute(
              "ALTER TABLE continue_watching_state "
              "ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;")) &&
+        (tableHasColumn(database_.handle(), "continue_watching_state", "resource_kind") ||
+         database_.execute(
+             "ALTER TABLE continue_watching_state ADD COLUMN resource_kind TEXT NOT NULL DEFAULT 'recording';")) &&
+        (tableHasColumn(database_.handle(), "continue_watching_state", "completed") ||
+         database_.execute(
+             "ALTER TABLE continue_watching_state ADD COLUMN completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1));")) &&
         database_.execute(
             "CREATE INDEX IF NOT EXISTS idx_continue_watching_actor_backend_activity "
             "ON continue_watching_state(actor_id, backend_id, last_activity_at DESC, recording_id);") &&
@@ -108,7 +116,7 @@ bool ContinueWatchingRepository::upsert(
     sqlite3_stmt* cleanup = nullptr;
     const char* cleanupSql =
         "DELETE FROM continue_watching_state "
-        "WHERE actor_id=?1 AND backend_id=?2 AND backend_native_id=?3 AND recording_id<>?4;";
+        "WHERE actor_id=?1 AND backend_id=?2 AND resource_kind='recording' AND backend_native_id=?3 AND recording_id<>?4;";
     if (sqlite3_prepare_v2(database_.handle(), cleanupSql, -1, &cleanup, nullptr) != SQLITE_OK)
         return false;
     const bool cleanupBound =
@@ -132,7 +140,7 @@ bool ContinueWatchingRepository::upsert(
         "last_activity_at=excluded.last_activity_at, "
         "last_operation_id=excluded.last_operation_id, "
         "revision=continue_watching_state.revision+1 "
-        "WHERE continue_watching_state.last_operation_id <> excluded.last_operation_id;";
+        "WHERE continue_watching_state.resource_kind='recording' AND continue_watching_state.last_operation_id <> excluded.last_operation_id;";
     if (sqlite3_prepare_v2(database_.handle(), sql, -1, &statement, nullptr) != SQLITE_OK)
         return false;
 
@@ -158,9 +166,29 @@ ContinueWatchingMutationResult ContinueWatchingRepository::updateConditional(
     const std::string& operationId,
     std::int64_t expectedRevision)
 {
+    return updateResourceConditional(actorId,backendId,recordingId,backendNativeId,"recording",
+        positionSeconds,false,operationId,expectedRevision);
+}
+
+ContinueWatchingMutationResult ContinueWatchingRepository::updateVod(
+    const std::string& actorId,const std::string& backendId,const std::string& resourceId,
+    int positionSeconds,bool completed,const std::string& operationId,std::int64_t expectedRevision)
+{
+    if(resourceId.rfind("iptv-vod:",0)!=0 || resourceId.size()>256 ||
+        (completed&&positionSeconds!=0))
+        return {ContinueWatchingMutationStatus::invalid,0};
+    return updateResourceConditional(actorId,backendId,resourceId,"","iptv-vod",
+        positionSeconds,completed,operationId,expectedRevision);
+}
+
+ContinueWatchingMutationResult ContinueWatchingRepository::updateResourceConditional(
+    const std::string& actorId,const std::string& backendId,const std::string& recordingId,
+    const std::string& backendNativeId,const std::string& kind,int positionSeconds,
+    bool completed,const std::string& operationId,std::int64_t expectedRevision)
+{
     using Status = ContinueWatchingMutationStatus;
     if (!validScope(actorId, backendId, recordingId) ||
-        backendNativeId.empty() || operationId.empty() ||
+        (kind=="recording"&&backendNativeId.empty()) || operationId.empty() ||
         operationId.size() > 128U || positionSeconds < 0 ||
         expectedRevision < 0)
         return {Status::invalid, 0};
@@ -170,16 +198,16 @@ ContinueWatchingMutationResult ContinueWatchingRepository::updateConditional(
     auto lease = database_.acquireTransactionLease();
     sqlite3_stmt* lookup = nullptr;
     const char* selectSql =
-        "SELECT recording_id, backend_native_id, position_seconds, last_operation_id, revision "
+        "SELECT recording_id, backend_native_id, position_seconds, last_operation_id, revision, completed "
         "FROM continue_watching_state "
-        "WHERE actor_id=?1 AND backend_id=?2 "
-        "AND (recording_id=?3 OR backend_native_id=?4) "
+        "WHERE actor_id=?1 AND backend_id=?2 AND resource_kind=?5 "
+        "AND (recording_id=?3 OR (?5='recording' AND backend_native_id=?4)) "
         "ORDER BY CASE WHEN recording_id=?3 THEN 0 ELSE 1 END LIMIT 1;";
     if (sqlite3_prepare_v2(database_.handle(), selectSql, -1, &lookup, nullptr) != SQLITE_OK)
         return {Status::unavailable, 0};
     const bool bound = bindText(lookup, 1, actorId) &&
         bindText(lookup, 2, backendId) && bindText(lookup, 3, recordingId) &&
-        bindText(lookup, 4, backendNativeId);
+        bindText(lookup, 4, backendNativeId) && bindText(lookup,5,kind);
     if (!bound) {
         sqlite3_finalize(lookup);
         return {Status::unavailable, 0};
@@ -195,6 +223,7 @@ ContinueWatchingMutationResult ContinueWatchingRepository::updateConditional(
     const int oldPosition = exists ? sqlite3_column_int(lookup, 2) : 0;
     const std::string oldOperation = exists ? columnText(lookup, 3) : "";
     const std::int64_t revision = exists ? sqlite3_column_int64(lookup, 4) : 0;
+    const bool oldCompleted=exists&&sqlite3_column_int(lookup,5)!=0;
     sqlite3_finalize(lookup);
 
     // A changed native identity is not evidence of the same Recording.
@@ -202,7 +231,7 @@ ContinueWatchingMutationResult ContinueWatchingRepository::updateConditional(
     if (exists && existingNative != backendNativeId)
         return {Status::conflict, revision};
     if (exists && oldOperation == operationId)
-        return {oldPosition == positionSeconds ? Status::replayed : Status::conflict, revision};
+        return {oldPosition == positionSeconds && oldCompleted==completed ? Status::replayed : Status::conflict, revision};
     if (revision != expectedRevision || revision == INT64_MAX)
         return {Status::conflict, revision};
 
@@ -210,14 +239,14 @@ ContinueWatchingMutationResult ContinueWatchingRepository::updateConditional(
     const char* insertSql =
         "INSERT INTO continue_watching_state("
         "actor_id,backend_id,recording_id,backend_native_id,position_seconds,"
-        "last_activity_at,last_operation_id,revision) "
-        "VALUES(?1,?2,?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?6,1);";
+        "last_activity_at,last_operation_id,revision,resource_kind,completed) "
+        "VALUES(?1,?2,?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?6,1,?9,?10);";
     const char* updateSql =
         "UPDATE continue_watching_state SET recording_id=?3,position_seconds=?5,"
         "last_activity_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),"
-        "last_operation_id=?6,revision=revision+1 "
+        "last_operation_id=?6,revision=revision+1,completed=?10 "
         "WHERE actor_id=?1 AND backend_id=?2 AND recording_id=?8 "
-        "AND backend_native_id=?4 AND revision=?7;";
+        "AND backend_native_id=?4 AND revision=?7 AND resource_kind=?9;";
     if (sqlite3_prepare_v2(database_.handle(), exists ? updateSql : insertSql,
                            -1, &write, nullptr) != SQLITE_OK)
         return {Status::unavailable, revision};
@@ -225,7 +254,8 @@ ContinueWatchingMutationResult ContinueWatchingRepository::updateConditional(
         bindText(write, 1, actorId) && bindText(write, 2, backendId) &&
         bindText(write, 3, recordingId) && bindText(write, 4, backendNativeId) &&
         sqlite3_bind_int(write, 5, positionSeconds) == SQLITE_OK &&
-        bindText(write, 6, operationId);
+        bindText(write, 6, operationId) && bindText(write,9,kind) &&
+        sqlite3_bind_int(write,10,completed?1:0)==SQLITE_OK;
     if (exists) writeBound = writeBound &&
         sqlite3_bind_int64(write, 7, expectedRevision) == SQLITE_OK &&
         bindText(write, 8, existingRecording);
@@ -248,7 +278,7 @@ bool ContinueWatchingRepository::clear(
     sqlite3_stmt* statement = nullptr;
     const char* sql =
         "DELETE FROM continue_watching_state "
-        "WHERE actor_id=?1 AND backend_id=?2 "
+        "WHERE actor_id=?1 AND backend_id=?2 AND resource_kind='recording' "
         "AND (recording_id=?3 OR (?4<>'' AND backend_native_id=?4));";
     if (sqlite3_prepare_v2(database_.handle(), sql, -1, &statement, nullptr) != SQLITE_OK)
         return false;
@@ -298,7 +328,7 @@ ContinueWatchingRepository::findScoped(
         // Without this existing index, SQLite can prefer a complete actor
         // history walk solely to avoid sorting a handful of exact matches.
         (backendNativeId ? "INDEXED BY idx_continue_watching_actor_backend_native " : "") +
-        "WHERE actor_id=?1 AND backend_id=?2 " +
+        "WHERE actor_id=?1 AND backend_id=?2 AND resource_kind='recording' " +
         (backendNativeId ? "AND backend_native_id=?3 " : "") +
         "ORDER BY last_activity_at DESC, recording_id ASC;";
     if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
@@ -323,4 +353,48 @@ ContinueWatchingRepository::findScoped(
     }
     sqlite3_finalize(statement);
     return states;
+}
+
+std::optional<VodProgressState> ContinueWatchingRepository::readVod(
+    const std::string& actorId,const std::string& backendId,const std::string& resourceId) const
+{
+    if(!validScope(actorId,backendId,resourceId)||resourceId.rfind("iptv-vod:",0)!=0)return {};
+    auto lease=database_.acquireTransactionLease();
+    sqlite3_stmt* statement=nullptr;
+    const char* sql="SELECT position_seconds,completed,revision,last_activity_at FROM continue_watching_state "
+        "WHERE actor_id=?1 AND backend_id=?2 AND recording_id=?3 AND resource_kind='iptv-vod';";
+    if(sqlite3_prepare_v2(database_.handle(),sql,-1,&statement,nullptr)!=SQLITE_OK)return {};
+    VodProgressState out;out.resourceId=resourceId;
+    const bool bound=bindText(statement,1,actorId)&&bindText(statement,2,backendId)&&bindText(statement,3,resourceId);
+    const int step=bound?sqlite3_step(statement):SQLITE_ERROR;
+    if(step==SQLITE_ROW){
+        out.positionSeconds=sqlite3_column_int(statement,0);out.completed=sqlite3_column_int(statement,1)!=0;
+        out.revision=sqlite3_column_int64(statement,2);out.lastActivityAt=columnText(statement,3);
+    }
+    sqlite3_finalize(statement);
+    if(step!=SQLITE_ROW&&step!=SQLITE_DONE)return {};
+    return out;
+}
+
+std::optional<std::vector<VodProgressState>> ContinueWatchingRepository::listVod(
+    const std::string& actorId,const std::string& backendId,const std::string& sourcePrefix) const
+{
+    if(!validScope(actorId,backendId,sourcePrefix)||sourcePrefix.rfind("iptv-vod:",0)!=0)return {};
+    auto lease=database_.acquireTransactionLease();
+    sqlite3_stmt* statement=nullptr;
+    const char* sql="SELECT recording_id,position_seconds,completed,revision,last_activity_at FROM continue_watching_state "
+        "WHERE actor_id=?1 AND backend_id=?2 AND resource_kind='iptv-vod' AND position_seconds>0 AND completed=0 "
+        "AND substr(recording_id,1,length(?3))=?3 ORDER BY last_activity_at DESC,recording_id ASC LIMIT 50;";
+    if(sqlite3_prepare_v2(database_.handle(),sql,-1,&statement,nullptr)!=SQLITE_OK)return {};
+    std::vector<VodProgressState> out;
+    int step=SQLITE_ERROR;
+    if(bindText(statement,1,actorId)&&bindText(statement,2,backendId)&&bindText(statement,3,sourcePrefix)){
+        while((step=sqlite3_step(statement))==SQLITE_ROW){
+            out.push_back({columnText(statement,0),sqlite3_column_int(statement,1),
+                sqlite3_column_int(statement,2)!=0,sqlite3_column_int64(statement,3),columnText(statement,4)});
+        }
+    }
+    sqlite3_finalize(statement);
+    if(step!=SQLITE_DONE)return {};
+    return out;
 }

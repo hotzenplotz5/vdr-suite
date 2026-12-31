@@ -54,6 +54,16 @@ public:
     // Read-once SSE invalidation hints; persistent progress stays in the repository.
     std::vector<std::string> takePendingProgressBackends();
 
+    // Existing history owner, independently typed VOD projection. Callers must
+    // authorize actor/backend and resolve the exact catalog/session identity.
+    std::optional<VodProgressState> vodProgress(const std::string& actor,
+        const std::string& backend,const std::string& resourceId) const;
+    std::optional<std::vector<VodProgressState>> vodHistory(const std::string& actor,
+        const std::string& backend,const std::string& sourcePrefix) const;
+    ContinueWatchingMutationResult updateVodProgress(const std::string& actor,
+        const std::string& backend,const std::string& resourceId,int positionSeconds,
+        bool completed,const std::string& operationId,std::int64_t expectedRevision) const;
+
     static PublicRecordingProgressRequest parsePublicProgressRequest(const std::string& body);
     std::vector<ContinueWatchingItem> publicCandidates(
         const std::string& actorId, const std::string& backendId) const;

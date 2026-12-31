@@ -35,6 +35,7 @@
 #include "../../../addons/iptv/include/IptvSourceMutation.h"
 #include "BackendRuntimeGeneration.h"
 #include "MusicMediaSessionRuntime.h"
+#include "ContinueWatchingApiRuntime.h"
 #include "LiveMediaSessionController.h"
 #include "LiveMediaSessionRequestParser.h"
 #include "../../../addons/iptv/include/IptvVodSessionApi.h"
@@ -8063,21 +8064,60 @@ bool DaemonRuntime::initialize()
                 const auto request=parseVodSessionRequest(body);
                 if(!request)return browse_detail::error(400,"invalid_iptv_vod_request");
                 if(request->backend!=authorizedBackend)return browse_detail::error(403,"backend_scope_denied");
-                if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
-                if(request->stop)return stopVodSession(*mediaByteSessionRuntime_,actor.actor.actorId,*request);
-                const auto resolve=[this,iptvAdmission,request=*request]()->PlaybackLocator {
-                    const auto& identity=*request.identity;
-                    BrowseRequest q;q.backendId=request.backend;q.sourceId=identity.sourceId;
-                    q.generation=identity.generation;q.endpoint=BrowseEndpoint::Channels;
-                    bool enabled=false;std::int64_t revision=0;IptvCatalogRepository* repository=nullptr;
+                const auto actorId=actor.actor.actorId;
+                auto& history=ContinueWatchingApiRuntime::instance();
+                if(request->operation=="progress"||request->operation=="progress-stop"||request->operation=="stop"){
+                    if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
+                    if(request->operation=="stop")return stopVodSession(*mediaByteSessionRuntime_,actorId,*request);
+                    const VodProgressUpdate update=[&history](const std::string& actor,const std::string& backend,
+                        const std::string& key,int position,bool completed,const std::string& op,std::int64_t revision){
+                        return history.updateVodProgress(actor,backend,key,position,completed,op,revision);
+                    };
+                    return request->operation=="progress-stop"?
+                        finishVodSessionProgress(*mediaByteSessionRuntime_,actorId,*request,update):
+                        updateVodSessionProgress(*mediaByteSessionRuntime_,actorId,*request,update);
+                }
+                const auto catalog=[this,iptvAdmission,request=*request](IptvCatalogRepository*& repository,
+                    std::optional<SourceMetadata>& source,std::optional<VodState>& state)->PlaybackLocator {
+                    BrowseRequest q;q.backendId=request.backend;q.sourceId=request.sourceId;
+                    q.generation=request.generation;q.endpoint=BrowseEndpoint::Channels;
+                    bool enabled=false;std::int64_t revision=0;
                     if(auto failure=iptvAdmission(q,enabled,revision,repository))
                         return {failure->statusCode,failure->statusCode==503?"activation_unavailable":"iptv_backend_unavailable",{}};
                     if(!enabled||!repository||!iptvSourceRuntime_)return {409,"iptv_disabled",{}};
-                    const auto source=repository->read(request.backend,identity.sourceId);
+                    source=repository->read(request.backend,request.sourceId);
                     if(!source)return {404,"iptv_source_unavailable",{}};
-                    const auto state=repository->vodState(*source);
-                    if(!state||state->generation!=identity.generation||state->revision!=source->revision)
+                    state=repository->vodState(*source);
+                    if(!state||state->generation!=request.generation||state->revision!=source->revision)
                         return {409,"iptv_catalog_changed",{}};
+                    return {200,"",{}};
+                };
+                if(request->operation=="state"||request->operation=="history"){
+                    using namespace browse_detail;
+                    IptvCatalogRepository* repository=nullptr;
+                    std::optional<SourceMetadata> source;std::optional<VodState> state;
+                    const auto scope=catalog(repository,source,state);
+                    if(scope.status!=200)return error(scope.status,scope.reason.c_str());
+                    if(request->operation=="state"){
+                        const auto& id=*request->identity;
+                        if(!repository->vodPlayable(*source,*state,id.type,id.id))return error(404,"iptv_entry_unavailable");
+                        const auto progress=history.vodProgress(actorId,request->backend,vodHistoryKey(id));
+                        if(!progress)return error(503,"vod_progress_unavailable");
+                        return json(200,"{\"resourceId\":"+quote(request->resourceId)+",\"progress\":"+vodProgressJson(*progress)+"}");
+                    }
+                    const auto items=history.vodHistory(actorId,request->backend,vodHistoryPrefix(request->sourceId));
+                    if(!items)return error(503,"vod_progress_unavailable");
+                    return vodHistoryResponse(*request,*items,[&](const VodPlaybackIdentity& id){
+                        return repository->vodPlayable(*source,*state,id.type,id.id);
+                    });
+                }
+                if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
+                const auto resolve=[this,catalog,request=*request]()->PlaybackLocator {
+                    const auto& identity=*request.identity;
+                    IptvCatalogRepository* repository=nullptr;
+                    std::optional<SourceMetadata> source;std::optional<VodState> state;
+                    const auto scope=catalog(repository,source,state);
+                    if(scope.status!=200)return scope;
                     if(!repository->vodPlayable(*source,*state,identity.type,identity.id))
                         return {404,"iptv_entry_unavailable",{}};
                     auto locator=iptvSourceRuntime_->resolveVod(*source,*state,identity.type,identity.id);
@@ -8097,7 +8137,9 @@ bool DaemonRuntime::initialize()
                     if(latest.status!=200)return browse_detail::error(latest.status,latest.reason.c_str());
                     if(latest.privateUrl!=selected.privateUrl)return browse_detail::error(409,"iptv_catalog_changed");
                     if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
-                    return createVodSession(*mediaByteSessionRuntime_,actorId,request,std::move(source));
+                    const auto progress=ContinueWatchingApiRuntime::instance().vodProgress(actorId,request.backend,
+                        vodHistoryKey(*request.identity));
+                    return createVodSession(*mediaByteSessionRuntime_,actorId,request,std::move(source),progress);
                 };
                 if(deferred&&providerPollingAsync_&&backendPollingCoordinator_) {
                     const CacheRefreshScheduler schedule=[this](const std::string& backend,std::function<void()> read) {

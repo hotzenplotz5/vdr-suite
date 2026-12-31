@@ -47,6 +47,13 @@ public:
         out.contentType=source->contentType();out.byteLength=source->size();out.status=201;out.reason.clear();
         return out;
     }
+    std::optional<std::string> activeResource(const std::string& actor,const std::string& backend,
+            const std::string& kind,const std::string& id) const {
+        const auto stored=repository_.findSession(id);
+        if(!stored||stored->actorId!=actor||stored->backendId!=backend||stored->resourceKind!=kind||
+            stored->state!="ready"||active_.count(id)==0)return {};
+        return stored->resourceId;
+    }
     enum class Stop {Stopped,NotFound,Failed};
     Stop stop(const std::string& actor,const std::string& backend,const std::string& kind,const std::string& id){
         const auto stored=repository_.findSession(id);

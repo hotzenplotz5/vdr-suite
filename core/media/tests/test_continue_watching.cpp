@@ -35,8 +35,42 @@ int main()
     Database database;
     assert(database.open(":memory:"));
 
+    // Existing installation predates the VOD columns. Preserve old Recording data.
+    assert(database.execute("CREATE TABLE continue_watching_state (actor_id TEXT NOT NULL,backend_id TEXT NOT NULL,"
+        "recording_id TEXT NOT NULL,backend_native_id TEXT NOT NULL DEFAULT '',position_seconds INTEGER NOT NULL,"
+        "last_activity_at TEXT NOT NULL,last_operation_id TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,"
+        "PRIMARY KEY(actor_id,backend_id,recording_id));"));
+    assert(database.execute("INSERT INTO continue_watching_state VALUES('legacy','default','rec_old','/old.rec',"
+        "42,'2026-01-01','old-op',7);"));
     ContinueWatchingRepository repository(database);
-    assert(repository.ensureSchema());
+    assert(repository.ensureSchema()&&repository.ensureSchema());
+    const auto legacy=repository.findForActorBackend("legacy","default");
+    assert(legacy.size()==1&&legacy[0].positionSeconds==42&&legacy[0].revision==7);
+    const std::string source="iptv-vod:"+std::string(32,'a')+":";
+    const std::string vod=source+"movie:vod_"+std::string(32,'a')+"_m_p9";
+    const auto empty=repository.readVod("actor-a","default",vod);
+    assert(empty&&empty->revision==0&&empty->positionSeconds==0&&!empty->completed);
+    using Status=ContinueWatchingMutationStatus;
+    auto change=repository.updateVod("actor-a","default",vod,37,false,"vod-1",0);
+    assert(change.status==Status::applied&&change.revision==1);
+    assert(repository.updateVod("actor-a","default",vod,37,false,"vod-1",0).status==Status::replayed);
+    assert(repository.updateVod("actor-a","default",vod,39,false,"vod-1",0).status==Status::conflict);
+    assert(repository.updateVod("actor-a","default",vod,40,false,"vod-2",0).status==Status::conflict);
+    assert(repository.findForActorBackend("actor-a","default").empty());
+    assert(repository.listVod("actor-b","default",source)->empty());
+    assert(repository.listVod("actor-a","other",source)->empty());
+    assert(repository.listVod("actor-a","default","iptv-vod:"+std::string(32,'b')+":")->empty());
+    assert(repository.listVod("actor-a","default",source)->size()==1);
+    assert(repository.clear("actor-a","default",vod)); // Recording cleanup never deletes VOD state.
+    assert(repository.readVod("actor-a","default",vod)->positionSeconds==37);
+    change=repository.updateVod("actor-a","default",vod,0,true,"vod-finished",1);
+    assert(change.status==Status::applied&&change.revision==2);
+    assert(repository.readVod("actor-a","default",vod)->completed);
+    assert(repository.listVod("actor-a","default",source)->empty());
+    assert(repository.updateVod("actor-a","default",vod,0,false,"vod-finished",1).status==Status::conflict);
+    assert(repository.updateVod("actor-a","default",vod,15,false,"vod-rewatch",2).status==Status::applied);
+    assert(!repository.readVod("actor-a","default",vod)->completed);
+    assert(repository.readVod("actor-a","default",vod)->positionSeconds==15);
 
     std::unordered_map<std::string, ContinueWatchingRecordingTruth> recordings;
     auto put = [&](const ContinueWatchingRecordingTruth& value) {

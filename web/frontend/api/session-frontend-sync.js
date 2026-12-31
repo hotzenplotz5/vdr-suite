@@ -980,33 +980,119 @@
     panel.appendChild(title);
     panel.appendChild(video);
     panel.appendChild(status);
+    const progressStatus=global.document.createElement('p');
+    progressStatus.setAttribute('role','status');progressStatus.hidden=true;
+    panel.appendChild(progressStatus);
     let destroyed = false, keepalive = false, activeId = '', pending = null, stopping = Promise.resolve();
+    let progress = null, progressWritable = false, progressTail = Promise.resolve(), scheduled = null;
+    let played = false, metadataReady = false, ended = false, serial = 0;
     const lifecycle = global.VdrSuitePlaybackOwnerLifecycle?.create({state:'idle',sessionId:null,transport:'none'});
     function publish(transition, state, id) {
       lifecycle?.publish({transition,state,sessionId:id||null,transport:id?'vod-progressive-direct':'none'});
     }
-    function stop() {
-      const id = activeId;
-      activeId = '';
-      if (id) stopping = Promise.resolve(stopLiveSession(backendId, id, keepalive, true, 'iptv-vod')).catch(() => null);
+    function validProgress(value) {
+      return value && Number.isSafeInteger(value.positionSeconds) && value.positionSeconds>=0 &&
+        typeof value.completed==='boolean' && Number.isSafeInteger(value.revision) && value.revision>=0 &&
+        (!value.completed || value.positionSeconds===0);
+    }
+    function sameProgress(a,b) { return !!a&&!!b&&a.positionSeconds===b.positionSeconds&&a.completed===b.completed; }
+    function sampleProgress() {
+      if(!played||!metadataReady)return null;
+      const position=Math.floor(video.currentTime);
+      if(ended)return {positionSeconds:0,completed:true};
+      if(!Number.isSafeInteger(position)||position<=0||position>2147483647)return null;
+      return {positionSeconds:position,completed:false};
+    }
+    function progressRequest(id,sample,operation,unloading) {
+      const body=JSON.stringify({resourceKind:'iptv-vod',backendId:text(backendId||'default'),
+        sessionId:id,operation,positionSeconds:sample.positionSeconds,completed:sample.completed,
+        expectedRevision:progress.revision,operationId:id+'-p-'+(++serial)});
+      const options={method:'POST',headers:Object.assign({'Content-Type':'application/json'},csrfHeaders()),
+        body,cache:'no-store',credentials:'same-origin'};
+      if(unloading&&typeof global.fetch==='function'){
+        return global.fetch(publicMediaPath(liveSessionPath(true)),{...options,keepalive:true})
+          .then(response=>{if(!response.ok)throw Object.assign(new Error('progress_failed'),{status:response.status});return response.json();});
+      }
+      return global.VdrSuiteClientApi.requestJson(liveSessionPath(true),options);
+    }
+    function acceptProgress(result,sample) {
+      if(validProgress(result?.progress)&&sameProgress(result.progress,sample)&&result.progress.revision===progress.revision+1){
+        progress=result.progress;progressStatus.hidden=true;resource.onProgress?.(progress);
+      }else{
+        progressWritable=false;progressStatus.textContent='Fortschritt konnte nicht bestätigt werden.';progressStatus.hidden=false;
+      }
+    }
+    function reportProgressFailure(error) {
+      // Never replay a stale CAS over another player. A later real action
+      // can retry transient errors, with the original session revision.
+      if([400,401,403,404,409].includes(error?.status))progressWritable=false;
+      if(!destroyed){progressStatus.hidden=false;progressStatus.textContent=error?.status===409?
+        'Fortschritt wurde auf einem anderen Gerät aktualisiert.':'Fortschritt konnte nicht gespeichert werden.';}
+      scheduled=null;
+    }
+    function save(force=false) {
+      const sample=sampleProgress();
+      if(!activeId||!progressWritable||!sample||sameProgress(sample,scheduled||progress))return progressTail;
+      if(!force&&!sample.completed&&Math.abs(sample.positionSeconds-(scheduled||progress).positionSeconds)<30)return progressTail;
+      scheduled=sample;
+      const id=activeId;
+      progressTail=progressTail.then(()=>{
+        if(!progressWritable)return;
+        return progressRequest(id,sample,'progress',false).then(r=>acceptProgress(r,sample)).catch(reportProgressFailure);
+      }).catch(reportProgressFailure);
+      return progressTail;
+    }
+    function stop(finalSample=null) {
+      const id=activeId;
+      activeId='';
+      if(!id)return stopping;
+      const release=()=>{
+        if(progressWritable&&finalSample&&!sameProgress(finalSample,progress)){
+          return progressRequest(id,finalSample,'progress-stop',keepalive)
+            .then(r=>acceptProgress(r,finalSample)).catch(reportProgressFailure);
+        }
+        return stopLiveSession(backendId,id,keepalive,true,'iptv-vod');
+      };
+      // On pagehide dispatch an atomic final write+stop immediately, rather
+      // than relying on a Promise continuation after the page is gone.
+      // An in-flight writer may win CAS; it must never be overwritten blindly.
+      if(keepalive){
+        try{stopping=Promise.resolve(release()).catch(()=>null);}catch(_){stopping=Promise.resolve(null);}
+        progressWritable=false;
+      }else stopping=progressTail.then(release).catch(()=>null);
       return stopping;
     }
     function destroy() {
       if (!destroyed) {
+        const finalSample=sampleProgress();
         destroyed = true;
         global.removeEventListener?.('pagehide', pagehide);
         video.pause();
         video.removeAttribute('src');
         video.load();
-        stop();
+        stop(finalSample);
         publish('destroyed','destroyed',null);
       }
       return Promise.resolve(pending).catch(() => null).then(() => stopping);
     }
     function pagehide() { keepalive = true; void destroy(); }
     global.addEventListener?.('pagehide', pagehide);
-    video.addEventListener('playing', () => { if (!destroyed) {status.textContent = '';publish('playing','playing',activeId);} });
-    video.addEventListener('ended', () => { if (!destroyed) {status.textContent = 'Wiedergabe beendet.';publish('ended','ended',activeId);} });
+    video.addEventListener('loadedmetadata',()=>{
+      if(destroyed||metadataReady)return;
+      metadataReady=true;
+      const pos=progress?.positionSeconds||0;
+      if(resource.resume!==false&&pos>0&&Number.isFinite(video.duration)&&pos<video.duration){
+        try{video.currentTime=pos;}catch(_){}
+      }
+    });
+    video.addEventListener('playing', () => {
+      if (!destroyed) {played=true;ended=false;status.textContent = '';publish('playing','playing',activeId);}
+    });
+    video.addEventListener('timeupdate',()=>{if(!destroyed&&!ended)void save();});
+    video.addEventListener('pause',()=>{if(!destroyed&&!ended)void save(true);});
+    video.addEventListener('ended', () => {
+      if (!destroyed) {ended=true;status.textContent = 'Wiedergabe beendet.';publish('ended','ended',activeId);void save(true);}
+    });
     video.addEventListener('error', () => {
       if (!destroyed) {
         status.textContent = 'Die VOD-Datei konnte nicht abgespielt werden.';
@@ -1034,6 +1120,8 @@
             session.mediaPath !== '/api/v1/media/sessions/' + id + '/vod/video') throw new Error('invalid_session');
         const path = publicMediaPath(session.mediaPath);
         if (!path) throw new Error('invalid_path');
+        if(validProgress(session.progress)){progress=session.progress;progressWritable=true;resource.onProgress?.(progress);}
+        else{progressStatus.textContent='Wiedergabefortschritt derzeit nicht verfügbar.';progressStatus.hidden=false;}
         video.src = path;
         publish('session-started','ready',activeId);
         status.textContent = 'Zum Abspielen Play drücken.';
