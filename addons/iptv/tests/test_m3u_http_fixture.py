@@ -40,6 +40,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.reply(b'[{"category_id":"1","category_name":"DE | SPORT"}]')
             else:
                 self.reply(b'{"user_info":{"auth":1,"status":"Active","password":"PRIVATE"}}')
+        elif self.path == '/vod':
+            self.reply(b'#EXTM3U\n#EXTINF:-1 tvg-type="movie",HTTP Movie\nhttps://example.test/movie/u/p/42.mp4?token=fixture\n'
+                       b'#EXTINF:-1 tvg-type="movie",Unsupported\nfile:///tmp/fixture.mp4\n')
         elif self.path == '/redirect':
             self.reply(b'', 302, Location='/valid')
         elif self.path == '/valid':
@@ -81,6 +84,8 @@ if __name__ == '__main__':
                            check=True, timeout=20)
             if sys.argv[2:] in (['--persistent'], ['--configured']):
                 expected = ['/redirect', '/valid', '/error']
+                if sys.argv[2:] == ['--persistent']:
+                    expected += ['/vod']
                 if sys.argv[2:] == ['--configured']:
                     export = '/get.php?username=u&password=p&type=m3u_plus&output=ts'
                     account = '/player_api.php?username=u&password=p'

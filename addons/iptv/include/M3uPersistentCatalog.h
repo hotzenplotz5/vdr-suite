@@ -31,6 +31,8 @@ public:
     // Backend-only. Recheck at actual session admission too; this is not a
     // grant. Non-HTTP(S) and relative locators are not playable in this slice.
     std::optional<std::string> resolve(const SourceMetadata& source, const std::string& entryId);
+    std::optional<std::string> resolveVod(const SourceMetadata&,const VodState&,
+        const std::string& type,const std::string& id);
 private:
     PersistentRefreshState persist(const SourceMetadata& source, const std::string& generation,
                                    const M3uCatalog& catalog, const M3uCancellationCheck& cancellation,

@@ -100,7 +100,16 @@ int main() {
     show.id=prefix+"s_p2";show.title="Serie";show.providerId=2;
     episode.id=prefix+"e_p3";episode.seriesId=show.id;episode.title="Anfang";episode.season=1;episode.episode=1;
     vc.movies={movie};vc.series={show};vc.episodes={episode};
-    assert(repo.publishVod(*folded,*vs,vc));
+    bool prepared=false;
+    assert(!repo.publishVod(*folded,*vs,vc,false,{},[&](const std::string& generation){
+        prepared=!generation.empty();return false;
+    }));
+    assert(prepared&&repo.vodState(*folded)->generation.empty());
+    std::string preparedGeneration;
+    assert(repo.publishVod(*folded,*vs,vc,false,{},[&](const std::string& generation){
+        preparedGeneration=generation;return !generation.empty();
+    }));
+    assert(repo.vodState(*folded)->generation==preparedGeneration);
     auto state=*repo.vodState(*folded);
     assert(!state.generation.empty()&&state.revision==folded->revision);
     const auto vp=repo.vodPage(*folded,state,"movie",{"ÜBER","Kino",0,1});

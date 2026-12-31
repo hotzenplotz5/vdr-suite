@@ -36,9 +36,9 @@ public:
     bool refreshVodEpisodes(const SourceMetadata&,const VodState&,const std::string& seriesId,
         const M3uCancellationCheck& cancellation={},const std::function<bool()>& mayPublish={});
     std::optional<std::string> resolve(const SourceMetadata& expected, const std::string& entryId);
-    // Private Xtream VOD locator, after caller authorization. No network I/O,
+    // Private VOD locator, after caller authorization. No network I/O,
     // playback grant, or fallback to live identity. Recheck on session admission.
-    std::optional<std::string> resolveXtreamVod(const SourceMetadata&,const VodState&,
+    std::optional<std::string> resolveVod(const SourceMetadata&,const VodState&,
         const std::string& type,const std::string& id);
     // Optional catalog, set once before workers start.
     void setCatalog(std::shared_ptr<ICatalogSuggestions> catalog) { suggestions_=std::move(catalog); }

@@ -192,9 +192,38 @@ PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& sourc
     // Xtream uses the provider VOD lists in M3uSourceRuntime instead.
     if(source.kind=="m3u-file"||source.kind=="m3u-url")try {
         const auto state=repository_.vodState(source);
-        if(state&&allowed())repository_.publishVod(source,*state,vodFromM3u(source.sourceId,catalog),false,allowed);
+        if(state&&allowed()) {
+            const auto vod=vodFromM3u(source.sourceId,catalog);
+            std::string staged;
+            const auto prepare=[&](const std::string& id) {
+                std::vector<PrivateLocator> bindings;
+                bindings.reserve(vod.movies.size()+vod.episodes.size());
+                const auto add=[&](const VodItem& item) {
+                    if(stopped()||item.sourceIndex<0||static_cast<std::size_t>(item.sourceIndex)>=catalog.entries.size())return false;
+                    bindings.push_back({catalog.entries[static_cast<std::size_t>(item.sourceIndex)].url,item.id});
+                    return true;
+                };
+                for(const auto& item:vod.movies)if(!add(item))return false;
+                for(const auto& item:vod.episodes)if(!add(item))return false;
+                if(!allowed()||!locators_.prepareVod(source.sourceId,id,std::move(bindings)))return false;
+                staged=id;
+                return true;
+            };
+            if(repository_.publishVod(source,*state,vod,false,allowed,prepare))
+                locators_.retireVod(source.sourceId,state->generation);
+            else if(!staged.empty())
+                locators_.retireVod(source.sourceId,staged);
+        }
     } catch(...) { /* VOD failure must not change the published live result. */ }
     return PersistentRefreshState::published;
+}
+std::optional<std::string> M3uPersistentCatalog::resolveVod(const SourceMetadata& source,const VodState& state,
+    const std::string& type,const std::string& id) {
+    if(source.kind!="m3u-file"&&source.kind!="m3u-url")return {};
+    if(!repository_.vodPlayable(source,state,type,id))return {};
+    auto locator=locators_.readVod(source.sourceId,state.generation,id);
+    if(!locator||!httpLocator(*locator)||!repository_.vodPlayable(source,state,type,id))return {};
+    return locator;
 }
 std::optional<std::string> M3uPersistentCatalog::resolve(const SourceMetadata& source,const std::string& entryId) {
     const auto row=repository_.resolveActive(source,entryId);

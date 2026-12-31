@@ -661,7 +661,8 @@ std::optional<VodState> IptvCatalogRepository::vodState(const SourceMetadata& so
     return VodState{s.integer(0),s.value(1)};
 }
 bool IptvCatalogRepository::publishVod(const SourceMetadata& source,const VodState& expected,
-    const VodCatalog& catalog,bool carryEpisodes,const std::function<bool()>& mayPublish) {
+    const VodCatalog& catalog,bool carryEpisodes,const std::function<bool()>& mayPublish,
+    const std::function<bool(const std::string&)>& prepareGeneration) {
     // Stage bounded batches outside the active generation. A failed or interrupted
     // refresh never replaces the last-good state. Only the single source owner publishes.
     const auto allowed=[&]{return !mayPublish||mayPublish();};
@@ -672,7 +673,7 @@ bool IptvCatalogRepository::publishVod(const SourceMetadata& source,const VodSta
         if(!state||!sameVod(*state,expected)||!allowed())return false;
         generation=randomId(db_);
     }
-    if(generation.empty())return false;
+    if(generation.empty()||(prepareGeneration&&!prepareGeneration(generation)))return false;
     const auto clean=[&](const std::string& retired){
         if(retired.empty())return;
         for(;;){

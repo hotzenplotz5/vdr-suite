@@ -250,7 +250,10 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
         if(info&&info->state==XtreamAccount::State::Active&&allowed())try {
             const auto state=repository_.vodState(*current);
             const auto vod=state?fetchXtreamVod(*input,current->sourceId,*info,limits,cancellation):std::nullopt;
-            if(vod&&allowed())liveResult.vodPublished=repository_.publishVod(*current,*state,*vod,true,allowed);
+            if(vod&&allowed()) {
+                liveResult.vodPublished=repository_.publishVod(*current,*state,*vod,true,allowed);
+                if(liveResult.vodPublished)locators_.retireVod(current->sourceId,state->generation);
+            }
         } catch(...) { /* Preserve independent live and last-good VOD results. */ }
         return liveResult;
     }
@@ -400,11 +403,13 @@ M3uSourceRuntime::MappingResult M3uSourceRuntime::saveMapping(const SourceMetada
     }
     return repository_.saveCatalogMapping(source,mapping)?MappingResult::saved:MappingResult::conflict;
 }
-std::optional<std::string> M3uSourceRuntime::resolveXtreamVod(const SourceMetadata& source,
+std::optional<std::string> M3uSourceRuntime::resolveVod(const SourceMetadata& source,
     const VodState& state,const std::string& type,const std::string& id) {
     const auto current=repository_.read(source.backendId,source.sourceId);
-    if(!current||current->revision!=source.revision||
-        (current->kind!="xtream"&&current->kind!="xtream-live"))return {};
+    if(!current||current->revision!=source.revision)return {};
+    if(current->kind=="m3u-file"||current->kind=="m3u-url")
+        return catalog_.resolveVod(*current,state,type,id);
+    if(current->kind!="xtream"&&current->kind!="xtream-live")return {};
     const auto item=repository_.vodPlayable(*current,state,type,id);
     if(!item||!item->providerId)return {};
     Fd dir(openDirectory(directory_));

@@ -173,7 +173,12 @@ int main(int argc,char** argv) {
     assert(vseries&&vseries->total==1&&repo.vodSeasons(vsource,vstate,vseries->items[0].id)==std::vector<int>{1});
     assert(reopened.refresh(vsource).state==PersistentRefreshState::published);
     assert(repo.vodPage(vsource,*repo.vodState(vsource),"movie",{})->items[0].id==vpage->items[0].id);
-    assert(!reopened.resolveXtreamVod(vsource,*repo.vodState(vsource),"movie",vpage->items[0].id));
+    const auto newVod=*repo.vodState(vsource);
+    assert(reopened.resolveVod(vsource,newVod,"movie",vpage->items[0].id)=="http://example.test/movie/u/p/17.mp4");
+    const auto ep=repo.vodEpisodes(vsource,newVod,vseries->items[0].id,1,{})->items[0].id;
+    assert(reopened.resolveVod(vsource,newVod,"episode",ep)=="http://example.test/series/u/p/19.mkv");
+    assert(!reopened.resolveVod(vsource,vstate,"movie",vpage->items[0].id));
+    assert(!reopened.resolveVod(vsource,newVod,"series",vseries->items[0].id));
     if(argc==2){
         const auto url=std::string(argv[1])+"/get.php?username=u&password=p&type=m3u_plus&output=ts";
         assert(!reopened.create("a","Invalid","xtream",std::string(argv[1])+"/valid"));
@@ -189,19 +194,19 @@ int main(int argc,char** argv) {
         assert(repo.vodEpisodes(*xt,nativeState,series,1,{})->total==1);
         const auto movie=repo.vodPage(*xt,nativeState,"movie",{})->items[0].id;
         const auto episode=repo.vodEpisodes(*xt,nativeState,series,1,{})->items[0].id;
-        assert(reopened.resolveXtreamVod(*xt,nativeState,"movie",movie)==std::string(argv[1])+"/movie/u/p/7.mp4");
-        assert(reopened.resolveXtreamVod(*xt,nativeState,"episode",episode)==std::string(argv[1])+"/series/u/p/11.mkv");
+        assert(reopened.resolveVod(*xt,nativeState,"movie",movie)==std::string(argv[1])+"/movie/u/p/7.mp4");
+        assert(reopened.resolveVod(*xt,nativeState,"episode",episode)==std::string(argv[1])+"/series/u/p/11.mkv");
         // The resolver only needs the durable catalog and private definition.
         M3uSourceRuntime restarted(repo, privateDir);
         assert(restarted.initialize());
-        assert(restarted.resolveXtreamVod(*xt,nativeState,"movie",movie)==std::string(argv[1])+"/movie/u/p/7.mp4");
-        assert(!reopened.resolveXtreamVod(*xt,nativeState,"series",series));
-        assert(!reopened.resolveXtreamVod(*xt,nativeState,"movie",episode));
-        assert(!reopened.resolveXtreamVod(*plain,nativeState,"movie",movie));
+        assert(restarted.resolveVod(*xt,nativeState,"movie",movie)==std::string(argv[1])+"/movie/u/p/7.mp4");
+        assert(!reopened.resolveVod(*xt,nativeState,"series",series));
+        assert(!reopened.resolveVod(*xt,nativeState,"movie",episode));
+        assert(!reopened.resolveVod(*plain,nativeState,"movie",movie));
         auto wrong=*xt;wrong.backendId="foreign";
-        assert(!reopened.resolveXtreamVod(wrong,nativeState,"movie",movie));
+        assert(!reopened.resolveVod(wrong,nativeState,"movie",movie));
         auto stale=nativeState;stale.generation="stale";
-        assert(!reopened.resolveXtreamVod(*xt,stale,"movie",movie));
+        assert(!reopened.resolveVod(*xt,stale,"movie",movie));
         const auto status=reopened.accounts().json(*xt);
         assert(status.find(R"("state":"active")")!=std::string::npos);
         assert(status.find(R"("categoryCount":1)")!=std::string::npos);
@@ -209,8 +214,8 @@ int main(int argc,char** argv) {
         const auto x=repo.read("a",xt->sourceId);
         assert(x&&reopened.update(*x,"Changed","xtream",url));
         assert(reopened.accounts().json(*repo.read("a",xt->sourceId))=="null");
-        assert(!reopened.resolveXtreamVod(*xt,nativeState,"movie",movie));
-        assert(!reopened.resolveXtreamVod(*repo.read("a",xt->sourceId),nativeState,"movie",movie));
+        assert(!reopened.resolveVod(*xt,nativeState,"movie",movie));
+        assert(!reopened.resolveVod(*repo.read("a",xt->sourceId),nativeState,"movie",movie));
         const auto live=reopened.create("a","Native","xtream-live",url);
         assert(live&&reopened.refresh(*live).state==PersistentRefreshState::published);
         auto activeLive=*repo.read("a",live->sourceId);

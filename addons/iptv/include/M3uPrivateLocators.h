@@ -21,7 +21,17 @@ public:
                                       std::size_t position) const;
     std::optional<std::vector<PrivateLocator>> readAll(const std::string& source,
                                                        const std::string& generation) const;
+    // VOD generations use the same immutable private file format with a
+    // separate suffix. The hint field holds the exact opaque VOD ID.
+    // Sorted IDs allow bounded binary lookup without loading the playlist.
+    bool prepareVod(const std::string& source,const std::string& generation,
+        std::vector<PrivateLocator> entries) const;
+    std::optional<std::string> readVod(const std::string& source,const std::string& generation,
+        const std::string& vodId) const;
+    void retireVod(const std::string& source,const std::string& generation) const;
 private:
+    bool prepareFile(const std::string& name,const std::vector<PrivateLocator>& entries) const;
+    void retireFile(const std::string& name) const;
     std::string directory_;
 };
 }

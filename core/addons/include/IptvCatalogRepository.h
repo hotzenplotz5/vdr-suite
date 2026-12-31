@@ -123,9 +123,12 @@ public:
         const std::string& search = {}, bool filtered = false);
     // Independent VOD metadata generation; no private URLs or locators.
     std::optional<VodState> vodState(const SourceMetadata& source);
+    // Optional source-owner preparation runs outside the DB lease. Only
+    // publish the generation after its private data is durably prepared.
     bool publishVod(const SourceMetadata& source, const VodState& expected,
         const VodCatalog& catalog, bool carryEpisodes = false,
-        const std::function<bool()>& mayPublish = {});
+        const std::function<bool()>& mayPublish = {},
+        const std::function<bool(const std::string&)>& prepareGeneration = {});
     std::optional<VodPage<VodItem>> vodPage(const SourceMetadata&,const VodState&,
         const std::string& type,const VodQuery&);
     std::optional<VodPage<VodEpisode>> vodEpisodes(const SourceMetadata&,const VodState&,

@@ -25,8 +25,12 @@ bool id(const std::string& value) {
         return (c>='0'&&c<='9')||(c>='a'&&c<='f');
     });
 }
-std::string filename(const std::string& source, const std::string& generation) {
-    return id(source)&&id(generation) ? source+"."+generation+".locators" : std::string{};
+std::string filename(const std::string& source, const std::string& generation,bool vod=false) {
+    return id(source)&&id(generation) ? source+"."+generation+(vod?".vod-locators":".locators") : std::string{};
+}
+bool vodKey(const std::string& source,const std::string& key) {
+    return id(source)&&key.size()<=128&&key.rfind("vod_"+source+"_",0)==0&&
+        key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")==key.npos;
 }
 bool privateType(int fd, bool directory, struct stat& st) {
     return fd>=0 && ::fstat(fd,&st)==0 && st.st_uid==::geteuid() &&
@@ -97,7 +101,12 @@ struct Reader {
 };
 }
 void M3uPrivateLocators::retire(const std::string& source,const std::string& generation) const {
-    const auto name=filename(source,generation);
+    retireFile(filename(source,generation));
+}
+void M3uPrivateLocators::retireVod(const std::string& source,const std::string& generation) const {
+    retireFile(filename(source,generation,true));
+}
+void M3uPrivateLocators::retireFile(const std::string& name) const {
     if(name.empty())return;
     Fd dir(::open(directory_.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
     struct stat st{};
@@ -105,7 +114,21 @@ void M3uPrivateLocators::retire(const std::string& source,const std::string& gen
 }
 bool M3uPrivateLocators::prepare(const std::string& source,const std::string& generation,
                                 const std::vector<PrivateLocator>& entries) const {
-    const auto name=filename(source,generation);
+    return prepareFile(filename(source,generation),entries);
+}
+bool M3uPrivateLocators::prepareVod(const std::string& source,const std::string& generation,
+    std::vector<PrivateLocator> entries) const {
+    const auto name=filename(source,generation,true);
+    if(name.empty()||entries.size()>MaxEntries)return false;
+    // An empty VOD projection has no resolvable rows and needs no file.
+    if(entries.empty())return true;
+    std::sort(entries.begin(),entries.end(),[](const auto& a,const auto& b){return a.hint<b.hint;});
+    for(std::size_t i=0;i<entries.size();++i)
+        if(!vodKey(source,entries[i].hint)||(i&&entries[i-1].hint==entries[i].hint))return false;
+    return prepareFile(name,entries);
+}
+bool M3uPrivateLocators::prepareFile(const std::string& name,
+    const std::vector<PrivateLocator>& entries) const {
     if(name.empty()||entries.empty()||entries.size()>MaxEntries) return false;
     std::uint64_t payload=0;
     for(const auto& e:entries) {
@@ -141,6 +164,22 @@ bool M3uPrivateLocators::prepare(const std::string& source,const std::string& ge
 std::optional<PrivateLocator> M3uPrivateLocators::read(const std::string& source,const std::string& generation,
                                                      std::size_t position) const {
     return Reader(directory_,filename(source,generation)).get(position);
+}
+std::optional<std::string> M3uPrivateLocators::readVod(const std::string& source,const std::string& generation,
+    const std::string& key) const {
+    if(!vodKey(source,key))return {};
+    Reader reader(directory_,filename(source,generation,true));
+    if(!reader.valid)return {};
+    std::uint64_t first=0,last=reader.count;
+    while(first<last) {
+        const auto middle=first+(last-first)/2;
+        auto row=reader.get(static_cast<std::size_t>(middle));
+        if(!row||!vodKey(source,row->hint))return {};
+        if(row->hint==key)return std::move(row->url);
+        if(row->hint<key)first=middle+1;
+        else last=middle;
+    }
+    return {};
 }
 std::optional<std::vector<PrivateLocator>> M3uPrivateLocators::readAll(const std::string& source,
                                                                       const std::string& generation) const {
