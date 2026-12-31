@@ -200,6 +200,7 @@
 
 class VdrRecordingArtworkService;
 class MusicMediaSessionRuntime;
+class MediaByteSessionRuntime;
 class LiveMediaSessionController;
 
 struct PublicMediaImportAdmissionRequest;
@@ -539,6 +540,7 @@ private:
     std::unique_ptr<ApiRouter> apiRouter_;
     std::unique_ptr<IHttpServer> httpServer_;
     MusicMediaSessionRuntime* musicMediaSessionRuntime_ = nullptr;
+    MediaByteSessionRuntime* mediaByteSessionRuntime_ = nullptr;
     LiveMediaSessionController* liveMediaSessionController_ = nullptr;
     std::unique_ptr<SimpleHttpListener> httpListener_;
     std::unique_ptr<DaemonMediaCheckRuntime> mediaCheckRuntime_;

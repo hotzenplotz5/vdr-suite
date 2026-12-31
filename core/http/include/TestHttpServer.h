@@ -141,7 +141,7 @@ public:
     void setIptvImportMutation(IptvRefreshMutation mutation) {iptvImportMutation_=std::move(mutation);}
     void setIptvRefreshMutation(IptvRefreshMutation mutation) {iptvRefreshMutation_=std::move(mutation);}
     using IptvPlaybackMutation = std::function<ApiResponse(const RequestSecurityContext&,
-        const std::string& body,const std::string& admittedBackend)>;
+        const std::string& body,const std::string& admittedBackend,DeferredProviderRead*,const std::function<bool()>&)>;
     void setIptvPlaybackMutation(IptvPlaybackMutation mutation) {iptvPlaybackMutation_=std::move(mutation);}
 
     HttpServerResponse handleRequest(

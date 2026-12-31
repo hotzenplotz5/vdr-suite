@@ -854,18 +854,18 @@
     });
   }
 
-  function stopLiveSession(backendId, sessionId, keepalive, iptv) {
+  function stopLiveSession(backendId, sessionId, keepalive, iptv, resourceKind) {
     const id = safeSessionId(sessionId);
     if (!id) return Promise.resolve(null);
     const body = JSON.stringify({
-      resourceKind: 'live-channel',
+      resourceKind: resourceKind || 'live-channel',
       backendId: text(backendId || 'default'),
       sessionId: id,
       operation: 'stop'
     });
 
     if (keepalive && typeof global.fetch === 'function') {
-      return global.fetch(liveSessionPath(iptv), {
+      return global.fetch(resourceKind ? publicMediaPath(liveSessionPath(iptv)) : liveSessionPath(iptv), {
         method: 'POST',
         headers: Object.assign({'Content-Type': 'application/json'}, csrfHeaders()),
         body: body,
@@ -962,6 +962,90 @@
       cache: 'no-store',
       credentials: 'same-origin'
     });
+  }
+
+  // Finite direct presentation on the same playback facade. No tuner, MSE,
+  // live recovery or provider URL in the browser.
+  function createVodPanel(resource, backendId) {
+    const panel = global.document.createElement('section');
+    panel.className = 'recordings2-playback';
+    const title = global.document.createElement('h4');
+    title.textContent = text(resource.title);
+    const video = global.document.createElement('video');
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    const status = global.document.createElement('p');
+    status.setAttribute('role', 'status');
+    panel.appendChild(title);
+    panel.appendChild(video);
+    panel.appendChild(status);
+    let destroyed = false, keepalive = false, activeId = '', pending = null, stopping = Promise.resolve();
+    const lifecycle = global.VdrSuitePlaybackOwnerLifecycle?.create({state:'idle',sessionId:null,transport:'none'});
+    function publish(transition, state, id) {
+      lifecycle?.publish({transition,state,sessionId:id||null,transport:id?'vod-progressive-direct':'none'});
+    }
+    function stop() {
+      const id = activeId;
+      activeId = '';
+      if (id) stopping = Promise.resolve(stopLiveSession(backendId, id, keepalive, true, 'iptv-vod')).catch(() => null);
+      return stopping;
+    }
+    function destroy() {
+      if (!destroyed) {
+        destroyed = true;
+        global.removeEventListener?.('pagehide', pagehide);
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        stop();
+        publish('destroyed','destroyed',null);
+      }
+      return Promise.resolve(pending).catch(() => null).then(() => stopping);
+    }
+    function pagehide() { keepalive = true; void destroy(); }
+    global.addEventListener?.('pagehide', pagehide);
+    video.addEventListener('playing', () => { if (!destroyed) {status.textContent = '';publish('playing','playing',activeId);} });
+    video.addEventListener('ended', () => { if (!destroyed) {status.textContent = 'Wiedergabe beendet.';publish('ended','ended',activeId);} });
+    video.addEventListener('error', () => {
+      if (!destroyed) {
+        status.textContent = 'Die VOD-Datei konnte nicht abgespielt werden.';
+        void destroy();
+      }
+    });
+    function start() {
+      if (pending || destroyed) return pending || Promise.resolve();
+      status.textContent = 'VOD wird geöffnet …';
+      publish('starting','starting',null);
+      pending = afterBrowserSessionRestore(() => global.VdrSuiteClientApi.requestJson(liveSessionPath(true), {
+        method: 'POST',
+        headers: Object.assign({'Content-Type': 'application/json'}, csrfHeaders()),
+        body: JSON.stringify({resourceKind: 'iptv-vod', backendId: text(backendId || 'default'), resourceId: resource.id}),
+        cache: 'no-store', credentials: 'same-origin'
+      })).then(response => {
+        const session = response && response.mediaSession;
+        const id = safeSessionId(session && session.id);
+        if (!id) throw new Error('invalid_session');
+        activeId = id;
+        if (destroyed) return stop();
+        if (session.backendId !== text(backendId || 'default') || session.resourceKind !== 'iptv-vod' ||
+            session.resourceId !== resource.id || session.presentationProfileId !== 'vod-progressive-direct' ||
+            session.playbackContract?.resourceMode !== 'vod' || session.playbackContract?.contractVersion !== 1 ||
+            session.mediaPath !== '/api/v1/media/sessions/' + id + '/vod/video') throw new Error('invalid_session');
+        const path = publicMediaPath(session.mediaPath);
+        if (!path) throw new Error('invalid_path');
+        video.src = path;
+        publish('session-started','ready',activeId);
+        status.textContent = 'Zum Abspielen Play drücken.';
+        Promise.resolve().then(() => !destroyed && video.play()).catch(() => null);
+      }).catch(() => {
+        if (!destroyed) status.textContent = 'VOD nicht verfügbar (direktes MP4 mit Bereichsabruf erforderlich).';
+        if(!destroyed)publish('failed','failed',null);
+        return stop();
+      });
+      return pending;
+    }
+    return Object.freeze({element: panel, start, destroy, snapshot:()=>lifecycle?.snapshot(), subscribe:listener=>lifecycle?.subscribe(listener)});
   }
 
   function createLivePanel(channel, backendId, options) {
@@ -2923,7 +3007,7 @@
     });
   }
 
-  const liveOnlyFacade = Object.freeze({createLivePanel: createLivePanel});
+  const liveOnlyFacade = Object.freeze({createLivePanel: createLivePanel, createVodPanel: createVodPanel});
   let currentPlayback = global.VdrSuiteRecordings2Playback || liveOnlyFacade;
 
   function wrapPlayback(value) {
@@ -2937,6 +3021,7 @@
       };
     }
     wrapped.createLivePanel = createLivePanel;
+    wrapped.createVodPanel = createVodPanel;
     return Object.freeze(wrapped);
   }
 
@@ -2954,6 +3039,7 @@
 
   global.VdrSuiteLivePlayback = Object.freeze({
     createLivePanel: createLivePanel,
+    createVodPanel: createVodPanel,
     __test: Object.freeze({
       liveCapabilities: liveCapabilities,
       safeLiveMediaPath: safeLiveMediaPath,

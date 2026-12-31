@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "IptvVodHttpSource.h"
 #include "IptvPlaybackIdentity.h"
+#include "IptvVodSessionApi.h"
 #include "Database.h"
 #include "MediaAccessGrantAuthenticator.h"
 #include "MediaGatewayHttpServer.h"
@@ -48,7 +49,9 @@ int main(int argc,char** argv) {
     assert(!IptvVodHttpSource::open(base+"/wrong-format",deadline));
     assert(!IptvVodHttpSource::open("file:///tmp/fixture",deadline));
     auto changed=IptvVodHttpSource::open(base+"/changed",deadline);
-    assert(changed&&!changed->openReader(32,100));
+    assert(changed);
+    auto changedReader=changed->openReader(32,100);
+    assert(changedReader&&changedReader().empty());
     assert(!source->openReader(Length,1)&&!source->openReader(0,Length+1));
 
     // Real issuer, route/grant repository, source registry and gateway.
@@ -60,8 +63,7 @@ int main(int argc,char** argv) {
     MediaAccessGrantAuthenticator auth(repository,300,60);
     MediaHlsArtifactReader artifacts("/tmp");
     MediaFileSourceRegistry sources;
-    MediaSessionIssuanceRequest request;
-    request.actorId="actor-fixture";request.backendId="default";request.resourceKind="iptv-vod";
+    MediaByteSessionRuntime sessions(repository,issuer,sources);
     const std::string sourceId(32,'a'),generation(32,'b');
     const auto identity="iptv-vod:"+sourceId+":"+generation+":movie:vod_"+sourceId+"_m_p7";
     const auto parsed=parseVodPlaybackIdentity(identity);
@@ -71,10 +73,21 @@ int main(int argc,char** argv) {
     assert(!parseVodPlaybackIdentity("iptv-vod:"+sourceId+":"+generation+":episode:vod_"+sourceId+"_m_p7"));
     assert(!parseVodPlaybackIdentity("iptv-vod:"+sourceId+":"+generation+":movie:vod_"+generation+"_m_p7"));
     assert(!parseVodPlaybackIdentity("iptv-vod:"+sourceId+":"+generation+":movie:https://example.test/"));
-    request.resourceId=identity;request.providerId="iptv-http";request.presentationProfileId="vod-progressive-direct";
-    auto issued=issuer.issue(request);assert(issued.issued);
-    assert(sources.registerSource(issued.session.sessionId,source));
-    assert(repository.activateBundle(issued.session.sessionId));
+    const auto request=parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"resourceId\":\""+identity+"\"}");
+    assert(request&&!request->stop&&request->resourceId==identity);
+    assert(!parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"resourceId\":\""+identity+"\",\"url\":\"http://example.test\"}"));
+    auto issued=createVodSession(sessions,"actor-fixture",*request,source);
+    assert(issued.statusCode==201);
+    assert(issued.body.find("token=private")==std::string::npos);
+    const auto idStart=issued.body.find("\"id\":\"")+6;
+    const auto sessionId=issued.body.substr(idStart,issued.body.find('"',idStart)-idStart);
+    assert(!sessionId.empty());
+    const auto cookie=issued.headers.at("Set-Cookie");
+    assert(cookie.find("HttpOnly")!=std::string::npos);
+    const auto stop=parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"sessionId\":\""+sessionId+"\",\"operation\":\"stop\"}");
+    assert(stop&&stop->stop);
+    assert(stopVodSession(sessions,"another",*stop).statusCode==404);
+    assert(sessions.stop("actor-fixture","default","music-track",sessionId)==MediaByteSessionRuntime::Stop::NotFound);
     MediaGatewayHttpServer gateway(std::make_unique<Fallback>(),auth,routes,artifacts,
         "/tmp",nullptr,[&](const std::string& id,const std::string& actor,
         const std::string& backend,bool publicPath){
@@ -83,9 +96,9 @@ int main(int argc,char** argv) {
                 stored->resourceKind=="iptv-vod"&&sources.lookup(id);
         },&sources);
     HttpServerRequest http;
-    http.method="GET";http.path="/api/v1/media/sessions/"+issued.session.sessionId+"/vod/video";
+    http.method="GET";http.path="/api/v1/media/sessions/"+sessionId+"/vod/video";
     assert(gateway.handleRequest(http).statusCode==401);
-    http.headers["Cookie"]="vdr_suite_media="+issued.session.accessCredential;
+    http.headers["Cookie"]=cookie.substr(0,cookie.find(';'));
     http.headers["Range"]="bytes="+std::to_string(Length)+"-";
     assert(gateway.handleRequest(http).statusCode==416);
     http.headers["Range"]="bytes=0-1,4-5";
@@ -106,9 +119,9 @@ int main(int argc,char** argv) {
     assert(drain(full)==bytes(0,Length));
     auto inFlight=gateway.handleRequest(http);
     assert(inFlight.statusCode==200&&!inFlight.streamBodyRead().empty());
-    sources.remove(issued.session.sessionId);
+    assert(stopVodSession(sessions,"actor-fixture",*stop).statusCode==200);
     assert(inFlight.streamBodyRead().empty()&&!source->available());
-    assert(repository.endBundle(issued.session.sessionId,"client_closed"));
+    assert(stopVodSession(sessions,"actor-fixture",*stop).statusCode==200);
     assert(gateway.handleRequest(http).statusCode==401);
     std::cout<<"IPTV finite VOD HTTP and MediaGateway: PASS\n";
 }

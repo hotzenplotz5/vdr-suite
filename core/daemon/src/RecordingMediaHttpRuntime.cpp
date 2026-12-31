@@ -89,6 +89,7 @@ int runRecordingMediaHttpRuntime(
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
     MusicMediaSessionRuntime*& musicRuntime,
+    MediaByteSessionRuntime*& byteRuntime,
     LiveMediaSessionController*& liveController,
     std::shared_ptr<DeviceLiveEventHub> eventHub,
     std::function<bool(const vdrsuite::agent::native_replay::Observation&)> consumeNativeReplay)
@@ -133,8 +134,9 @@ int runRecordingMediaHttpRuntime(
     MediaRouteLeaseRepository mediaRouteLeaseRepository(database);
     MediaSessionIssuanceService mediaSessionIssuanceService(mediaSessionRepository);
     RecordingDirectSourceRegistry recordingDirectSourceRegistry;
-    MediaFileSourceRegistry musicFileSources;
-    MusicMediaSessionRuntime musicSessions(mediaSessionRepository,mediaSessionIssuanceService,musicFileSources);
+    MediaFileSourceRegistry finiteSources;
+    MediaByteSessionRuntime byteSessions(mediaSessionRepository,mediaSessionIssuanceService,finiteSources);
+    MusicMediaSessionRuntime musicSessions(mediaSessionRepository,byteSessions);
     RecordingMediaSessionController recordingMediaSessionController(
         recordingQueryService,
         mediaSessionRepository,
@@ -1010,7 +1012,7 @@ int runRecordingMediaHttpRuntime(
          &liveMediaSessionController,
          &hbbtvMediaSessionController,
          &deviceSessions,
-         &musicSessions,
+         &byteSessions,
          nextMediaSessionReap,
          onTick = std::move(onTick),
          onIndexCompleted = std::move(onIndexCompleted)]() mutable {
@@ -1031,7 +1033,7 @@ int runRecordingMediaHttpRuntime(
                 // fail and the worker reaper closes the native receiver.
                 liveMediaSessionController.reapInactiveSessions(0);
                 hbbtvMediaSessionController.reapInactiveSessions(0);
-                musicSessions.reapInactive(MediaAccessIdleTimeoutSeconds);
+                byteSessions.reapInactive(MediaAccessIdleTimeoutSeconds);
                 nextMediaSessionReap = now + MediaSessionReapInterval;
             }
             if (onTick) onTick();
@@ -1046,14 +1048,15 @@ int runRecordingMediaHttpRuntime(
         MediaSessionWorkspaceRoot,
         &recordingDirectSourceRegistry,
         [&deviceSessions, &recordingMediaSessionController, &liveMediaSessionController,
-         &musicFileSources, &mediaSessionRepository](const std::string& sessionId,
+         &finiteSources, &mediaSessionRepository](const std::string& sessionId,
             const std::string& actorId,
             const std::string& backendId, bool publicV1Path) {
-            // Music is a Browser-issued Public-v1 session, not a Device
-            // session. Only its registered source and exact owner qualify.
-            if(musicFileSources.lookup(sessionId)) {
+            // Finite Music/VOD is Browser-issued Public-v1 transport.
+            // The common source registry and exact session owner qualify.
+            if(finiteSources.lookup(sessionId)) {
                 const auto stored=mediaSessionRepository.findSession(sessionId);
-                return publicV1Path && stored && stored->resourceKind=="music-track" &&
+                return publicV1Path && stored &&
+                    (stored->resourceKind=="music-track"||stored->resourceKind=="iptv-vod") &&
                     stored->actorId==actorId && stored->backendId==backendId;
             }
             // Gateway already verified the session-bound media credential
@@ -1069,7 +1072,7 @@ int runRecordingMediaHttpRuntime(
             }
             return deviceSessions.authorized(
                 sessionId, actorId, backendId, publicV1Path);
-        }, &musicFileSources);
+        }, &finiteSources);
     httpListener = std::make_unique<SimpleHttpListener>(
         listenHost,
         listenPort,
@@ -1097,6 +1100,11 @@ int runRecordingMediaHttpRuntime(
         LiveMediaSessionController*& target;
         ~LiveBinding() {target=nullptr;}
     } liveBinding{liveController};
+    struct ByteBinding {
+        MediaByteSessionRuntime*& target;
+        ~ByteBinding(){target=nullptr;}
+    } byteBinding{byteRuntime};
+    byteRuntime=&byteSessions;
     musicRuntime=&musicSessions;
     liveController=&liveMediaSessionController;
     const int result = httpListener->runUntilStopped();

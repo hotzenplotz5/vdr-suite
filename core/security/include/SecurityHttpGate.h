@@ -51,6 +51,20 @@ private:
     };
 
 public:
+    bool reauthorizeIptvPlayback(const HttpServerRequest& request,
+            const std::string& actorId, const std::string& backendId) const
+    {
+        const auto authentication=authenticate(request);
+        if(!authentication.browserAuthenticated || authentication.context.actor.type!=ActorType::User ||
+            !authentication.context.session.has_value() || !authentication.context.authenticated() ||
+            authentication.context.permissionGrantResolution==PermissionGrantResolutionState::Unavailable ||
+            authentication.context.actor.actorId!=actorId)
+            return false;
+        AuthorizationRequest check;
+        check.backendId=backendId;check.permission="media.live.play";check.action=check.permission;
+        return authorizationService_.authorize(authentication.context,check).allowed;
+    }
+
     SecurityHttpGate(
         SecurityConfiguration configuration,
         AccountabilityEventRepository& accountabilityRepository,

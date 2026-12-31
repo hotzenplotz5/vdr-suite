@@ -355,6 +355,10 @@
       if(subtitle)body.appendChild(element(doc,'small',subtitle));
       run.plot=element(doc,'p',typeof item.plot==='string'?item.plot:'');run.plot.hidden=!item.plot;
       body.appendChild(run.plot);
+      if((parent||mode==='movie')&&source?.vodCurrent&&typeof options.playVod==='function'){
+        const snapshot=source;
+        body.appendChild(button(doc,'Abspielen',()=>void options.playVod(snapshot,item,parent?'episode':'movie')));
+      }
       article.appendChild(run.poster);article.appendChild(body);
       target.appendChild(article);
       void renderMetadata(run,item,parent);
@@ -824,7 +828,7 @@
     const pagination=element(doc,'div'),counter=element(doc,'span');
     pagination.className='iptv-pagination';
     for(const node of [channelsBack,counter,channelsNext])pagination.appendChild(node);
-    const vodHost=element(doc,'section'),vod=vodLibrary(doc,options,vodHost);
+    const vodHost=element(doc,'section'),vod=vodLibrary(doc,{...options,playVod},vodHost);
     for(const node of [playerHost,transport,alternativesPanel,list,pagination,vodHost])root.appendChild(node);
     parent.replaceChildren(root);
     let viewMode='live',liveDirty=false;
@@ -855,11 +859,13 @@
     }
     const failed=new Set();
     function navigation(){
+      const finite=!!playback&&!active;
+      previousButton.hidden=nextButton.hidden=retry.hidden=alternativesButton.hidden=finite;
       pagination.hidden=viewMode!=='live'||(channelPages.length<2&&channelCursor===null);
       channelsBack.disabled=reading||channelPages.length<2;
       channelsNext.disabled=reading||channelCursor===null;
-      previousButton.disabled=reading||(!adjacent(-1)&&channelsBack.disabled);
-      nextButton.disabled=reading||(!adjacent(1)&&channelsNext.disabled);
+      previousButton.disabled=(!active&&!!playback)||reading||(!adjacent(-1)&&channelsBack.disabled);
+      nextButton.disabled=(!active&&!!playback)||reading||(!adjacent(1)&&channelsNext.disabled);
       for(const row of visible){
         const unavailable=failed.has(row.item.entryId);
         row.node.setAttribute('data-failed',String(unavailable));
@@ -1029,6 +1035,22 @@
       failed.add(item.entryId);navigation();format.textContent='';
       if(!alternativeRun&&!/catalog_changed|unauthorized|forbidden/i.test(detail))
         void startAlternatives(selected,item,epoch);
+    }
+    async function playVod(selection,item,type) {
+      const valid=()=>current()&&selected&&selected.sourceId===selection.sourceId&&
+        selected.vodGeneration===selection.vodGeneration&&selected.vodCurrent;
+      if(!valid()||typeof global.VdrSuiteLivePlayback?.createVodPanel!=='function')return;
+      const stopped=stopPlayback(),epoch=playbackEpoch;
+      await stopped;
+      if(!valid()||epoch!==playbackEpoch)return;
+      const id='iptv-vod:'+selection.sourceId+':'+selection.vodGeneration+':'+type+':'+item.id;
+      try{
+        playback=global.VdrSuiteLivePlayback.createVodPanel({id,title:item.title},options.backendId);
+      }catch(_){playerHost.replaceChildren(element(doc,'p','VOD-Player nicht verfügbar.'));return;}
+      playerHost.replaceChildren(playback.element);transport.hidden=false;navigation();
+      playerHost.scrollIntoView?.({block:'nearest'});
+      try{await playback.start();}
+      catch(_){if(current()&&epoch===playbackEpoch)playerHost.replaceChildren(element(doc,'p','VOD-Start fehlgeschlagen.'));}
     }
     async function play(selection,item) {
       if(!current()||selected!==selection||!playable(selection,item))return;
@@ -1376,8 +1398,8 @@
         renderFavorites();
         if(previous?.generation!==selected?.generation||previous?.sourceId!==selected?.sourceId)failed.clear();
         if(!previous||!selected||previous.sourceId!==selected.sourceId)filter=null;
-        if(!selected||!selected.catalogCurrent||previous&&
-          (previous.sourceId!==selected.sourceId||previous.generation!==selected.generation))void stopPlayback();
+        if(!selected||previous&&previous.sourceId!==selected.sourceId||active&&
+          (!selected.catalogCurrent||previous?.generation!==selected.generation)||playback&&!active&&!selected.vodCurrent)void stopPlayback();
         source.replaceChildren(...sources.map(item=>option(doc,item.sourceId,item.name)));source.value=selected?selected.sourceId:'';
         if(viewMode==='live'){loadPages();if(!catalogPanel.hidden)void browseCatalog(0);}
         else{

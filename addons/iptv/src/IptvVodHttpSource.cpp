@@ -68,7 +68,6 @@ public:
         if(multi_)curl_multi_cleanup(multi_);
     }
     RangeTransfer(const RangeTransfer&)=delete;
-    bool prime(){return pump()&&validated_&&!buffer_.empty();}
     std::uint64_t total() const {return range_?range_->total:0;}
     std::string validator() const {return etag_;}
     std::string read(){
@@ -196,7 +195,8 @@ bool IptvVodHttpSource::recentlyRead(Clock::duration interval) const {
 MediaByteSource::Reader IptvVodHttpSource::openReader(std::uint64_t offset,std::uint64_t count) const {
     if(!available()||!count||offset>=size_||count>size_-offset)return {};
     auto transfer=std::make_shared<RangeTransfer>(locator_,offset,offset+count-1,size_,validator_,[this]{return available();});
-    if(!transfer->prime())return {};
+    // Actual range acquisition runs in the existing authenticated media
+    // body writer; never wait for the origin on the serial Core listener.
     return [this,transfer] {
         auto bytes=transfer->read();
         if(!bytes.empty())lastRead_.store(Clock::now().time_since_epoch().count());

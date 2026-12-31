@@ -11,6 +11,7 @@ class SimpleHttpListener;
 class HttpListenerWakeup;
 class VdrRecordingQueryService;
 class MusicMediaSessionRuntime;
+class MediaByteSessionRuntime;
 class LiveMediaSessionController;
 class DeviceLiveEventHub;
 namespace vdrsuite::agent::native_replay { struct Observation; }
@@ -28,6 +29,7 @@ int runRecordingMediaHttpRuntime(
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
     MusicMediaSessionRuntime*& musicRuntime,
+    MediaByteSessionRuntime*& byteRuntime,
     LiveMediaSessionController*& liveController,
     std::shared_ptr<DeviceLiveEventHub> eventHub,
     std::function<bool(const vdrsuite::agent::native_replay::Observation&)> consumeNativeReplay);

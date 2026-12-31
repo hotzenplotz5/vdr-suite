@@ -3,6 +3,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 class El {
   constructor(doc,tag){this.ownerDocument=doc;this.tagName=tag;this.children=[];this.handlers={};this.textContent='';this.value='';}
   appendChild(e){this.children.push(e);return e;}
+  removeAttribute(k){delete this[k];}
+  play(){return Promise.resolve();}
+  pause(){}
+  load(){}
   replaceChildren(...e){this.children=e;}
   setAttribute(k,v){this[k]=v;}
   addEventListener(k,f){(this.handlers[k]||=[]).push(f);}
@@ -728,7 +732,22 @@ async function runVod(){
   ];
   let expanded=false,delayed=null,delayedMetadata=null,revokedAccess=false,loadFailure=false;
   let serial=0,liveStarted=0,liveDestroyed=0;
-  window.VdrSuiteLivePlayback={createLivePanel(){return {element:doc.createElement('video'),start(){++liveStarted;},destroy(){++liveDestroyed;return Promise.resolve();}};}};
+  window.document=doc;
+  const mutations=[];let delayedCreate=null;
+  const sessionFor=body=>({mediaSession:{id:'ms_fixture',backendId:body.backendId,resourceKind:body.resourceKind,
+    resourceId:body.resourceId,presentationProfileId:'vod-progressive-direct',
+    playbackContract:{contractVersion:1,resourceMode:'vod'},
+    mediaPath:'/api/v1/media/sessions/ms_fixture/vod/video'}});
+  window.VdrSuiteClientApi={requestJson:async(path,options)=>{
+    assert.equal(path,'/api/v1/addons/iptv/playback-sessions');
+    const body=JSON.parse(options.body);mutations.push(body);
+    if(body.operation==='stop')return {};
+    return delayedCreate||sessionFor(body);
+  }};
+  vm.runInNewContext(fs.readFileSync('web/frontend/api/playback-owner-lifecycle.js','utf8'),{window});
+  vm.runInNewContext(fs.readFileSync('web/frontend/api/session-frontend-sync.js','utf8'),{window});
+  const realVod=window.VdrSuiteLivePlayback.createVodPanel;
+  window.VdrSuiteLivePlayback={createVodPanel:realVod,createLivePanel(){return {element:doc.createElement('video'),start(){++liveStarted;},destroy(){++liveDestroyed;return Promise.resolve();}};}};
   window.Blob=Blob;window.URL={createObjectURL:()=> 'blob:fixture-'+(++serial),revokeObjectURL:url=>revoked.push(url)};
   const api={
     getIptvLibrary:async()=>{if(revokedAccess)throw Object.assign(new Error(),{status:403});
@@ -782,6 +801,12 @@ async function runVod(){
   assert.equal(images.length,1);assert(parent.find(e=>e.tagName==='img'&&e.src==='blob:fixture-1'));
   assert(parent.find(e=>e.textContent==='Originaltext'));
   card(movie.title).emit('click');await flush();assert.equal(metadata.length,1,'same selection does not repeat lookup');
+  await press('Abspielen');
+  assert.equal(liveDestroyed,1);
+  assert.equal(mutations[0].resourceId,'iptv-vod:'+id+':'+vodGeneration+':movie:'+movie.id);
+  assert(parent.find(e=>e.tagName==='video'&&e.src==='/api/v1/media/sessions/ms_fixture/vod/video'));
+  await press('Wiedergabe stoppen');
+  assert.equal(mutations[1].operation,'stop');assert.equal(mutations[1].resourceKind,'iptv-vod');
   await press('Details schließen');assert(revoked.includes('blob:fixture-1'));
   const search=parent.find(e=>e.tagName==='input'&&e.placeholder==='Titel suchen');
   search.value='Über';await press('Titel suchen');assert.equal(reads.at(-1).search,'Über');
@@ -796,6 +821,15 @@ async function runVod(){
   assert.equal(reads.at(-1).season,1);
   await press('Folge 1 · Erwachen');
   assert.equal(metadata.at(-1).item.id,ep.id);assert.equal(metadata.at(-1).series.id,show.id);
+  let finishCreate;
+  delayedCreate=new Promise(r=>{finishCreate=r;});
+  await press('Abspielen');
+  assert.equal(mutations.at(-1).resourceId,'iptv-vod:'+id+':'+vodGeneration+':episode:'+ep.id);
+  const episodeCreate=mutations.at(-1);
+  await press('Wiedergabe stoppen');
+  finishCreate(sessionFor(episodeCreate));delayedCreate=null;await flush();
+  assert.equal(mutations.at(-1).operation,'stop','late create is released');
+  assert(!parent.find(e=>e.tagName==='video'&&e.src));
   const before=reads.length,metaBefore=metadata.length;
   stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();
   assert.equal(reads.length,before,'same VOD generation must not reopen series or fetch artwork');
@@ -815,7 +849,7 @@ async function runVod(){
   delayed=new Promise(r=>{resolveOld=r;});
   await press('Titel suchen');const old=reads.at(-1);
   const picker=select(id2);picker.value=id2;picker.emit('change');await flush();
-  assert(old.signal.aborted);assert(card(other.title));assert.equal(liveDestroyed,1,'changing playlist still releases live playback');assert(parent.find(e=>e.textContent.includes('Bisheriger VOD-Katalog')));
+  assert(old.signal.aborted);assert(card(other.title));assert.equal(liveDestroyed,1,'live playback was released on VOD start');assert(parent.find(e=>e.textContent.includes('Bisheriger VOD-Katalog')));
   resolveOld({sourceId:id,generation:vodGeneration,items:[movie],total:1,nextOffset:null});await flush();
   assert(!card(movie.title),'late old source page must not render');
   assert(card(other.title));

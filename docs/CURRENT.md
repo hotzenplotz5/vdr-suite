@@ -38,7 +38,7 @@
 | Music | Initiale Quellintegration abgeschlossen (#569); weitere UI-/Playback-/Performance-Arbeiten und Paketierung in der [Music-Roadmap](../addons/music/ROADMAP.md). |
 | Image Gallery | Lokale Implementierung integriert (#567); Restabnahme statt erneuter Grundentwicklung. [Roadmap](../addons/image-gallery/ROADMAP.md). |
 | Paketierung | Fünf Binärpakete im Quellmanifest; vier historisch im PPA nachgewiesen. Aktueller Veröffentlichungsstand separat zu prüfen. [PPA](planning/packaging-launchpad-ppa.md). |
-| IPTV | Eigenständige IPTV.0-Evaluation, [Draft PR #568](https://github.com/hotzenplotz5/vdr-suite/pull/568); native VDR-Abnahme und IPTV-only Integration offen. |
+| IPTV | IPTV.8e.3b: autorisierte direkte Film-/Folgenwiedergabe (MP4/Range), gemeinsamer MediaSession-Lifecycle, fokussierte Loopback- und Web-Mount-Tests PASS. Hosted CI und realer Provider-/Browser-Test offen. [IPTV-Roadmap](../addons/iptv/ROADMAP.md). |
 | Externe Clients / lokales OSD / OS | [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd), [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os): jeweilige eigene Roadmap und Abnahme maßgeblich. |
 | BAS | BAS.1–10 source-integriert (#564); Agent-Kernabnahme PASS, Live-OSD-Readback und getrennte Restbefunde offen. [Nachweis](development/bas-backend-agent-simplification.md). |
 | PWA | Performance-Experimente pausiert (21.11.); funktionale Fehlerkorrektur möglich. [Plan und Freeze](development/pwa-local-first-frontend-plan.md). |

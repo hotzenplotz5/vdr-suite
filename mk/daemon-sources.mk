@@ -9,6 +9,7 @@ DAEMON_SRC := \
         addons/iptv/src/IptvNativeImport.cpp \
         addons/iptv/src/IptvNativeRelay.cpp \
         addons/iptv/src/IptvLiveHttpInput.cpp \
+        addons/iptv/src/IptvVodHttpSource.cpp \
         addons/iptv/src/M3uPrivateLocators.cpp \
         addons/iptv/src/M3uPersistentCatalog.cpp \
         addons/iptv/src/XtreamProvider.cpp \

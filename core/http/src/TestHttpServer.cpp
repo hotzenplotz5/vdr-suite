@@ -2490,7 +2490,10 @@ HttpServerResponse TestHttpServer::handleRequest(
         else if (request.path == "/api/v1/addons/iptv/playback-sessions")
         {
             apiResponse=iptvPlaybackMutation_
-                ? iptvPlaybackMutation_(gate.context,request.body,gate.authorizationDecision.backendId)
+                ? iptvPlaybackMutation_(gate.context,request.body,gate.authorizationDecision.backendId,
+                    request.deferLiveTimerRead?&deferredProviderRead:nullptr,
+                    [this,request,gate]{return securityHttpGate_->reauthorizeIptvPlayback(request,
+                         gate.context.actor.actorId,gate.authorizationDecision.backendId);})
                 : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_stream_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
         else if (vdrsuite::http::dvb_guide::route(request.path))
@@ -2632,6 +2635,8 @@ HttpServerResponse TestHttpServer::handleRequest(
     if (deferredCacheRefresh || deferredProviderRead) {
         HttpServerResponse pending;
         const bool orderedRefresh = static_cast<bool>(deferredCacheRefresh);
+        const bool iptvPlayback=request.method=="POST" && request.path=="/api/v1/addons/iptv/playback-sessions";
+        const bool iptvDirectLan=iptvPlayback && directHttpLanCookieRequest(request);
         HttpServerRequest musicArtworkRequest;
         if(request.method=="GET" && (pathWithoutQuery(request.path)=="/api/v1/addons/music/capabilities" ||
              pathWithoutQuery(request.path)=="/api/v1/addons/music/artwork")) {
@@ -2640,7 +2645,7 @@ HttpServerResponse TestHttpServer::handleRequest(
             musicArtworkRequest.headers=request.headers;
         }
         auto completion =
-            [this, gate, musicArtworkRequest=std::move(musicArtworkRequest),
+            [this, gate, iptvPlayback, iptvDirectLan, musicArtworkRequest=std::move(musicArtworkRequest),
              complete = orderedRefresh ? std::move(deferredCacheRefresh)
                                                    : std::move(deferredProviderRead)]
                 (HttpServerResponse& out, bool cancelled) mutable {
@@ -2659,6 +2664,11 @@ HttpServerResponse TestHttpServer::handleRequest(
                 } else {
                     auto response=mapApiResponse(result->statusCode,result->contentType,
                         result->body,result->headers);
+                    if(iptvPlayback && response.statusCode==201) {
+                        auto cookie=response.headers.find("Set-Cookie");
+                        if(cookie!=response.headers.end())cookie->second=
+                            MediaAccessCredentialHttp::browserCookieForDirectHttpLan(cookie->second,iptvDirectLan);
+                    }
                     if(!musicArtworkRequest.path.empty())
                         vdrsuite::http::addMusicArtworkScope(musicArtworkRequest,response,
                             gate.context,gate.browserAuthenticated,gate.authorizationDecision.backendId);

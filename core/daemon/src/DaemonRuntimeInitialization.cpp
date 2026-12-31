@@ -36,6 +36,8 @@
 #include "BackendRuntimeGeneration.h"
 #include "MusicMediaSessionRuntime.h"
 #include "LiveMediaSessionController.h"
+#include "LiveMediaSessionRequestParser.h"
+#include "../../../addons/iptv/include/IptvVodSessionApi.h"
 #include "MediaPlaybackContractResponse.h"
 #include "MediaProcessRunner.h"
 #include "MediaAccessCredentialHttp.h"
@@ -7772,8 +7774,11 @@ bool DaemonRuntime::initialize()
             recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
         if (code == 200 && moduleId == "weather")
             notifyWeatherChanged(parsed.backendId);
-        if (code == 200 && moduleId == "iptv")
+        if (code == 200 && moduleId == "iptv") {
+            if(!result.intent.desiredEnabled&&mediaByteSessionRuntime_)
+                mediaByteSessionRuntime_->revokeBackend(parsed.backendId,"iptv-vod","iptv_disabled");
             recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);
+        }
         if (code != 200) return problem(code,
             result.status == IntentStatus::revisionConflict
                 ? "revision_conflict" : (result.status == IntentStatus::ineligible
@@ -8051,8 +8056,59 @@ bool DaemonRuntime::initialize()
     }
     browserHttpServer->setIptvPlaybackMutation(
         [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body,
-            const std::string& authorizedBackend)->ApiResponse {
+            const std::string& authorizedBackend,DeferredProviderRead* deferred,
+            const std::function<bool()>& stillAuthorized)->ApiResponse {
             using namespace vdrsuite::iptv;
+            if(!LiveMediaSessionRequestParser::requestsLiveChannel(body)) {
+                const auto request=parseVodSessionRequest(body);
+                if(!request)return browse_detail::error(400,"invalid_iptv_vod_request");
+                if(request->backend!=authorizedBackend)return browse_detail::error(403,"backend_scope_denied");
+                if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
+                if(request->stop)return stopVodSession(*mediaByteSessionRuntime_,actor.actor.actorId,*request);
+                const auto resolve=[this,iptvAdmission,request=*request]()->PlaybackLocator {
+                    const auto& identity=*request.identity;
+                    BrowseRequest q;q.backendId=request.backend;q.sourceId=identity.sourceId;
+                    q.generation=identity.generation;q.endpoint=BrowseEndpoint::Channels;
+                    bool enabled=false;std::int64_t revision=0;IptvCatalogRepository* repository=nullptr;
+                    if(auto failure=iptvAdmission(q,enabled,revision,repository))
+                        return {failure->statusCode,failure->statusCode==503?"activation_unavailable":"iptv_backend_unavailable",{}};
+                    if(!enabled||!repository||!iptvSourceRuntime_)return {409,"iptv_disabled",{}};
+                    const auto source=repository->read(request.backend,identity.sourceId);
+                    if(!source)return {404,"iptv_source_unavailable",{}};
+                    const auto state=repository->vodState(*source);
+                    if(!state||state->generation!=identity.generation||state->revision!=source->revision)
+                        return {409,"iptv_catalog_changed",{}};
+                    if(!repository->vodPlayable(*source,*state,identity.type,identity.id))
+                        return {404,"iptv_entry_unavailable",{}};
+                    auto locator=iptvSourceRuntime_->resolveVod(*source,*state,identity.type,identity.id);
+                    if(!locator)return {409,"iptv_stream_unavailable",{}};
+                    return {200,"",std::move(*locator)};
+                };
+                const auto selected=resolve();
+                if(selected.status!=200)return browse_detail::error(selected.status,selected.reason.c_str());
+                const auto acquire=[locator=selected.privateUrl]{
+                    return IptvVodHttpSource::open(locator,MediaByteSource::Clock::now()+
+                        std::chrono::seconds(MediaByteSessionRuntime::LifetimeSeconds));
+                };
+                const auto complete=[this,resolve,selected,request=*request,actorId=actor.actor.actorId,stillAuthorized]
+                    (std::shared_ptr<IptvVodHttpSource> source)->ApiResponse {
+                    if(stillAuthorized&&!stillAuthorized())return browse_detail::error(403,"backend_scope_denied");
+                    const auto latest=resolve();
+                    if(latest.status!=200)return browse_detail::error(latest.status,latest.reason.c_str());
+                    if(latest.privateUrl!=selected.privateUrl)return browse_detail::error(409,"iptv_catalog_changed");
+                    if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
+                    return createVodSession(*mediaByteSessionRuntime_,actorId,request,std::move(source));
+                };
+                if(deferred&&providerPollingAsync_&&backendPollingCoordinator_) {
+                    const CacheRefreshScheduler schedule=[this](const std::string& backend,std::function<void()> read) {
+                        return backendPollingCoordinator_->requestForegroundRead(backend,std::move(read),
+                            [this]{recordingCompletionWakeup_.notify();});
+                    };
+                    if(tryDeferProviderRead<std::shared_ptr<IptvVodHttpSource>>(schedule,request->backend,acquire,complete,*deferred))return {};
+                    return browse_detail::error(503,"iptv_provider_busy");
+                }
+                return complete(acquire());
+            }
             if (!liveMediaSessionController_)
                 return browse_detail::error(503,"iptv_stream_unavailable");
             // STOP does not re-admit a disabled source. The shared controller
