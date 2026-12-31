@@ -947,6 +947,13 @@ test-addon-iptv-vod:
 		addons/iptv/tests/test_iptv_vod_catalog.cpp \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_catalog"
 	python3 addons/iptv/tests/test_iptv_vod_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_catalog"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/media/include -I core/http/include $$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/media/src/MediaSessionRepository.cpp core/media/src/MediaRouteLeaseRepository.cpp \
+		core/media/src/MediaSessionIssuanceService.cpp core/media/src/MediaAccessGrantAuthenticator.cpp core/media/src/MediaHlsArtifactReader.cpp \
+		core/media/src/RecordingSourceFingerprint.cpp core/media/src/SegmentedRecordingByteSource.cpp core/media/src/RecordingDirectSourceRegistry.cpp \
+		core/http/src/MediaGatewayHttpServer.cpp addons/iptv/src/IptvVodHttpSource.cpp addons/iptv/tests/test_iptv_vod_http_source.cpp \
+		-lsqlite3 -lcrypt $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_http_source"
+	python3 addons/iptv/tests/test_iptv_vod_http_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_http_source"
 
 .PHONY: test-addon-iptv-m3u
 test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match test-addon-iptv-vod

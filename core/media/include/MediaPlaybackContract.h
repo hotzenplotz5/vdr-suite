@@ -7,7 +7,8 @@ enum class MediaPlaybackResourceMode
 {
     Recording,
     GrowingRecording,
-    Live
+    Live,
+    Vod
 };
 
 enum class MediaPlaybackSeekMode
@@ -88,6 +89,10 @@ public:
         std::optional<bool> restartSupported,
         std::optional<bool> restartPreparing,
         const MediaPlaybackTrackCapabilities& tracks = {});
+
+    // Finite browser-native range presentation. Duration and current
+    // position are learned from the media element, not fabricated by Core.
+    static MediaPlaybackContract vodDirect();
 
     static MediaPlaybackContract live(
         const std::string& presentationProfileId,

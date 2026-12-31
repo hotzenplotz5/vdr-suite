@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdint>
 #include <fcntl.h>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -16,21 +17,35 @@
 #include <unistd.h>
 #include <utility>
 
-// A pinned read-only file belonging to an existing MediaSession. No public
-// paths, HTTP authorization, worker or independent session authority here.
-class MediaFileSource final {
+// A finite byte presentation belonging to an existing MediaSession. The
+// gateway holds the source while its bounded range reader is in use.
+class MediaByteSource {
 public:
     using Clock = std::chrono::steady_clock;
+    using Reader = std::function<std::string()>;
     static constexpr std::size_t ChunkBytes = 64 * 1024;
-    ~MediaFileSource() { ::close(fd_); }
+    virtual ~MediaByteSource() = default;
+    virtual std::uint64_t size() const = 0;
+    virtual const std::string& contentType() const = 0;
+    virtual bool available() const = 0;
+    virtual void revoke() = 0;
+    virtual bool recentlyRead(Clock::duration interval) const = 0;
+    virtual Reader openReader(std::uint64_t offset,std::uint64_t count) const = 0;
+};
+
+// A pinned read-only local file. No public paths, HTTP authorization, worker
+// or independent session authority here.
+class MediaFileSource final : public MediaByteSource {
+public:
+    ~MediaFileSource() override { ::close(fd_); }
     MediaFileSource(const MediaFileSource&) = delete;
     MediaFileSource& operator=(const MediaFileSource&) = delete;
 
-    std::uint64_t size() const { return static_cast<std::uint64_t>(metadata_.st_size); }
-    const std::string& contentType() const { return type_; }
-    void revoke() { revoked_.store(true); }
+    std::uint64_t size() const override { return static_cast<std::uint64_t>(metadata_.st_size); }
+    const std::string& contentType() const override { return type_; }
+    void revoke() override { revoked_.store(true); }
 
-    bool available() const {
+    bool available() const override {
         if(revoked_.load() || Clock::now() >= deadline_) return false;
         struct stat now{};
         return ::fstat(fd_, &now)==0 && S_ISREG(now.st_mode) &&
@@ -55,7 +70,16 @@ public:
         return bytes;
     }
 
-    bool recentlyRead(Clock::duration interval) const {
+    Reader openReader(std::uint64_t offset,std::uint64_t count) const override {
+        if(!available()||!count||offset>=size()||count>size()-offset)return {};
+        return [this,offset,count]() mutable {
+            auto bytes=read(offset,count);
+            offset+=bytes.size();count-=bytes.size();
+            return bytes;
+        };
+    }
+
+    bool recentlyRead(Clock::duration interval) const override {
         const auto last=lastRead_.load();
         return last!=0 && Clock::now()-Clock::time_point(Clock::duration(last))<interval;
     }
@@ -128,12 +152,12 @@ public:
     ~MediaFileSourceRegistry() {
         for(auto& item:entries_) item.second->revoke();
     }
-    bool registerSource(const std::string& session,std::shared_ptr<MediaFileSource> source) {
+    bool registerSource(const std::string& session,std::shared_ptr<MediaByteSource> source) {
         if(session.empty() || !source || !source->available()) return false;
         std::lock_guard<std::mutex> lock(mutex_);
         return entries_.emplace(session,std::move(source)).second;
     }
-    std::shared_ptr<const MediaFileSource> lookup(const std::string& session) const {
+    std::shared_ptr<const MediaByteSource> lookup(const std::string& session) const {
         std::lock_guard<std::mutex> lock(mutex_);
         auto found=entries_.find(session);
         return found==entries_.end()?nullptr:found->second;
@@ -145,5 +169,5 @@ public:
     }
 private:
     mutable std::mutex mutex_;
-    std::map<std::string,std::shared_ptr<MediaFileSource>> entries_;
+    std::map<std::string,std::shared_ptr<MediaByteSource>> entries_;
 };

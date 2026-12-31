@@ -28,6 +28,7 @@ constexpr const char* RecordingDirectSuffix = "/recording/stream.ts";
 constexpr const char* RecordingStreamSuffix = "/recording/stream.mp4";
 constexpr const char* BitmapSubtitleMarker = "/recording/subtitles/";
 constexpr const char* MusicAudioSuffix = "/music/audio";
+constexpr const char* VodVideoSuffix = "/vod/video";
 
 bool safeIdentifier(const std::string& value)
 {
@@ -50,6 +51,7 @@ struct MediaPath
     bool bitmapSubtitle = false;
     std::string subtitleTrackId;
     bool musicAudio = false;
+    bool vodVideo = false;
     std::string sessionId;
     std::string artifactName;
 };
@@ -94,6 +96,14 @@ MediaPath parseMediaPath(const std::string& path)
         path.compare(path.size()-musicSuffix.size(),musicSuffix.size(),musicSuffix)==0) {
         result.sessionId=path.substr(prefix.size(),path.size()-prefix.size()-musicSuffix.size());
         result.musicAudio=true;
+        result.valid=result.publicV1 && safeIdentifier(result.sessionId);
+        return result;
+    }
+    const std::string vodSuffix(VodVideoSuffix);
+    if (path.size() > prefix.size() + vodSuffix.size() &&
+        path.compare(path.size()-vodSuffix.size(),vodSuffix.size(),vodSuffix)==0) {
+        result.sessionId=path.substr(prefix.size(),path.size()-prefix.size()-vodSuffix.size());
+        result.vodVideo=true;
         result.valid=result.publicV1 && safeIdentifier(result.sessionId);
         return result;
     }
@@ -393,11 +403,13 @@ HttpServerResponse MediaGatewayHttpServer::handleRequest(
         return jsonError(403, "device_media_permission_denied");
     }
 
-    if (mediaPath.musicAudio) {
-        if (lease->presentationProfileId!="music-audio-direct")
-            return jsonError(409,"media_presentation_not_music_audio");
+    if (mediaPath.musicAudio || mediaPath.vodVideo) {
+        const auto profile=mediaPath.vodVideo?"vod-progressive-direct":"music-audio-direct";
+        if (lease->presentationProfileId!=profile)
+            return jsonError(409,mediaPath.vodVideo?"media_presentation_not_vod_video":"media_presentation_not_music_audio");
         const auto source=fileSources_?fileSources_->lookup(mediaPath.sessionId):nullptr;
-        if(!source || !source->available()) return jsonError(409,"music_source_unavailable");
+        const auto unavailable=mediaPath.vodVideo?"vod_source_unavailable":"music_source_unavailable";
+        if(!source || !source->available() || !source->size()) return jsonError(409,unavailable);
         const auto length=source->size();
         const auto header=headerValue(request,"Range");
         const auto range=header.empty()?ByteRange{RangeState::Valid,0,length-1}:
@@ -407,6 +419,8 @@ HttpServerResponse MediaGatewayHttpServer::handleRequest(
         if(range.state==RangeState::Unsatisfiable)
             return rangeError(416,"media_byte_range_not_satisfiable",length);
         const auto count=range.last-range.first+1;
+        auto reader=source->openReader(range.first,count);
+        if(!reader)return jsonError(409,unavailable);
         HttpServerResponse response;
         response.statusCode=header.empty()?200:206;
         response.headers["Content-Type"]=source->contentType();
@@ -417,9 +431,11 @@ HttpServerResponse MediaGatewayHttpServer::handleRequest(
         response.headers["Accept-Ranges"]="bytes";
         if(!header.empty()) response.headers["Content-Range"]=
             "bytes "+std::to_string(range.first)+"-"+std::to_string(range.last)+"/"+std::to_string(length);
-        response.streamBodyRead=[source,offset=range.first,remaining=count]() mutable {
-            auto bytes=source->read(offset,remaining);
-            offset+=bytes.size(); remaining-=bytes.size();
+        response.streamBodyRead=[source,reader=std::move(reader),remaining=count]() mutable {
+            if(!remaining||!source->available())return std::string{};
+            auto bytes=reader();
+            if(bytes.size()>remaining||bytes.size()>MediaByteSource::ChunkBytes)return std::string{};
+            remaining-=bytes.size();
             return bytes;
         };
         return response;

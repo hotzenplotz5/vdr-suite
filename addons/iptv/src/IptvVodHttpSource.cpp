@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "IptvVodHttpSource.h"
+#include "M3uHttpTransfer.h"
+
+#include <charconv>
+#include <limits>
+#include <optional>
+#include <string_view>
+
+namespace vdrsuite::iptv {
+namespace {
+bool number(std::string_view text,std::uint64_t& value) {
+    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value);
+    return !text.empty()&&parsed.ec==std::errc{}&&parsed.ptr==text.data()+text.size();
+}
+std::string_view trim(std::string_view text) {
+    while(!text.empty()&&(text.front()==' '||text.front()=='\t'))text.remove_prefix(1);
+    while(!text.empty()&&(text.back()==' '||text.back()=='\t'||text.back()=='\r'||text.back()=='\n'))text.remove_suffix(1);
+    return text;
+}
+struct Range {
+    std::uint64_t first=0,last=0,total=0;
+};
+std::optional<Range> contentRange(std::string_view value) {
+    if(value.rfind("bytes ",0)!=0)return {};
+    value.remove_prefix(6);
+    const auto dash=value.find('-'),slash=value.find('/');
+    Range range;
+    if(dash==value.npos||slash==value.npos||dash>=slash||
+        !number(value.substr(0,dash),range.first)||
+        !number(value.substr(dash+1,slash-dash-1),range.last)||
+        !number(value.substr(slash+1),range.total)||
+        range.first>range.last||range.last>=range.total)return {};
+    return range;
+}
+
+// One curl transfer per browser range. The existing HTTP response reader
+// pulls bounded chunks; pause/resume supplies backpressure without a new
+// thread, file cache, per-chunk origin request or polling service.
+class RangeTransfer {
+public:
+    RangeTransfer(const std::string& locator,std::uint64_t first,std::uint64_t last,
+        std::uint64_t expectedTotal,std::string expectedValidator,std::function<bool()> allowed)
+        :first_(first),last_(last),expectedTotal_(expectedTotal),
+         expectedValidator_(std::move(expectedValidator)),allowed_(std::move(allowed)) {
+        if(!http_detail::initializeCurl()||locator.empty()||locator.find('\0')!=locator.npos)return;
+        easy_=curl_easy_init();multi_=curl_multi_init();
+        const auto range=std::to_string(first)+"-"+std::to_string(last);
+        if(!easy_||!multi_||!http_detail::configure(easy_,locator)||
+            curl_easy_setopt(easy_,CURLOPT_RANGE,range.c_str())||
+            curl_easy_setopt(easy_,CURLOPT_ACCEPT_ENCODING,"identity")||
+            curl_easy_setopt(easy_,CURLOPT_HTTP_CONTENT_DECODING,0L)||
+            curl_easy_setopt(easy_,CURLOPT_LOW_SPEED_LIMIT,1L)||
+            curl_easy_setopt(easy_,CURLOPT_LOW_SPEED_TIME,10L)||
+            curl_easy_setopt(easy_,CURLOPT_HEADERFUNCTION,header)||
+            curl_easy_setopt(easy_,CURLOPT_HEADERDATA,this)||
+            curl_easy_setopt(easy_,CURLOPT_WRITEFUNCTION,body)||
+            curl_easy_setopt(easy_,CURLOPT_WRITEDATA,this)||
+            curl_easy_setopt(easy_,CURLOPT_NOPROGRESS,0L)||
+            curl_easy_setopt(easy_,CURLOPT_XFERINFOFUNCTION,progress)||
+            curl_easy_setopt(easy_,CURLOPT_XFERINFODATA,this))return;
+        if(!expectedTotal_&&curl_easy_setopt(easy_,CURLOPT_TIMEOUT_MS,12000L))return;
+        added_=curl_multi_add_handle(multi_,easy_)==CURLM_OK;
+    }
+    ~RangeTransfer(){
+        if(added_)curl_multi_remove_handle(multi_,easy_);
+        if(easy_)curl_easy_cleanup(easy_);
+        if(multi_)curl_multi_cleanup(multi_);
+    }
+    RangeTransfer(const RangeTransfer&)=delete;
+    bool prime(){return pump()&&validated_&&!buffer_.empty();}
+    std::uint64_t total() const {return range_?range_->total:0;}
+    std::string validator() const {return etag_;}
+    std::string read(){
+        if(!pump())return {};
+        std::string out;out.swap(buffer_);
+        return out;
+    }
+    bool complete() const {return done_&&!failed_&&validated_&&buffer_.empty();}
+private:
+    static size_t header(char* ptr,size_t size,size_t n,void* opaque) noexcept {
+        if(size&&n>std::numeric_limits<size_t>::max()/size)return 0;
+        auto& self=*static_cast<RangeTransfer*>(opaque);
+        const auto bytes=size*n;
+        try {
+            std::string_view line(ptr,bytes);
+            if(line.rfind("HTTP/",0)==0) {
+                const auto space=line.find(' ');
+                std::uint64_t code=0;
+                if(space==line.npos||space+4>line.size()||!number(line.substr(space+1,3),code))return 0;
+                self.status_=code;self.range_.reset();self.etag_.clear();self.encoding_.clear();
+                self.validated_=false;self.invalidHeader_=false;
+                return bytes;
+            }
+            if(line=="\r\n"||line=="\n") {
+                if(self.status_!=206)return bytes;
+                const auto& r=self.range_;
+                self.validated_=!self.invalidHeader_&&r&&r->first==self.first_&&
+                    r->last==std::min(self.last_,r->total-1)&&
+                    (!self.expectedTotal_||r->total==self.expectedTotal_)&&
+                    (self.expectedValidator_.empty()||self.etag_==self.expectedValidator_)&&
+                    (self.encoding_.empty()||self.encoding_=="identity");
+                return self.validated_?bytes:0;
+            }
+            const auto colon=line.find(':');
+            if(colon==line.npos||self.status_!=206)return bytes;
+            std::string name(line.substr(0,colon));
+            for(auto& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const auto value=trim(line.substr(colon+1));
+            if(name=="content-range") {
+                if(self.range_)self.invalidHeader_=true;
+                self.range_=contentRange(value);
+                if(!self.range_)self.invalidHeader_=true;
+            } else if(name=="content-encoding") {
+                if(!self.encoding_.empty())self.invalidHeader_=true;
+                self.encoding_=value;
+                for(auto& c:self.encoding_)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            } else if(name=="etag") {
+                if(!self.etag_.empty())self.invalidHeader_=true;
+                if(value.size()>1024)self.invalidHeader_=true;
+                else self.etag_=value;
+            }
+            return bytes;
+        }catch(...){return 0;}
+    }
+    static size_t body(char* ptr,size_t size,size_t n,void* opaque) noexcept {
+        if(size&&n>std::numeric_limits<size_t>::max()/size)return 0;
+        auto& self=*static_cast<RangeTransfer*>(opaque);
+        const auto bytes=size*n;
+        if(self.status_>=300&&self.status_<400)return bytes;
+        if(!self.validated_||!self.range_||bytes>MediaByteSource::ChunkBytes||
+            bytes>self.range_->last-self.range_->first+1-self.received_)return 0;
+        if(bytes>MediaByteSource::ChunkBytes-self.buffer_.size()) {
+            self.paused_=true;return CURL_WRITEFUNC_PAUSE;
+        }
+        try {self.buffer_.append(ptr,bytes);self.received_+=bytes;return bytes;}
+        catch(...){return 0;}
+    }
+    static int progress(void* opaque,curl_off_t,curl_off_t,curl_off_t,curl_off_t) noexcept {
+        auto& self=*static_cast<RangeTransfer*>(opaque);
+        try{return self.allowed_()?0:1;}catch(...){return 1;}
+    }
+    bool pump(){
+        if(!added_||failed_||!allowed_())return false;
+        if(!buffer_.empty())return true;
+        if(done_)return false;
+        if(paused_) {
+            paused_=false;
+            if(curl_easy_pause(easy_,CURLPAUSE_CONT)!=CURLE_OK){failed_=true;return false;}
+        }
+        while(!done_&&buffer_.empty()&&allowed_()) {
+            int running=0;
+            if(curl_multi_perform(multi_,&running)!=CURLM_OK){failed_=true;return false;}
+            int pending=0;
+            while(auto* msg=curl_multi_info_read(multi_,&pending)) {
+                if(msg->msg==CURLMSG_DONE&&msg->easy_handle==easy_) {
+                    done_=true;
+                    failed_=msg->data.result!=CURLE_OK||!validated_||!range_||
+                        received_!=range_->last-range_->first+1;
+                }
+            }
+            if(!done_&&buffer_.empty()) {
+                if(!running||curl_multi_poll(multi_,nullptr,0,100,nullptr)!=CURLM_OK){failed_=true;return false;}
+            }
+        }
+        return !failed_&&allowed_()&&!buffer_.empty();
+    }
+    const std::uint64_t first_,last_,expectedTotal_;
+    const std::string expectedValidator_;
+    std::function<bool()> allowed_;
+    CURL* easy_=nullptr;CURLM* multi_=nullptr;
+    bool added_=false,paused_=false,done_=false,failed_=false,validated_=false,invalidHeader_=false;
+    std::uint64_t status_=0,received_=0;
+    std::optional<Range> range_;
+    std::string etag_,encoding_,buffer_;
+};
+}
+
+std::shared_ptr<IptvVodHttpSource> IptvVodHttpSource::open(const std::string& locator,Clock::time_point deadline) {
+    // A tiny range proves a finite, byte-seekable origin and MP4 signature.
+    // Unknown/non-range formats remain for the existing adaptation pipeline.
+    RangeTransfer probe(locator,0,31,0,{},[deadline]{return Clock::now()<deadline;});
+    std::string prefix;
+    for(;;) {
+        auto bytes=probe.read();
+        if(bytes.empty())break;
+        prefix+=bytes;
+    }
+    if(!probe.complete()||prefix.size()<12||prefix.substr(4,4)!="ftyp"||!probe.total())return {};
+    return std::shared_ptr<IptvVodHttpSource>(new IptvVodHttpSource(locator,probe.total(),probe.validator(),deadline));
+}
+bool IptvVodHttpSource::recentlyRead(Clock::duration interval) const {
+    const auto last=lastRead_.load();
+    return last!=0&&Clock::now()-Clock::time_point(Clock::duration(last))<interval;
+}
+MediaByteSource::Reader IptvVodHttpSource::openReader(std::uint64_t offset,std::uint64_t count) const {
+    if(!available()||!count||offset>=size_||count>size_-offset)return {};
+    auto transfer=std::make_shared<RangeTransfer>(locator_,offset,offset+count-1,size_,validator_,[this]{return available();});
+    if(!transfer->prime())return {};
+    return [this,transfer] {
+        auto bytes=transfer->read();
+        if(!bytes.empty())lastRead_.store(Clock::now().time_since_epoch().count());
+        return bytes;
+    };
+}
+}

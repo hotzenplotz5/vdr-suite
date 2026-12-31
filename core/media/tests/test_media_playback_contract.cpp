@@ -130,6 +130,13 @@ int main()
     assert(partialJson.find("\"audioSelection\":{\"supported\":true}") != std::string::npos);
     assert(partialJson.find("\"subtitleSelection\":{\"supported\":null}") != std::string::npos);
 
+    const auto vod=MediaPlaybackContractFactory::vodDirect();
+    assert(vod.resourceMode==MediaPlaybackResourceMode::Vod);
+    assert(vod.seek.supported&&*vod.seek.supported);
+    assert(vod.seek.mode==MediaPlaybackSeekMode::InSessionReposition);
+    assert(!vod.durationSeconds&&!vod.positionSeconds&&!vod.seek.windowEndSeconds);
+    assert(MediaPlaybackContractFactory::json(vod).find("\"resourceMode\":\"vod\"")!=std::string::npos);
+
     const MediaPlaybackContract live = MediaPlaybackContractFactory::live("progressive-fmp4");
     assert(live.resourceMode == MediaPlaybackResourceMode::Live);
     assert(live.seek.mode == MediaPlaybackSeekMode::Unsupported);

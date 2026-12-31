@@ -45,6 +45,7 @@ const char* resourceModeName(MediaPlaybackResourceMode mode)
     case MediaPlaybackResourceMode::Recording: return "recording";
     case MediaPlaybackResourceMode::GrowingRecording: return "growing-recording";
     case MediaPlaybackResourceMode::Live: return "live";
+    case MediaPlaybackResourceMode::Vod: return "vod";
     }
     return "recording";
 }
@@ -204,6 +205,19 @@ MediaPlaybackContract MediaPlaybackContractFactory::recordingFromLegacy(
         contract.seek.windowEndSeconds = *contract.durationSeconds;
     }
 
+    return contract;
+}
+
+MediaPlaybackContract MediaPlaybackContractFactory::vodDirect()
+{
+    MediaPlaybackContract contract;
+    contract.resourceMode=MediaPlaybackResourceMode::Vod;
+    contract.presentationProfileId="vod-progressive-direct";
+    contract.pauseSupported=true;
+    contract.resumePlaybackSupported=true;
+    contract.seek.supported=true;
+    contract.seek.preparing=false;
+    contract.seek.mode=MediaPlaybackSeekMode::InSessionReposition;
     return contract;
 }
 
