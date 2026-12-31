@@ -606,7 +606,8 @@ int main()
         assert(run("silent", 0) == "worker_failed");      // old Worker
         assert(run("publishing", 0) == "worker_failed");  // may have published
         assert(run("noisy", 0) == "worker_failed");
-        assert(run("subtitle", 0) == "worker_failed");
+        // The pinned Worker emits exit 107: diagnostic only, never publication proof.
+        assert(run("subtitle", 0) == "subtitle_inventory_failed");
         assert(run("hang", 3) == "worker_time_limit");
     }
 

@@ -322,7 +322,11 @@ const item = {
     const begin = appSource.indexOf('function markHomeStartup(');
     const end = appSource.indexOf('function renderBackend(', begin);
     assert(begin >= 0 && end > begin);
+    const guideBegin = appSource.indexOf('function disposeNativeGuideSettings() {');
+    const guideEnd = appSource.indexOf('\n}', guideBegin) + 2;
+    assert(guideBegin >= 0 && guideEnd > guideBegin);
     const statusReplies = [], snapshots = [], renders = [], frames = [], events = [];
+    const guideDisposals = [];
     const galleryEvents = [], musicEvents = [], iptvEvents = [];
     const marks = new Map();
     const metric = {firstElementChild: {textContent: ''}};
@@ -339,7 +343,7 @@ const item = {
       document: {visibilityState:'visible', getElementById(id) {return id === 'home-recording-count' ? metric : null;}},
       browserSessionFrontendActive: true,
       backendDetailSequence: 0, selectedBackend: null, selectedBackendId: '',
-      selectedModule: 'overview', currentSnapshot: null,
+      selectedModule: 'overview', currentSnapshot: null, nativeGuideSettings: null,
       resetMediaImportVisibility() {}, markSelected(id) {ctx.selectedBackendId = id;},
       resetImageGalleryVisibility() {galleryEvents.push('reset');},
       refreshImageGalleryVisibility(id) {galleryEvents.push(id);},
@@ -356,7 +360,7 @@ const item = {
       valueOrZero(value) {return Number(value) || 0;}, reportConnectionUnavailable() {}
     };
     vm.createContext(ctx);
-    vm.runInContext(appSource.slice(begin, end), ctx);
+    vm.runInContext(appSource.slice(guideBegin, guideEnd) + '\n' + appSource.slice(begin, end), ctx);
     const flush = () => new Promise(resolve => setImmediate(resolve));
     const first = ctx.loadBackendDetails({backendId:'default'});
     assert.deepStrictEqual(galleryEvents, ['reset','default']);
@@ -382,7 +386,10 @@ const item = {
     assert.equal(ctx.currentSnapshot.recordingCount, 39);
     assert.equal(metric.firstElementChild.textContent, '39');
     assert.equal(renders.length, 1);
+    ctx.nativeGuideSettings = {dispose() {guideDisposals.push(ctx.selectedBackendId);}};
     const second = ctx.loadBackendDetails({backendId:'other'});
+    assert.deepStrictEqual(guideDisposals, ['default'], 'backend switch must dispose the old native Guide owner');
+    assert.strictEqual(ctx.nativeGuideSettings, null);
     assert.deepStrictEqual(musicEvents, ['reset','default','reset','other'], 'backend switch must clear the old Music owner before discovery');
     assert.deepStrictEqual(iptvEvents, ['reset','default','reset','other'], 'backend switch must clear the old IPTV owner before discovery');
     snapshots.shift()(jsonResponse(200, {recordingCount:7}));

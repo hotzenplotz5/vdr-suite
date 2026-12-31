@@ -236,7 +236,7 @@ test-phase65-live-media-session-issuance:
 	$(BUILD_DIR)/test_phase65_live_media_session_issuance
 
 test-phase65-live-media-session-runtime:
-	$(BUILD_CXX) $(CXXFLAGS) -pthread \
+	$(BUILD_CXX) $(CXXFLAGS) -pthread $$($(PKG_CONFIG) --cflags libcurl) \
 		-Icore/daemon/include -Icore/media/include -Icore/agent/include \
 		-Icore/security/include -Icore/sqlite/include -Icore/vdr/include -Iaddons/iptv/include \
 		$(SQLITE_SRC) \
@@ -264,7 +264,7 @@ test-phase65-live-media-session-runtime:
 		api/rest/src/LiveMediaSessionRequestParser.cpp \
 		api/rest/src/RecordingMediaSessionRequestParser.cpp \
 		core/daemon/tests/test_live_media_session_runtime.cpp \
-		$(LDFLAGS) -lsqlite3 -lcrypt -lssl \
+		$(LDFLAGS) -lsqlite3 -lcrypt -lssl -lcrypto $$($(PKG_CONFIG) --libs libcurl) \
 		-o $(BUILD_DIR)/test_phase65_live_media_session_runtime
 	$(BUILD_DIR)/test_phase65_live_media_session_runtime
 
