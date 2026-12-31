@@ -420,15 +420,52 @@
         hierarchy.appendChild(node);
       detail.appendChild(hierarchy);
       const valid=()=>active&&source===snapshot&&series===item&&detailRun===run&&!run.controller.signal.aborted;
-      let seasonsBusy=false,shownSeasons=[],episodeSignature='';
+      let seasonsBusy=false,shownSeasons=[],episodeSignature='',shownEpisodes=[];
       function episodeNavigation(busy){
         prevEpisode.disabled=busy||episodeOffset===0;
         nextEpisode.disabled=busy||episodeNext===null;
         episodeNav.hidden=episodeOffset===0&&episodeNext===null;
       }
-      async function loadEpisodes(at,keepDetail=false){
+      function followingSeason(){return shownSeasons.find(number=>number>season);}
+      function followingWithinPage(ep){
+        return shownEpisodes.find(row=>row.episode>ep.episode);
+      }
+      function playFollowingSeason(){
+        const nextSeason=followingSeason();
+        if(nextSeason===undefined)return false;
+        season=nextSeason;seasonPicker.value=String(season);
+        episodeOffset=0;episodeNext=null;episodes.replaceChildren();
+        void loadEpisodes(0,false,0);
+        return true;
+      }
+      function updateFollowingButton(){
+        if(!episodeRun?.followingButton)return;
+        const ep=shownEpisodes.find(row=>row.id===episodeRun.itemId);
+        episodeRun.followingButton.hidden=!ep||(!followingWithinPage(ep)&&
+          episodeNext===null&&followingSeason()===undefined);
+      }
+      function selectEpisode(ep,play=false){
+        if(!valid()||season!==ep.season||(!play&&episodeRun?.itemId===ep.id))return;
+        disposeImage(episodeRun);episodeDetails.replaceChildren();
+        episodeRun=details(ep,item,episodeDetails);
+        if(snapshot.vodCurrent&&typeof options.playVod==='function'){
+          const selectedRun=episodeRun;
+          const following=button(doc,'Nächste Folge abspielen',()=>{
+            if(!valid()||episodeRun!==selectedRun||!shownEpisodes.some(row=>row.id===ep.id))return;
+            const candidate=followingWithinPage(ep);
+            if(candidate){selectEpisode(candidate,true);return;}
+            if(episodeNext!==null){void loadEpisodes(episodeNext,false,ep.episode);return;}
+            playFollowingSeason();
+          });
+          episodeRun.followingButton=following;episodeDetails.appendChild(following);
+          updateFollowingButton();
+        }
+        episodeDetails.scrollIntoView?.({block:'nearest'});
+        if(play)void options.playVod(snapshot,ep,'episode');
+      }
+      async function loadEpisodes(at,keepDetail=false,afterEpisode=null){
         cleanRequest(episodeRequest);episodeRequest=null;
-        if(!keepDetail){disposeImage(episodeRun);episodeRun=null;episodeDetails.replaceChildren();}
+        if(!keepDetail){shownEpisodes=[];disposeImage(episodeRun);episodeRun=null;episodeDetails.replaceChildren();}
         const chosen=season;if(!valid()||chosen===null)return;
         const controller=new AbortController();episodeRequest=controller;
         const live=()=>valid()&&episodeRequest===controller&&!controller.signal.aborted&&season===chosen;
@@ -445,14 +482,21 @@
           episodeOffset=at;episodeNext=Number.isSafeInteger(data.nextOffset)&&data.nextOffset>at?data.nextOffset:null;
           episodeCount.textContent=rows.length?(at+1)+'–'+(at+rows.length)+(Number.isSafeInteger(data.total)?' / '+data.total:''):'';
           const signature=JSON.stringify(rows);
+          shownEpisodes=rows;
           if(!keepDetail||signature!==episodeSignature){
-            episodes.replaceChildren(...rows.map(ep=>button(doc,'Folge '+ep.episode+' · '+ep.title,()=>{
-              if(!valid()||season!==chosen||episodeRun?.itemId===ep.id)return;disposeImage(episodeRun);episodeDetails.replaceChildren();
-              episodeRun=details(ep,item,episodeDetails);episodeDetails.scrollIntoView?.({block:'nearest'});
-            })));
+            episodes.replaceChildren(...rows.map(ep=>button(doc,'Folge '+ep.episode+' · '+ep.title,()=>selectEpisode(ep))));
             episodeSignature=signature;
           }
+          updateFollowingButton();
           episodeStatus.textContent=rows.length?'':'Keine Folgen in dieser Staffel.';
+          // Only an explicit Next action requests playback; ordinary browsing,
+          // pagination, catalog/SSE refreshes and season selection never do.
+          if(afterEpisode!==null){
+            const candidate=rows.find(ep=>ep.episode>afterEpisode);
+            if(candidate)selectEpisode(candidate,true);
+            else if(episodeNext!==null)void loadEpisodes(episodeNext,false,afterEpisode);
+            else if(!playFollowingSeason())episodeStatus.textContent='Keine weitere Folge verfügbar.';
+          }
         }catch(error){if(live()&&!denied(error))episodeStatus.textContent=message(error);}
         finally{if(live())episodeNavigation(false);}
       }
@@ -481,7 +525,7 @@
             if(readback&&previous===season)void loadEpisodes(episodeOffset,true);
             else{episodes.replaceChildren();episodeOffset=0;episodeNext=null;void loadEpisodes(0);}
           }
-          else{clearEpisode();episodes.replaceChildren();episodeDetails.replaceChildren();episodeOffset=0;episodeNext=null;episodeNavigation(false);}
+          else{clearEpisode();shownEpisodes=[];episodes.replaceChildren();episodeDetails.replaceChildren();episodeOffset=0;episodeNext=null;episodeNavigation(false);}
         }catch(error){if(live()&&!denied(error))seasonStatus.textContent=message(error)+' – bisherige Folgen bleiben erhalten.';}
         finally{if(live()){seasonsBusy=false;expand.disabled=false;}}
       }

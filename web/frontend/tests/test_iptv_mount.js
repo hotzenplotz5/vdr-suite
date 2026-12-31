@@ -731,6 +731,10 @@ async function runVod(){
     {sourceId:id2,name:'M3U',kind:'m3u-file',generation:liveGeneration,catalogCurrent:true,vodGeneration:vodGeneration2,vodCurrent:false}
   ];
   let expanded=false,delayed=null,delayedMetadata=null,revokedAccess=false,loadFailure=false;
+  let nextMode=false,delayEpisodePage=null;
+  const numbered=(number,season=1)=>({id:'vod_'+id+'_e_p'+(season*1000+number),seriesId:show.id,title:'Test '+season+'-'+number,season,episode:number});
+  const duplicate={...ep,id:'vod_'+id+'_e_p99',title:'Erwachen zweite Fassung'};
+  const firstPage=[ep,duplicate,...Array.from({length:48},(_,index)=>numbered(index+2))];
   let serial=0,liveStarted=0,liveDestroyed=0;
   window.document=doc;
   const mutations=[];let delayedCreate=null;
@@ -767,9 +771,17 @@ async function runVod(){
           if(loadFailure)return {...result,items:[0,1],episodeRefreshFailed:true};
           expanded=true;
         }
-        return {...result,items:expanded?[0,1]:[]};
+        return {...result,items:expanded?(nextMode?[0,1,3]:[0,1]):[]};
       }
-      if(q.vod==='episode')return {...result,items:q.season===1?[ep]:q.season===0?[special]:[],total:1};
+      if(q.vod==='episode'){
+        if(nextMode&&q.season===1){
+          if(q.offset===50&&delayEpisodePage)return delayEpisodePage;
+          return {...result,items:q.offset===50?[numbered(50),numbered(51)]:firstPage,
+            nextOffset:q.offset===0?50:null,total:52};
+        }
+        if(nextMode&&q.season===3)return {...result,items:[numbered(1,3)],total:1};
+        return {...result,items:q.season===1?[ep]:q.season===0?[special]:[],total:1};
+      }
       throw new Error('unexpected VOD query');
     },
     resolveIptvVodMetadata:async o=>{
@@ -843,7 +855,41 @@ async function runVod(){
   assert.equal(parent.find(e=>e.textContent==='Folge 1 · Erwachen'),oldEpisodeNode,'unchanged readback preserves the episode button');
   loadFailure=true;await press('Folgen aktualisieren');
   assert(parent.find(e=>e.textContent.includes('Aktualisierung fehlgeschlagen')));
+  // Explicit next-episode progression uses the real production player,
+  // skips duplicate episode numbers and follows the catalog page/season order.
+  nextMode=true;loadFailure=false;await press('Folgen aktualisieren');
+  const episodeCreates=()=>mutations.filter(body=>body.resourceKind==='iptv-vod'&&!body.operation);
+  const started=episodeCreates().length;
+  await press('Folge 1 · Erwachen');
+  assert.equal(episodeCreates().length,started,'browsing never starts playback');
+  await press('Nächste Folge abspielen');
+  assert.equal(episodeCreates().at(-1).resourceId,'iptv-vod:'+id+':'+vodGeneration+':episode:'+numbered(2).id);
+  await press('Folge 49 · Test 1-49');
+  assert.equal(episodeCreates().length,started+1,'selecting another episode is not autoplay');
+  await press('Nächste Folge abspielen');
+  assert.equal(reads.at(-1).offset,50);
+  assert.equal(episodeCreates().at(-1).resourceId,'iptv-vod:'+id+':'+vodGeneration+':episode:'+numbered(50).id);
+  assert.equal(mutations.at(-2).operation,'stop','previous session released before next');
+  await press('Nächste Folge abspielen');
+  assert.equal(episodeCreates().at(-1).resourceId,'iptv-vod:'+id+':'+vodGeneration+':episode:'+numbered(51).id);
+  await press('Nächste Folge abspielen');
+  assert.equal(reads.at(-1).season,3,'next known season, not season arithmetic');
+  assert.equal(reads.at(-1).offset,0);
+  assert.equal(episodeCreates().at(-1).resourceId,'iptv-vod:'+id+':'+vodGeneration+':episode:'+numbered(1,3).id);
+  assert(parent.find(e=>e.textContent==='Nächste Folge abspielen').hidden,'end of series offers no successor');
+  // A deferred next page loses its authority when the user leaves the series.
+  const finalCount=episodeCreates().length;
+  season.value='1';season.emit('change');await flush();
+  await press('Folge 49 · Test 1-49');
+  let finishPage;
+  delayEpisodePage=new Promise(r=>{finishPage=r;});
+  await press('Nächste Folge abspielen');
+  const pendingNext=reads.at(-1);assert.equal(pendingNext.offset,50);
   await press('Filme');
+  assert(pendingNext.signal.aborted);
+  finishPage({sourceId:id,generation:vodGeneration,items:[numbered(50),numbered(51)],total:52,nextOffset:null});
+  await flush();delayEpisodePage=null;
+  assert.equal(episodeCreates().length,finalCount,'late successor response cannot start a session');
   assert(revoked.includes('blob:fixture-2')&&revoked.includes('blob:fixture-3'));
   let resolveOld;
   delayed=new Promise(r=>{resolveOld=r;});
@@ -867,7 +913,7 @@ async function runVod(){
   assert(!card(other.title),'revoked access must clear VOD');
   view.dispose();assert(stream.closed);assert.equal(parent.children.length,0);
   delete window.Blob;delete window.URL;
-  console.log('IPTV VOD mount, catalog/SSE, metadata and cancellation: PASS');
+  console.log('IPTV VOD mount, catalog/SSE, metadata, next episodes and cancellation: PASS');
 }
 
 run().then(runVod).catch(e=>{console.error(e);process.exitCode=1;});
