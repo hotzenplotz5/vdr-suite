@@ -59,6 +59,17 @@ public:
                           FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, InputFormat::FragmentedMp4);
     }
 
+    // A finite HLS owner feeds whole, already acquired TS/fMP4 segments on
+    // the inherited descriptor. No origin URI, external demux or live-edge
+    // packet dropping. The owner must separately confirm all transfers.
+    FfmpegLiveStreamCommandPlan buildInheritedFiniteHls(
+        const MediaPresentationProfile& profile, bool fragmentedMp4, const std::string& outputPath) const
+    {
+        return buildInput(profile, "pipe:0", outputPath,
+                          FfmpegLiveStreamReadTimeoutPolicy::Bounded, true,
+                          fragmentedMp4 ? InputFormat::FragmentedMp4 : InputFormat::MpegTs, true);
+    }
+
     // Finite Matroska/WebM bytes from the authorized private source can use
     // the same typed track/encoder plan. This is a linear conversion input;
     // a VOD owner must still provide a separate, truthful seek timeline.
@@ -116,7 +127,7 @@ private:
         const std::string& input,
         const std::string& outputPath,
         FfmpegLiveStreamReadTimeoutPolicy readTimeoutPolicy,
-        bool stripMetadata = false, InputFormat format = InputFormat::MpegTs) const
+        bool stripMetadata = false, InputFormat format = InputFormat::MpegTs, bool finiteHls = false) const
     {
         FfmpegLiveStreamCommandPlan plan;
         if (!profile.available ||
@@ -134,7 +145,7 @@ private:
             "/usr/bin/ffmpeg",
             "-nostdin",
             "-hide_banner",
-            "-loglevel", format == InputFormat::MatroskaSeekConcat ? "error" : "warning",
+            "-loglevel", (format == InputFormat::MatroskaSeekConcat || finiteHls) ? "error" : "warning",
             "-y"
         };
 
@@ -160,7 +171,7 @@ private:
         // parameters are needed by the fMP4 muxer. Keep the existing low-delay
         // flag for software Live-TV transcoding and leave HbbTV unchanged.
         // Hardware deinterlacing also needs the initial decoder references.
-        if (readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded &&
+        if (!finiteHls && readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded &&
             format == InputFormat::MpegTs && profile.videoAction != MediaTrackAction::Copy &&
             !(usesVaapiInput(profile) && profile.deinterlaceVideo))
         {
@@ -185,6 +196,8 @@ private:
 
         if (format == InputFormat::MatroskaSeekConcat)
             plan.argv.insert(plan.argv.end(), {"-xerror", "-protocol_whitelist", "pipe,http,tcp", "-safe", "0"});
+        else if (finiteHls)
+            plan.argv.insert(plan.argv.end(), {"-xerror", "-protocol_whitelist", "pipe"});
         else if (format != InputFormat::MpegTs)
             plan.argv.insert(plan.argv.end(), {"-protocol_whitelist", "pipe"});
         if (format == InputFormat::FragmentedMp4)

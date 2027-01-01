@@ -28,7 +28,7 @@
 namespace vdrsuite::iptv {
 namespace {
 
-enum class Result { pending, streaming, complete, tlsFailed, httpFailed, hlsEmpty, hlsUnsupported, cancelled };
+enum class Result { pending, streaming, complete, tlsFailed, httpFailed, hlsEmpty, hlsUnsupported, hlsNotFinite, cancelled };
 enum class Transfer { detect, playlist, key, init, segment, direct };
 constexpr std::size_t MaxPlaylistBytes = 2 * 1024 * 1024;
 constexpr std::size_t TsPacketBytes = 188;
@@ -46,6 +46,23 @@ bool number(std::string_view value, std::uint64_t& result) {
     if (value.empty()) return false;
     const auto parsed = std::from_chars(value.data(), value.data()+value.size(), result);
     return parsed.ec == std::errc{} && parsed.ptr == value.data()+value.size();
+}
+
+// EXTINF's decimal seconds are source declarations. Retain exact
+// microseconds when representable, never substitute TARGETDURATION.
+std::optional<std::uint64_t> extinfMicroseconds(std::string_view value) {
+    value = value.substr(0, value.find(','));
+    const auto dot = value.find('.');
+    std::uint64_t seconds = 0, fraction = 0;
+    if (!number(value.substr(0, dot), seconds)) return {};
+    if (dot != value.npos) {
+        const auto digits = value.substr(dot+1);
+        if (digits.empty() || digits.size() > 6 || !number(digits, fraction)) return {};
+        for (auto n = digits.size(); n < 6; ++n) fraction *= 10;
+    }
+    if (seconds > (std::numeric_limits<std::uint64_t>::max()-fraction)/1000000) return {};
+    const auto total = seconds*1000000+fraction;
+    return total ? std::optional<std::uint64_t>(total) : std::nullopt;
 }
 
 using Block = std::array<unsigned char, 16>;
@@ -98,6 +115,7 @@ std::optional<KeySpec> parseKey(std::string_view attrs) {
 struct Segment {
     std::string uri;
     std::shared_ptr<const KeySpec> key;
+    std::optional<std::uint64_t> durationMicroseconds;
 };
 
 struct Variant {
@@ -174,11 +192,12 @@ struct Playlist {
 
 // Classic clear or AES-128 full-segment MPEG-TS HLS. Other profiles are still
 // unsupported, rather than passing their private URLs to an external demuxer.
-std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& quality) {
+std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& quality, bool finiteVod = false) {
     Variant candidate, selected;
     if (starts(text, "\xef\xbb\xbf")) text.remove_prefix(3);
     Playlist out;
     std::shared_ptr<const KeySpec> key;
+    std::optional<std::uint64_t> segmentDuration;
     bool first = true, segmentPending = false, variantPending = false;
     bool master = false, media = false;
     while (!text.empty()) {
@@ -192,6 +211,16 @@ std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& qual
             continue;
         }
         if (line.empty()) continue;
+        // A finite linear presentation must not silently begin at a delta
+        // window or concatenate discontinuous timelines. Other modes keep
+        // their existing parsing exactly as before. Separate audio renditions
+        // require their own synchronized owner and are outside this slice.
+        if (finiteVod &&
+            (line == "#EXT-X-DISCONTINUITY" || starts(line, "#EXT-X-DISCONTINUITY-SEQUENCE:") ||
+             starts(line, "#EXT-X-SKIP:") ||
+             (starts(line, "#EXT-X-MEDIA:") && line.find("TYPE=AUDIO") != line.npos &&
+              line.find("URI=") != line.npos) ||
+             (out.ended && (line.front() != '#' || starts(line, "#EXTINF:"))))) return {};
         if (starts(line, "#EXT-X-STREAM-INF:")) {
             if (media || variantPending) return {};
             master = true;
@@ -209,8 +238,9 @@ std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& qual
             if (master || segmentPending) return {};
             media = true;
             segmentPending = true;
+            if (finiteVod) segmentDuration = extinfMicroseconds(line.substr(8));
         } else if (line == "#EXT-X-ENDLIST") {
-            if (master) return {};
+            if (master || (finiteVod && (segmentPending || out.ended))) return {};
             out.ended = true;
         } else if (starts(line, "#EXT-X-KEY:")) {
             if (master) return {};
@@ -243,7 +273,7 @@ std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& qual
                 if (quality.prefer(candidate, selected)) selected = std::move(candidate);
                 variantPending = false;
             } else if (segmentPending) {
-                out.segments.push_back({std::string(line), key});
+                out.segments.push_back({std::string(line), key, segmentDuration});
                 segmentPending = false;
             } else return {};
         }
@@ -296,6 +326,9 @@ std::string resolveUrl(const std::string& base, const std::string& reference) {
 
 struct IptvLiveHttpInput::State {
     Quality quality;
+    bool finiteVod = false;
+    std::mutex metadataMutex;
+    std::optional<IptvFiniteVodInfo> vodInfo;
     int readFd = -1;
     int writeFd = -1;
     std::atomic<bool> cancelled{false};
@@ -363,6 +396,10 @@ struct IptvLiveHttpInput::State {
                     playlistBytes = std::move(prefix);
                     prefix.clear();
                 } else if (!matchesPrefix(prefix, hls) && !matchesPrefix(prefix, withBom)) {
+                    if (finiteVod) {
+                        result = Result::hlsUnsupported;
+                        return false;
+                    }
                     mode = Transfer::direct;
                     result = Result::streaming;
                     if (!sendBytes(prefix.data(), prefix.size())) return false;
@@ -421,6 +458,9 @@ struct IptvLiveHttpInput::State {
         // Ignore intermediate redirect bodies; never feed an HTTP error page.
         if (status >= 300 && status < 400) return bytes;
         if (status < 200 || status >= 300) return 0;
+        // A finite owner requests whole objects, never byte ranges. An
+        // unsolicited partial response cannot establish full delivery.
+        if (self.finiteVod && status != 200) return 0;
         try { return self.receivePayload(data, bytes) ? bytes : 0; }
         catch (...) { return 0; }
     }
@@ -468,7 +508,7 @@ struct IptvLiveHttpInput::State {
         long status = 0;
         char* effective = nullptr;
         if (curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
-            status < 200 || status >= 300 ||
+            status < 200 || status >= 300 || (finiteVod && status != 200) ||
             curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) != CURLE_OK || !effective) return false;
         // Some curl versions redact userinfo from EFFECTIVE_URL. Preserve
         // the supplied base for relative paths only when no redirect occurred.
@@ -498,14 +538,43 @@ struct IptvLiveHttpInput::State {
     bool followHls(std::string requestUrl, std::string playlistUrl) {
         using Clock = std::chrono::steady_clock;
         auto requested = Clock::now();
-        auto parsed = parsePlaylist(playlistBytes, quality);
+        auto parsed = parsePlaylist(playlistBytes, quality, finiteVod);
         if (!parsed) return unsupported();
         if (!parsed->variant.empty()) {
             requestUrl = resolveUrl(playlistUrl, parsed->variant);
             requested = Clock::now();
             if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
-            parsed = parsePlaylist(playlistBytes, quality);
+            parsed = parsePlaylist(playlistBytes, quality, finiteVod);
             if (!parsed || !parsed->variant.empty()) return unsupported();
+        }
+
+        if (finiteVod) {
+            if (!parsed->ended) {
+                result = Result::hlsNotFinite;
+                return false;
+            }
+            if (parsed->segments.empty()) {
+                result = Result::hlsEmpty;
+                return false;
+            }
+            IptvFiniteVodInfo info;
+            info.firstMediaSequence = parsed->sequence;
+            info.segmentCount = parsed->segments.size();
+            info.fragmentedMp4 = !parsed->initUri.empty();
+            info.declaredDurationMicroseconds = 0;
+            for (const auto& segment : parsed->segments) {
+                if (!segment.durationMicroseconds ||
+                    *segment.durationMicroseconds > std::numeric_limits<std::uint64_t>::max()-*info.declaredDurationMicroseconds) {
+                    info.declaredDurationMicroseconds.reset();
+                    break;
+                }
+                *info.declaredDurationMicroseconds += *segment.durationMicroseconds;
+            }
+            // Publish format evidence before a potentially slow segment or
+            // init fetch, but never claim completion until every transfer ends.
+            fragmented = info.fragmentedMp4;
+            std::lock_guard<std::mutex> lock(metadataMutex);
+            vodInfo = std::move(info);
         }
 
         // Some live origins publish an empty window before their first segment.
@@ -522,7 +591,7 @@ struct IptvLiveHttpInput::State {
             }
             requested = Clock::now();
             if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
-            parsed = parsePlaylist(playlistBytes, quality);
+            parsed = parsePlaylist(playlistBytes, quality, finiteVod);
             if (!parsed || !parsed->variant.empty()) return unsupported();
         }
         const auto initUri = parsed->initUri;
@@ -601,7 +670,7 @@ struct IptvLiveHttpInput::State {
             }
             requested = Clock::now();
             if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
-            parsed = parsePlaylist(playlistBytes, quality);
+            parsed = parsePlaylist(playlistBytes, quality, finiteVod);
             if (!parsed || !parsed->variant.empty()) return unsupported();
         }
     }
@@ -622,7 +691,8 @@ struct IptvLiveHttpInput::State {
         handle = nullptr;
         if (cancelled.load()) result = Result::cancelled;
         else if (result.load() != Result::complete && result.load() != Result::tlsFailed &&
-                 result.load() != Result::hlsEmpty && result.load() != Result::hlsUnsupported)
+                 result.load() != Result::hlsEmpty && result.load() != Result::hlsUnsupported &&
+                 result.load() != Result::hlsNotFinite)
             result = Result::httpFailed;
         ::shutdown(writeFd, SHUT_WR);
     }
@@ -635,9 +705,18 @@ IptvLiveHttpInput::~IptvLiveHttpInput() = default;
 
 std::unique_ptr<IptvLiveHttpInput> IptvLiveHttpInput::open(const std::string& locator,
     int maxWidth, int maxHeight, int preferredHeight) {
+    return openMode(locator, maxWidth, maxHeight, preferredHeight, false);
+}
+std::unique_ptr<IptvLiveHttpInput> IptvLiveHttpInput::openFiniteVod(const std::string& locator,
+    int maxWidth, int maxHeight, int preferredHeight) {
+    return openMode(locator, maxWidth, maxHeight, preferredHeight, true);
+}
+std::unique_ptr<IptvLiveHttpInput> IptvLiveHttpInput::openMode(const std::string& locator,
+    int maxWidth, int maxHeight, int preferredHeight, bool finiteVod) {
     if (locator.empty() || locator.find('\0') != std::string::npos || !http_detail::initializeCurl()) return {};
     auto state = std::make_unique<State>();
     state->quality = {maxWidth, maxHeight, preferredHeight};
+    state->finiteVod = finiteVod;
     int sockets[2];
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) != 0) return {};
     state->readFd = sockets[0];
@@ -658,10 +737,18 @@ bool IptvLiveHttpInput::fragmentedMp4() const {
     return state_->fragmented.load();
 }
 
+std::optional<IptvFiniteVodInfo> IptvLiveHttpInput::finiteVodInfo() const {
+    std::lock_guard<std::mutex> lock(state_->metadataMutex);
+    return state_->vodInfo;
+}
+bool IptvLiveHttpInput::finiteVodComplete() const {
+    return state_->finiteVod && state_->result.load() == Result::complete;
+}
 std::string IptvLiveHttpInput::failureReason() const {
     switch (state_->result.load()) {
     case Result::hlsEmpty: return "iptv_hls_no_segments";
     case Result::hlsUnsupported: return "iptv_hls_input_not_available";
+    case Result::hlsNotFinite: return "iptv_hls_vod_not_finite";
     case Result::tlsFailed: return "iptv_stream_tls_verification_failed";
     case Result::httpFailed: return "iptv_stream_http_failed";
     case Result::cancelled: return "iptv_stream_cancelled";

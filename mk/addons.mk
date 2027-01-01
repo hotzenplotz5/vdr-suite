@@ -964,6 +964,15 @@ test-addon-iptv-vod-ffmpeg:
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_ffmpeg"
 	python3 addons/iptv/tests/test_iptv_vod_ffmpeg_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_ffmpeg"
 
+# Finite HLS private input + common FFmpeg worker, without a daemon build.
+.PHONY: test-addon-iptv-vod-hls
+test-addon-iptv-vod-hls:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/media/include $$($(PKG_CONFIG) --cflags libcurl) \
+		addons/iptv/src/IptvLiveHttpInput.cpp core/media/src/MediaProcessRunner.cpp addons/iptv/tests/test_iptv_vod_hls.cpp \
+		$$($(PKG_CONFIG) --libs libcurl) -lcrypto -o "$(BUILD_DIR)/addons/test_iptv_vod_hls"
+	python3 addons/iptv/tests/test_iptv_vod_hls_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_hls"
+
 .PHONY: test-addon-iptv-vod-seek
 test-addon-iptv-vod-seek:
 	mkdir -p "$(BUILD_DIR)/addons"
