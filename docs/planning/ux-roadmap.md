@@ -16,18 +16,33 @@ Der Quellcodevergleich vom 30.12.2026 bezog sich auf [VDR-Suite a0df1a6](https:/
 - Getrennt bleiben DVB-Tuner, native Senderliste/-sortierung, IPTV-Playlists, Anbieter, Kategorien und Zugangsdaten, Fehlerdiagnose, Empfangs- und Transportwege. VOD und Catch-up bleiben IPTV-spezifische Fähigkeiten; native Aufnahme- und Timeraktionen behalten ihre tatsächliche Verfügbarkeit und eindeutige native Identität.
 - Ohne aktives IPTV-Addon funktioniert DVB unverändert. Ein IPTV-Ausfall darf den DVB-Betrieb und seine Liste nicht blockieren (umgekehrt ebenso). Keine neuen Berechtigungen, Sperren, Pflicht-Add-ons oder externen Dienste.
 
+## Produktentscheidung: lokale Videothek und Online-Videothek getrennt
+
+| Bereich | Inhalt und primäre Aktion |
+| --- | --- |
+| Aufnahmen | Native DVB- und IPTV-Aufnahmen sowie als VDR-Aufnahmen importierte Medien; Abspielen |
+| Videothek | Lokal vorhandene Filme und Serien, einschließlich erfolgreich importierter Medien; Abspielen |
+| Online-Videothek | Online verfügbare IPTV-VOD-Filme und Serien mit eigener Navigation; Streamen, optional Importieren |
+| TV-Archiv | Anbieter-Catch-up innerhalb des IPTV-Bereichs; nicht als lokale Aufnahme ausgeben |
+
+- Die Online-Videothek ist ein eigenständiger, klar benannter Einstieg; vorhandene IPTV.8-Film-/Serienansichten wiederverwenden, nicht duplizieren. Ohne IPTV-Addon bleiben lokale Videothek und Aufnahmen unverändert nutzbar.
+- Home, Suche, Weiterschauen und Merklisten dürfen beide Medienarten gemeinsam präsentieren, aber immer eindeutig als „Lokal“ oder „Online“ kennzeichnen. Identitäten und tatsächliche Quellverfügbarkeit bleiben getrennt; gleicher Titel bedeutet nicht dasselbe Medium.
+- **Importieren** in den Film-/Episodendetails der Online-Videothek vorsehen, sofern die Quelle eine zulässige Übernahme unterstützt. Zielordner und ggf. verfügbare Qualität verständlich auswählen; expliziten Auftrag über [IPTV.9](../../addons/iptv/ROADMAP.md) und die [vorhandenen Media Tools](../../addons/media-tools/ROADMAP.md) ausführen. Kein neuer Download- oder Importdienst.
+- Fortschritt, Fehler, Abbruch und Wiederanlauf über bestehende Operationen/SSE; verdeutlichen, wann nur eine Übertragung läuft und wann ein lokales Medium tatsächlich erfolgreich importiert wurde. Bestehende native VDR-Finalisierung/Readback, Metadaten, Cover, Staffel-/Episodenordnung und Dublettenbehandlung wiederverwenden. Keine Aufnahme vortäuschen, keine automatische Löschung oder Überschreibung.
+- Ein optionaler späterer Staffelimport wird unter IPTV.9 geprüft (explizite Auswahl, Fortschritt pro Folge, vorhandene Teil-Ergebnisse erhalten, keine unbeabsichtigten Doppelimporte). Keine gesonderte Importarchitektur und keine Vorziehung von IPTV.9.
+
 ## Priorisierte Arbeitspakete (keine neuen nummerierten Runtime-Phasen)
 
 | ID | Priorität | Ziel / kleinster sinnvoller Umfang | Bestehender Owner / Abhängigkeit | Status |
 | --- | --- | --- | --- | --- |
 | UX.0 | Sehr hoch | Vorher-/Nachher-Bedienabläufe und reale Latenz erfassen, vorhandene Messverfahren nutzen | PERF / SUITE-I.1 | Offen; vorhandene Messungen wiederverwenden |
-| UX.1 | Sehr hoch | Doppelte Navigation reduzieren; Home, Fernsehen, TV-Programm, Aufnahmen, Filme/Serien, Listen und Timer verständlich erreichbar; zusätzliche Module unter verständlichen Einstiegen, keine Funktionen streichen | Web-Shell, vorhandene Modulnavigation | Offen; zuerst konkreten Gap prüfen |
-| UX.2 | Sehr hoch | Reale Inhalte in Home priorisieren: jetzt im TV, Weiterschauen, Lieblingssender, neue Aufnahmen, Filme/Serien und Verlauf; technische Details nachrangig, bestehende Rails erhalten | Home / SUITE-I.1, I.3, I.5 | Bestehende Rails und Progress vorhanden; gezielte UX-/Performance-Abnahme offen |
+| UX.1 | Sehr hoch | Doppelte Navigation reduzieren; Home, Fernsehen, TV-Programm, Aufnahmen, Videothek, Online-Videothek, Listen und Timer verständlich erreichbar; zusätzliche Module unter verständlichen Einstiegen, keine Funktionen streichen | Web-Shell, vorhandene Modulnavigation | Offen; zuerst konkreten Gap prüfen |
+| UX.2 | Sehr hoch | Reale Inhalte in Home priorisieren: jetzt im TV, Weiterschauen, Lieblingssender, neue Aufnahmen, lokale und gekennzeichnete Online-Filme/Serien und Verlauf; technische Details nachrangig, bestehende Rails erhalten | Home / SUITE-I.1, I.3, I.5 | Bestehende Rails und Progress vorhanden; gezielte UX-/Performance-Abnahme offen |
 | UX.3 | Sehr hoch | Optionale gemeinsame DVB/IPTV-Senderansicht mit Quellenfiltern; EPG und Senderwechsel in laufender Wiedergabe verbessern; eigenständige Ansichten und Verwaltung erhalten | Live/EPG / SUITE-I.4, IPTV.4/6/7 | Planung; kein Ersatz bestehender Ansichten |
 | UX.4 | Sehr hoch | Einheitliche, fähigkeitsabhängige Player-Symbole, Vollbild, Ton, Untertitel, Wiederverbindung, verständliche Fehler und echte Diagnosewerte | MediaSession / VAAPI / SUITE-I.2 | Bestehende Player weiterverwenden; fehlende Bedienpfade gezielt prüfen |
 | UX.5 | Sehr hoch | Quellenübergreifende Favoritenordner und Merklisten; stabiler benutzer-/backend-/quellenbezogener Zugriff | SUITE-I.5 / IPTV.8 | Bestandsprüfung; keine parallele Favoriten-Datenhaltung |
 | UX.6 | Hoch | Serienkomfort: vorhandene Staffel-/Folgenansicht, Fortschritt, Gesehen, nächste Folge und optionales Autoplay konsistent nutzen | SUITE-I.3 / IPTV.8f.1/.2 / bestehender ContinueWatching-Owner | Nächste IPTV-Folge und dauerhafter VOD-Fortschritt bereits implementiert; reale Abnahme und verbleibende geräteübergreifende UX offen |
-| UX.7 | Hoch | Bestehende globale Suche um fehlende zugelassene Sender-/VOD-Treffer erweitern; Suchkontext erhalten | SUITE-I.7 / IPTV.8 / bestehender Suchindex | Globale Suche und VOD-Browse/Search vorhanden; Integration prüfen |
+| UX.7 | Hoch | Bestehende globale Suche um fehlende zugelassene Sender-/VOD-Treffer erweitern; Lokal/Online klar unterscheiden; Suchkontext erhalten | SUITE-I.7 / IPTV.8 / bestehender Suchindex | Globale Suche und VOD-Browse/Search vorhanden; Integration prüfen |
 | UX.8 | Hoch | Einfache Einrichtung, verständliche Einstellungskategorien, Einstellungssuche; erweiterte Optionen weiterhin verfügbar | Settings / Add-ons / Media Tools | Bestehende Kategorien und Einrichtungsfunktionen nutzen |
 | UX.9 | Hoch | Touch, Tastatur, D-Pad, Zurück-/Fokusverhalten und bestehende Clients konsistent halten | SUITE-I.6 / IPTV.12 / jeweilige Client-Roadmaps | Geräteabnahme und bestehende Arbeiten berücksichtigen |
 | UX.10 | Hoch | Reale UX-Gesamtprüfung anhand bestehender Golden User Journeys | jeweilige Owner / PERF | Offen; keine zusätzliche Freigabesperre |
@@ -52,6 +67,8 @@ Erst die tatsächlichen Lücken und aktiven Änderungen auf dem aktuellen main a
 | Nächste verfügbare Serienfolge starten | 1 Aktion |
 | Sichtbares EPG-Ereignis aufnehmen (wenn vorhandene native Aktion verfügbar) | Möglichst höchstens 2 Aktionen einschließlich bestehender Bestätigung |
 | Zur vorherigen Liste zurück | 1 Aktion; Filter, Scrollposition und Fokus wiederhergestellt |
+| Online-Videothek öffnen | Eigener Einstieg; Online-Inhalte eindeutig gekennzeichnet |
+| Online-Film importieren (wenn unterstützt) | Direkt aus der Detailansicht; ein zusammenhängender Ablauf bis zum Auftrag und bestätigten lokalen Ergebnis |
 | IPTV-Quelle hinzufügen | Ein zusammenhängender Ablauf, keine unnötigen Technikdialoge |
 | Ausfall einer Quelle | Unabhängige, weiterhin autorisierte Bereiche bleiben bedienbar |
 
