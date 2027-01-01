@@ -183,6 +183,39 @@ int main()
     assert(!contains(directCopy.argv, "master.m3u8"));
     assert(directCopy.argv.back() == liveOutput);
 
+    // Private finite EBML input shares the exact track/encoder plan but
+    // never drops startup frames, invokes a URL, or pretends to be seekable.
+    auto vod = directCopyProfile();
+    vod.profileId = "vod-adaptation";
+    vod.audioAction = MediaTrackAction::Copy;
+    vod.adaptationClass = MediaAdaptationClass::Remux;
+    const auto mkv = directBuilder.buildInheritedMatroska(vod, liveOutput);
+    assert(mkv.valid);
+    assert(pair(mkv.argv, "-f", "matroska"));
+    assert(pair(mkv.argv, "-i", "pipe:0"));
+    assert(pair(mkv.argv, "-protocol_whitelist", "pipe"));
+    assert(pair(mkv.argv, "-map_metadata", "-1"));
+    assert(pair(mkv.argv, "-map_chapters", "-1"));
+    assert(pair(mkv.argv, "-c:v", "copy"));
+    assert(pair(mkv.argv, "-c:a", "copy"));
+    assert(!contains(mkv.argv, "+nobuffer"));
+    assert(!contains(mkv.argv, "-enable_drefs"));
+    assert(!contains(mkv.argv, "-ss"));
+    assert(!directBuilder.buildInheritedMatroska(vod, "https://example.test/output").valid);
+    vod.audioAction = MediaTrackAction::Transcode;
+    const auto mkvAudio = directBuilder.buildInheritedMatroska(vod, liveOutput);
+    assert(mkvAudio.valid && pair(mkvAudio.argv, "-c:v", "copy") && pair(mkvAudio.argv, "-c:a", "aac"));
+    vod.videoAction = MediaTrackAction::Transcode;
+    const auto mkvSoftware = directBuilder.buildInheritedMatroska(vod, liveOutput);
+    assert(mkvSoftware.valid && pair(mkvSoftware.argv, "-c:v", "libx264"));
+    assert(!contains(mkvSoftware.argv, "+nobuffer"));
+    vod.videoEncoderBackend = MediaVideoEncoderBackend::Vaapi;
+    vod.videoHardwareDevice = "/dev/dri/renderD128";
+    const auto mkvHardware = directBuilder.buildInheritedMatroska(vod, liveOutput);
+    assert(mkvHardware.valid && pair(mkvHardware.argv, "-c:v", "h264_vaapi"));
+    assert(pair(mkvHardware.argv, "-hwaccel_output_format", "vaapi"));
+    assert(!contains(mkvHardware.argv, "+nobuffer"));
+
     const auto directInterlaced = directBuilder.build(
         directInterlacedProfile(), socket, liveOutput);
     assert(directInterlaced.valid);

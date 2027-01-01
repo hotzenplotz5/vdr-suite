@@ -22,6 +22,7 @@ enum class FfmpegLiveStreamReadTimeoutPolicy
 
 class FfmpegLiveStreamCommandBuilder
 {
+    enum class InputFormat { MpegTs, FragmentedMp4, Matroska };
 public:
     FfmpegLiveStreamCommandPlan build(
         const MediaPresentationProfile& profile,
@@ -53,7 +54,17 @@ public:
         const MediaPresentationProfile& profile, const std::string& outputPath) const
     {
         return buildInput(profile, "pipe:0", outputPath,
-                          FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, true);
+                          FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, InputFormat::FragmentedMp4);
+    }
+
+    // Finite Matroska/WebM bytes from the authorized private source can use
+    // the same typed track/encoder plan. This is a linear conversion input;
+    // a VOD owner must still provide a separate, truthful seek timeline.
+    FfmpegLiveStreamCommandPlan buildInheritedMatroska(
+        const MediaPresentationProfile& profile, const std::string& outputPath) const
+    {
+        return buildInput(profile, "pipe:0", outputPath,
+                          FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, InputFormat::Matroska);
     }
 
     // An already connected TS descriptor can come from the IPTV input owner,
@@ -72,7 +83,7 @@ private:
         const std::string& input,
         const std::string& outputPath,
         FfmpegLiveStreamReadTimeoutPolicy readTimeoutPolicy,
-        bool stripMetadata = false, bool fragmentedMp4 = false) const
+        bool stripMetadata = false, InputFormat format = InputFormat::MpegTs) const
     {
         FfmpegLiveStreamCommandPlan plan;
         if (!profile.available ||
@@ -117,7 +128,7 @@ private:
         // flag for software Live-TV transcoding and leave HbbTV unchanged.
         // Hardware deinterlacing also needs the initial decoder references.
         if (readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded &&
-            !fragmentedMp4 && profile.videoAction != MediaTrackAction::Copy &&
+            format == InputFormat::MpegTs && profile.videoAction != MediaTrackAction::Copy &&
             !(usesVaapiInput(profile) && profile.deinterlaceVideo))
         {
             plan.argv.insert(plan.argv.end(), {"-fflags", "+nobuffer"});
@@ -139,12 +150,13 @@ private:
             });
         }
 
-        if (fragmentedMp4)
-            plan.argv.insert(plan.argv.end(), {"-protocol_whitelist", "pipe", "-enable_drefs", "0"});
-        plan.argv.insert(plan.argv.end(), {
-            "-f", fragmentedMp4 ? "mov" : "mpegts",
-            "-i", input
-        });
+        if (format != InputFormat::MpegTs)
+            plan.argv.insert(plan.argv.end(), {"-protocol_whitelist", "pipe"});
+        if (format == InputFormat::FragmentedMp4)
+            plan.argv.insert(plan.argv.end(), {"-enable_drefs", "0"});
+        const char* demuxer = format == InputFormat::FragmentedMp4 ? "mov" :
+            format == InputFormat::Matroska ? "matroska" : "mpegts";
+        plan.argv.insert(plan.argv.end(), {"-f", demuxer, "-i", input});
 
         if (!appendTrackMaps(plan.argv, profile)) {
             plan.reasonCode = "selected_live_track_missing";

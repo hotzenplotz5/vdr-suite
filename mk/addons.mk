@@ -955,6 +955,15 @@ test-addon-iptv-vod:
 		-lsqlite3 -lcrypt $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_http_source"
 	python3 addons/iptv/tests/test_iptv_vod_http_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_http_source"
 
+# Real local FFmpeg fixture; independent of the catalog/gateway contract tests.
+.PHONY: test-addon-iptv-vod-ffmpeg
+test-addon-iptv-vod-ffmpeg:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/media/include $$($(PKG_CONFIG) --cflags libcurl) \
+		addons/iptv/src/IptvVodHttpSource.cpp core/media/src/MediaProcessRunner.cpp addons/iptv/tests/test_iptv_vod_ffmpeg.cpp \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_ffmpeg"
+	python3 addons/iptv/tests/test_iptv_vod_ffmpeg_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_ffmpeg"
+
 .PHONY: test-addon-iptv-m3u
 test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match test-addon-iptv-vod
 	mkdir -p "$(BUILD_DIR)/addons"
