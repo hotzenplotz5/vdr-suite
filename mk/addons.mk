@@ -968,9 +968,13 @@ test-addon-iptv-vod-ffmpeg:
 .PHONY: test-addon-iptv-vod-hls
 test-addon-iptv-vod-hls:
 	mkdir -p "$(BUILD_DIR)/addons"
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/media/include $$($(PKG_CONFIG) --cflags libcurl) \
-		addons/iptv/src/IptvLiveHttpInput.cpp core/media/src/MediaProcessRunner.cpp addons/iptv/tests/test_iptv_vod_hls.cpp \
-		$$($(PKG_CONFIG) --libs libcurl) -lcrypto -o "$(BUILD_DIR)/addons/test_iptv_vod_hls"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/media/include -I core/http/include -I core/vdr/include -I core/agent/include -I core/addons/include -I api/rest/include $$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/media/src/MediaSessionRepository.cpp core/media/src/MediaRouteLeaseRepository.cpp \
+		core/media/src/MediaSessionIssuanceService.cpp core/media/src/MediaAccessGrantAuthenticator.cpp core/media/src/MediaHlsArtifactReader.cpp \
+		core/media/src/RecordingSourceFingerprint.cpp core/media/src/SegmentedRecordingByteSource.cpp core/media/src/RecordingDirectSourceRegistry.cpp \
+		core/http/src/MediaGatewayHttpServer.cpp core/http/src/SimpleHttpListener.cpp core/media/src/MediaPlaybackContract.cpp core/media/src/MediaSessionWorkspace.cpp \
+		addons/iptv/src/IptvVodHttpSource.cpp addons/iptv/src/IptvVodCompatibility.cpp addons/iptv/src/IptvVodCompatibilitySession.cpp addons/iptv/src/IptvLiveHttpInput.cpp core/media/src/MediaProcessRunner.cpp core/media/src/FfprobeRecordingSource.cpp core/media/src/MediaPresentationSelector.cpp core/media/src/MediaTranscodePolicy.cpp addons/iptv/tests/test_iptv_vod_hls.cpp \
+		-lsqlite3 -lcrypt -lcrypto $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_hls"
 	python3 addons/iptv/tests/test_iptv_vod_hls_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_hls"
 
 .PHONY: test-addon-iptv-vod-seek
@@ -981,8 +985,8 @@ test-addon-iptv-vod-seek:
 		core/media/src/MediaSessionIssuanceService.cpp core/media/src/MediaAccessGrantAuthenticator.cpp core/media/src/MediaHlsArtifactReader.cpp \
 		core/media/src/RecordingSourceFingerprint.cpp core/media/src/SegmentedRecordingByteSource.cpp core/media/src/RecordingDirectSourceRegistry.cpp \
 		core/http/src/MediaGatewayHttpServer.cpp core/http/src/SimpleHttpListener.cpp core/media/src/MediaPlaybackContract.cpp core/media/src/MediaSessionWorkspace.cpp \
-		addons/iptv/src/IptvVodHttpSource.cpp addons/iptv/src/IptvVodCompatibility.cpp addons/iptv/src/IptvVodCompatibilitySession.cpp core/media/src/MediaProcessRunner.cpp core/media/src/FfprobeRecordingSource.cpp core/media/src/MediaPresentationSelector.cpp core/media/src/MediaTranscodePolicy.cpp addons/iptv/tests/test_iptv_vod_seek.cpp \
-		-lsqlite3 -lcrypt $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_seek"
+		addons/iptv/src/IptvVodHttpSource.cpp addons/iptv/src/IptvVodCompatibility.cpp addons/iptv/src/IptvVodCompatibilitySession.cpp addons/iptv/src/IptvLiveHttpInput.cpp core/media/src/MediaProcessRunner.cpp core/media/src/FfprobeRecordingSource.cpp core/media/src/MediaPresentationSelector.cpp core/media/src/MediaTranscodePolicy.cpp addons/iptv/tests/test_iptv_vod_seek.cpp \
+		-lsqlite3 -lcrypt -lcrypto $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_seek"
 	python3 addons/iptv/tests/test_iptv_vod_seek_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_seek"
 
 .PHONY: test-addon-iptv-m3u

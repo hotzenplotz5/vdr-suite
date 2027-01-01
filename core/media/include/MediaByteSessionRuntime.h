@@ -33,7 +33,8 @@ public:
     Created create(const MediaSessionIssuanceRequest& request,std::shared_ptr<MediaByteSource> source,
         const std::string& reasonPrefix) {
         Created out;out.reason=reasonPrefix+"_session_unavailable";
-        if(!source||!source->available()||!source->size()){
+        if(!source||!source->available()||(!source->size()&&
+            !(source->streamOnly()&&request.resourceKind=="iptv-vod"&&request.presentationProfileId=="progressive-fmp4"))){
             out.status=409;out.reason=reasonPrefix+"_source_unavailable";return out;
         }
         out.issuance=issuer_.issue(request);

@@ -1104,6 +1104,7 @@ async function runVod(){
   await press('Wiedergabe stoppen');
   assert(stateFor(movieResource).completed,'STOP must not undo completion');
   workerFinished=false;controlledRead=false;
+  const hlsMse=window.MediaSource,hlsReadable=window.ReadableStream,hlsFetch=window.fetch;
   delete window.MediaSource;delete window.ReadableStream;
   window.fetch=priorFetch;
   await press('Details schließen');assert(revoked.includes('blob:fixture-1'));
@@ -1199,6 +1200,46 @@ async function runVod(){
   revokedAccess=true;stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();
   assert(!card(other.title),'revoked access must clear VOD');
   view.dispose();assert(stream.closed);assert.equal(parent.children.length,0);
+  // HLS is discovered by the direct API rejection, not by a provider URL
+  // or file extension in the client. No duplicate session or hidden rewind.
+  window.MediaSource=hlsMse;window.ReadableStream=hlsReadable;window.fetch=hlsFetch;
+  const hlsRequests=[];
+  const hlsResource={id:movieResource,title:'HLS fixture',resume:true};
+  let hlsCheckpoint=0;
+  window.VdrSuiteClientApi={requestJson:async(path,options)=>{
+    const body=JSON.parse(options.body);hlsRequests.push(body);
+    if(body.operation==='stop')return {mediaSession:{id:body.sessionId,state:'ended'}};
+    if(!body.presentationProfileId)throw Object.assign(new Error('direct unavailable'),
+      {status:422,code:'iptv_vod_direct_mp4_unavailable'});
+    if(body.resume&&hlsCheckpoint>0)throw Object.assign(new Error('resume unavailable'),{status:422});
+    const result=sessionFor(body);
+    result.mediaSession.playbackContract.seek={supported:false};
+    result.mediaSession.playbackContract.playback.presentationBasePositionSeconds=0;
+    result.mediaSession.progress={positionSeconds:hlsCheckpoint,completed:false,revision:0};
+    return result;
+  }};
+  emptyCompat=false;
+  const hlsPanel=realVod(hlsResource,'local');
+  await hlsPanel.start();await flush();
+  assert.equal(hlsRequests.length,2);
+  assert.equal(hlsRequests[1].presentationProfileId,'progressive-fmp4');
+  assert.equal(hlsRequests[1].resume,true);
+  assert.equal(compatGets.at(-1),'/api/v1/media/sessions/ms_compat/vod/stream.mp4');
+  assert(hlsPanel.element.find(e=>e.className==='recordings2-playback-direct-seek').hidden);
+  await hlsPanel.destroy();
+  assert.equal(hlsRequests.at(-1).operation,'stop');
+  hlsCheckpoint=30;
+  const hlsResume=realVod(hlsResource,'local');
+  await hlsResume.start();await flush();
+  const restart=hlsResume.element.find(e=>e.textContent==='Kompatibilitätsmodus · von Anfang');
+  assert(restart&&!restart.hidden);
+  const retryStart=hlsRequests.length;
+  restart.emit('click');await flush();
+  assert.equal(hlsRequests.length,retryStart+1);
+  assert.equal(hlsRequests.at(-1).resume,undefined);
+  await hlsResume.destroy();
+  console.log('IPTV HLS direct rejection, canonical fallback, protected checkpoint and explicit restart: PASS');
+  delete window.MediaSource;delete window.ReadableStream;
   delete window.Blob;delete window.URL;delete window.fetch;delete window.addEventListener;delete window.removeEventListener;
   console.log('IPTV VOD mount, catalog/SSE, metadata, next episodes, progress/resume, completion and cancellation: PASS');
 }

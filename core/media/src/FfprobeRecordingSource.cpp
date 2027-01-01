@@ -192,14 +192,26 @@ FfprobeRecordingPlan FfprobeRecordingSource::vodEbmlPlan() const
         "-of", "compact=p=0:nk=0"}};
 }
 
+FfprobeRecordingPlan FfprobeRecordingSource::vodHlsPlan(bool fragmentedMp4) const
+{
+    auto plan=vodEbmlPlan();
+    auto& args=plan.argv;
+    for(auto& arg:args){
+        if(arg=="matroska")arg=fragmentedMp4?"mov":"mpegts";
+        if(arg.compare(0,7,"stream=")==0)arg.insert(7,"index,");
+    }
+    if(fragmentedMp4)args.insert(args.begin()+3,{"-enable_drefs","0"});
+    return plan;
+}
+
 static FfprobeRecordingResult parseInventory(
-    const std::string& output, bool subtitleOnly, MediaContainer container)
+    const std::string& output, bool subtitleOnly, MediaContainer container, bool hlsVod=false)
 {
     FfprobeRecordingResult result;
-    const bool vod = container == MediaContainer::Matroska || container == MediaContainer::WebM;
+    const bool vod = hlsVod || container == MediaContainer::Matroska || container == MediaContainer::WebM;
     result.source.resourceKind = vod ? MediaResourceKind::Vod : MediaResourceKind::Recording;
     result.source.container = container;
-    result.source.seekable = true;
+    result.source.seekable = !hlsVod;
     result.source.growing = false;
 
     std::istringstream stream(output);
@@ -324,4 +336,24 @@ FfprobeRecordingResult FfprobeRecordingSource::parseVodEbml(
     if (container != MediaContainer::Matroska && container != MediaContainer::WebM)
         return {};
     return parseInventory(output, false, container);
+}
+
+FfprobeRecordingResult FfprobeRecordingSource::parseVodHls(
+    const std::string& output, bool fragmentedMp4) const
+{
+    // MPEG-TS reports program streams as well as the top-level inventory.
+    // Keep the last complete report for each stream index, in input order.
+    std::map<int,std::string> streams;
+    std::istringstream input(output);
+    std::string line,inventory;
+    while(std::getline(input,line)){
+        const auto fields=parseCompactLine(line);
+        if(fieldValue(fields,"codec_type").empty())continue;
+        if(fieldValue(fields,"index").empty())return {};
+        const auto index=integerValue(fields,"index");
+        if(index<0||index>1024)return {};
+        streams[index]=line;
+    }
+    for(const auto& item:streams)inventory+=item.second+"\n";
+    return parseInventory(inventory,false,fragmentedMp4?MediaContainer::Fmp4:MediaContainer::MpegTs,true);
 }

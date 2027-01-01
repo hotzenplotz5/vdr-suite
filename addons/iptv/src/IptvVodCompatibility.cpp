@@ -13,12 +13,8 @@
 #include <unistd.h>
 
 namespace vdrsuite::iptv {
-FfprobeRecordingResult probeVodEbml(const IptvVodHttpSource& source)
+static MediaProcessCaptureResult probePrefix(const std::string& bytes,const FfprobeRecordingPlan& plan)
 {
-    const auto container = source.contentType() == "video/webm" ? MediaContainer::WebM :
-        source.contentType() == "video/x-matroska" ? MediaContainer::Matroska : MediaContainer::Unknown;
-    if (container == MediaContainer::Unknown) return {};
-    auto bytes = source.readProbePrefix();
     if (bytes.empty()) return {};
     // Anonymous bounded storage: no provider URL, named cache or credentials.
     const int fd = ::memfd_create("iptv-vod-probe", MFD_CLOEXEC);
@@ -32,12 +28,36 @@ FfprobeRecordingResult probeVodEbml(const IptvVodHttpSource& source)
     }
     MediaProcessCaptureResult capture;
     if (offset == bytes.size() && ::lseek(fd, 0, SEEK_SET) == 0) {
-        capture = MediaProcessRunner().runAndCapture(FfprobeRecordingSource().vodEbmlPlan().argv,
+        capture = MediaProcessRunner().runAndCapture(plan.argv,
             "/", std::chrono::seconds(5), 65536, {}, nullptr, {}, fd);
     }
     ::close(fd);
-    if (!capture.success || !source.available()) return {};
-    return FfprobeRecordingSource().parseVodEbml(capture.output, container);
+    return capture;
+}
+FfprobeRecordingResult probeVodEbml(const IptvVodHttpSource& source)
+{
+    const auto container = source.contentType() == "video/webm" ? MediaContainer::WebM :
+        source.contentType() == "video/x-matroska" ? MediaContainer::Matroska : MediaContainer::Unknown;
+    if(container==MediaContainer::Unknown)return {};
+    const auto capture=probePrefix(source.readProbePrefix(),FfprobeRecordingSource().vodEbmlPlan());
+    if(!capture.success||!source.available())return {};
+    return FfprobeRecordingSource().parseVodEbml(capture.output,container);
+}
+FfprobeRecordingResult probeVodHlsPrefix(const std::string& bytes,bool fragmentedMp4)
+{
+    const auto capture=probePrefix(bytes,FfprobeRecordingSource().vodHlsPlan(fragmentedMp4));
+    if(!capture.success)return {};
+    return FfprobeRecordingSource().parseVodHls(capture.output,fragmentedMp4);
+}
+MediaPresentationProfile selectVodHlsProfile(const FfprobeRecordingResult& probe,
+    const ClientMediaCapabilities& client,const MediaTranscodePolicy& policy)
+{
+    const auto& source=probe.source;
+    if(!probe.valid||source.resourceKind!=MediaResourceKind::Vod||source.videoStreams.size()!=1||
+        source.audioStreams.size()>1||source.videoStreams.front().width<=0||
+        source.videoStreams.front().height<=0||
+        (!source.audioStreams.empty()&&source.audioStreams.front().channels<=0))return {};
+    return policy.apply(MediaPresentationSelector().select(source,client,-1,false));
 }
 
 MediaPresentationProfile selectVodEbmlProfile(const FfprobeRecordingResult& probe,

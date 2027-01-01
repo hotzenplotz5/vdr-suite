@@ -333,6 +333,7 @@ struct IptvLiveHttpInput::State {
     int writeFd = -1;
     std::atomic<bool> cancelled{false};
     std::atomic<bool> fragmented{false};
+    std::atomic<std::chrono::steady_clock::duration::rep> lastSent{0};
     std::atomic<Result> result{Result::pending};
     std::thread transfer;
     CURL* handle = nullptr; // used only in transfer thread
@@ -363,6 +364,7 @@ struct IptvLiveHttpInput::State {
         while (count && !cancelled.load()) {
             const auto sent = ::send(writeFd, data, count, MSG_NOSIGNAL | MSG_DONTWAIT);
             if (sent > 0) {
+                lastSent.store(std::chrono::steady_clock::now().time_since_epoch().count());
                 data += sent;
                 count -= static_cast<std::size_t>(sent);
             } else if (sent < 0 && errno == EINTR) {
@@ -743,6 +745,11 @@ std::optional<IptvFiniteVodInfo> IptvLiveHttpInput::finiteVodInfo() const {
 }
 bool IptvLiveHttpInput::finiteVodComplete() const {
     return state_->finiteVod && state_->result.load() == Result::complete;
+}
+bool IptvLiveHttpInput::recentlyRead(std::chrono::steady_clock::duration interval) const {
+    const auto last=state_->lastSent.load();
+    return last!=0&&std::chrono::steady_clock::now().time_since_epoch()-
+        std::chrono::steady_clock::duration(last)<=interval;
 }
 std::string IptvLiveHttpInput::failureReason() const {
     switch (state_->result.load()) {

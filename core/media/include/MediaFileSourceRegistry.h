@@ -26,6 +26,7 @@ public:
     static constexpr std::size_t ChunkBytes = 64 * 1024;
     virtual ~MediaByteSource() = default;
     virtual std::uint64_t size() const = 0;
+    virtual bool streamOnly() const { return false; }
     virtual const std::string& contentType() const = 0;
     virtual bool available() const = 0;
     virtual void revoke() = 0;

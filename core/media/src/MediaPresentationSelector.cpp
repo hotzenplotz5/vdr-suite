@@ -400,7 +400,7 @@ MediaPresentationProfile hlsProfile(
 MediaPresentationProfile MediaPresentationSelector::select(
     const MediaSourceDescriptor& source,
     const ClientMediaCapabilities& client,
-    int preferredAudioStreamIndex) const
+    int preferredAudioStreamIndex, bool allowDirect) const
 {
     if (source.container == MediaContainer::Unknown) {
         return unavailable("source container is unknown");
@@ -412,7 +412,7 @@ MediaPresentationProfile MediaPresentationSelector::select(
 
     const MediaPresentationProfile direct =
         directProfile(source, client, preferredAudioStreamIndex);
-    if (direct.available) return direct;
+    if (allowDirect && direct.available) return direct;
 
     const MediaPresentationProfile progressiveFmp4 =
         progressiveFmp4Profile(source, client, preferredAudioStreamIndex);

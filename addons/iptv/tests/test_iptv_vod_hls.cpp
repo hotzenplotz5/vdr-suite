@@ -2,6 +2,14 @@
 #include "FfmpegLiveStreamCommandBuilder.h"
 #include "IptvLiveHttpInput.h"
 #include "MediaProcessRunner.h"
+#include "IptvVodCompatibilitySession.h"
+#include "Database.h"
+#include "MediaAccessGrantAuthenticator.h"
+#include "MediaGatewayHttpServer.h"
+#include "MediaHlsArtifactReader.h"
+#include "MediaRouteLeaseRepository.h"
+#include <fstream>
+#include <filesystem>
 
 #include <algorithm>
 #include <cassert>
@@ -16,6 +24,93 @@
 using namespace vdrsuite::iptv;
 
 namespace {
+class Fallback : public IHttpServer {
+    HttpServerResponse handleRequest(const HttpServerRequest&) const override {
+        HttpServerResponse response;response.statusCode=404;return response;
+    }
+};
+void sessionTests(const std::string& base,const std::string& directory){
+    const auto report=std::string(std::getenv("FFREPORT")?std::getenv("FFREPORT"):"");
+    ::unsetenv("FFREPORT");
+    Database db;assert(db.open(":memory:"));
+    MediaSessionRepository repository(db);assert(repository.ensureSchema());
+    MediaSessionIssuanceService issuer(repository);
+    MediaRouteLeaseRepository routes(db);
+    MediaAccessGrantAuthenticator auth(repository,300,60);
+    MediaHlsArtifactReader artifacts(directory);
+    MediaFileSourceRegistry sources;
+    MediaByteSessionRuntime sessions(repository,issuer,sources);
+    MediaGatewayHttpServer gateway(std::make_unique<Fallback>(),auth,routes,artifacts,
+        directory,nullptr,[&](const std::string& id,const std::string& actor,
+        const std::string& backend,bool publicPath){
+            const auto stored=repository.findSession(id);
+            return publicPath&&stored&&stored->actorId==actor&&stored->backendId==backend&&sources.lookup(id);
+        },&sources);
+    ClientMediaCapabilities client;
+    client.protocols={MediaDeliveryProtocol::Progressive};client.containers={MediaContainer::Fmp4};
+    client.videoCodecs={MediaCodec::H264};client.audioCodecs={MediaCodec::Aac};
+    client.maxVideoWidth=320;client.maxVideoHeight=180;client.maxAudioChannels=2;
+    const auto identity="iptv-vod:"+std::string(32,'a')+":"+std::string(32,'b')+
+        ":movie:vod_"+std::string(32,'a')+"_m_p1";
+    auto request=parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"resourceId\":\""+
+        identity+"\",\"presentationProfileId\":\"progressive-fmp4\"}");
+    assert(request);
+    assert(!prepareVodHls(base+"/rolling.m3u8",client,MediaTranscodePolicy{},directory));
+    for(const auto* name:{"ts","fmp4"}){
+        auto owner=prepareVodHls(base+"/session-"+name+"/index.m3u8",client,MediaTranscodePolicy{},directory);
+        assert(owner);
+        if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
+        VodProgressState progress{};
+        request->resumeCompatibility=true;progress.positionSeconds=12;
+        assert(createVodHlsSession(sessions,"fixture-actor",*request,owner,progress).statusCode==422);
+        request->resumeCompatibility=false;request->seekCompatibility=true;
+        assert(createVodHlsSession(sessions,"fixture-actor",*request,owner,progress).statusCode==422);
+        request->seekCompatibility=false;request->resumeCompatibility=true;progress.positionSeconds=0;
+        const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
+        assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
+        assert(response.body.find("synthetic-secret")==std::string::npos);
+        const auto from=response.body.find("\"id\":\"")+6;
+        const auto id=response.body.substr(from,response.body.find('"',from)-from);
+        assert(!sessions.presentationCompleted(id));
+        HttpServerRequest get;get.method="GET";get.path="/api/v1/media/sessions/"+id+"/vod/stream.mp4";
+        assert(gateway.handleRequest(get).statusCode==401);
+        const auto cookie=response.headers.at("Set-Cookie");
+        get.headers["Cookie"]=cookie.substr(0,cookie.find(';'));
+        const auto stream=gateway.handleRequest(get);
+        assert(stream.statusCode==200&&!stream.streamBodyPath.empty());
+        auto direct=get;direct.path="/api/v1/media/sessions/"+id+"/vod/video";
+        assert(gateway.handleRequest(direct).statusCode==409);
+        std::ifstream input(stream.streamBodyPath,std::ios::binary);
+        std::ofstream output(directory+"/session-"+name+".mp4",std::ios::binary);
+        output<<input.rdbuf();output.close();
+        for(int i=0;i<100&&!sessions.presentationCompleted(id);++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        assert(sessions.presentationCompleted(id));
+        assert(sessions.stop("foreign-actor","default","iptv-vod",id)==MediaByteSessionRuntime::Stop::NotFound);
+        assert(sessions.stop("fixture-actor","default","iptv-vod",id)==MediaByteSessionRuntime::Stop::Stopped);
+        assert(!sources.lookup(id)&&!sessions.presentationCompleted(id));
+        assert(!std::filesystem::exists(stream.streamBodyPath));
+        assert(gateway.handleRequest(get).statusCode==401);
+        ::unsetenv("FFREPORT");
+        std::cout<<"HLS "<<name<<" codec probe, MediaSession authorization, FIFO, completion and revoke: PASS\n";
+    }
+    // Stop a live worker before its FIFO is opened by a viewer. The
+    // canonical owner must release the socket, child, workspace and grant.
+    auto cancelled=prepareVodHls(base+"/session-cancel.m3u8",client,MediaTranscodePolicy{},directory);
+    assert(cancelled);
+    request->resumeCompatibility=false;
+    const auto response=createVodHlsSession(sessions,"fixture-actor",*request,cancelled,std::nullopt);
+    assert(response.statusCode==201);
+    const auto from=response.body.find("\"id\":\"")+6;
+    const auto id=response.body.substr(from,response.body.find('"',from)-from);
+    assert(!sessions.presentationCompleted(id));
+    auto source=sources.lookup(id);assert(source&&source->streamOnly()&&source->size()==0);
+    assert(sessions.stop("fixture-actor","default","iptv-vod",id)==MediaByteSessionRuntime::Stop::Stopped);
+    assert(!source->available()&&!source->presentationCompleted()&&!sources.lookup(id));
+    assert(!std::filesystem::exists(std::filesystem::path(directory)/id));
+    std::cout<<"HLS MediaSession cancellation before reader attachment: PASS\n";
+    if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
+}
 std::optional<IptvFiniteVodInfo> waitForInfo(const IptvLiveHttpInput& input) {
     for (int attempt=0;attempt<500;++attempt) {
         if(auto info=input.finiteVodInfo())return info;
@@ -42,6 +137,7 @@ std::size_t drain(int fd) {
 int main(int argc,char** argv) {
     assert(argc==3);
     const std::string base=argv[1],directory=argv[2];
+    sessionTests(base,directory);
     for(const std::string name:{"ts-copy","ts-software","fmp4-copy","ts-aes"}){
         const bool mp4=name=="fmp4-copy",transcode=name=="ts-software",encrypted=name=="ts-aes";
         const auto locator=base+(mp4?"/fmp4/index.m3u8":encrypted?"/encrypted.m3u8":"/master.m3u8");

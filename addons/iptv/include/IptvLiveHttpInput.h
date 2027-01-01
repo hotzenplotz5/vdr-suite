@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -30,6 +31,7 @@ public:
         int maxWidth = 0, int maxHeight = 0, int preferredHeight = 0);
     std::optional<IptvFiniteVodInfo> finiteVodInfo() const;
     bool finiteVodComplete() const;
+    bool recentlyRead(std::chrono::steady_clock::duration interval) const;
     ~IptvLiveHttpInput();
     IptvLiveHttpInput(const IptvLiveHttpInput&) = delete;
     IptvLiveHttpInput& operator=(const IptvLiveHttpInput&) = delete;

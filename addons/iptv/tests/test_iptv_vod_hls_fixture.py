@@ -48,6 +48,8 @@ def main(binary):
             run(*args)
             for path in directory.iterdir():
                 assets[f"/{folder}/{path.name}"] = path.read_bytes()
+        for name, payload in list(assets.items()):
+            assets["/session-" + name.lstrip("/")] = payload
         assets["/master.m3u8"] = (
             b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=640x360\n/incorrect-variant\n"
             b"#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180\nts/index.m3u8?private=manifest\n")
@@ -60,6 +62,7 @@ def main(binary):
         assets["/external-audio.m3u8"] = (
             b'#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="external.m3u8"\n'
             b'#EXT-X-STREAM-INF:BANDWIDTH=500000,AUDIO="a"\nts/index.m3u8\n')
+        assets["/session-cancel.m3u8"] = prefix + segment.replace(b"ts/", b"session-ts/") + end
         assets["/unknown.m3u8"] = prefix + segment.replace(b"2.000000", b"2.0000001") + end
         assets["/missing.m3u8"] = prefix + segment + b"#EXTINF:2,\nmissing.ts\n" + end
         assets["/partial.m3u8"] = prefix + b"#EXTINF:2,\npartial.ts\n" + end
@@ -129,24 +132,25 @@ def main(binary):
         assert not (root / "private-report.log").exists()
         reference = hashes(media)
         assert len(reference) == 150
-        for name in ("ts-copy", "fmp4-copy"):
+        for name in ("ts-copy", "fmp4-copy", "session-ts", "session-fmp4"):
             assert hashes(root / f"{name}.mp4") == reference, f"{name} lost/altered frames"
         assert len(hashes(root / "ts-software.mp4")) == len(reference)
         assert hashes(root / "ts-aes.mp4") == reference[:30]
-        print("HLS TS, fMP4 and AES-128 TS copy: 330 exact frame hashes; TS software: 150 frames PASS")
+        print("HLS TS, fMP4 and AES-128 TS copy: 630 exact frame hashes (including session FIFO outputs); TS software: 150 frames PASS")
         # Decode the actual AAC stream as well; the shared worker must not
         # silently lose audio on either container or the software video path.
-        for name in ("ts-copy", "fmp4-copy", "ts-software", "ts-aes"):
+        for name in ("ts-copy", "fmp4-copy", "ts-software", "ts-aes", "session-ts", "session-fmp4"):
             audio = run("/usr/bin/ffmpeg", "-v", "error", "-i", str(root / f"{name}.mp4"),
                         "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
                         capture_output=True).stdout
             seconds = len(audio) / (48000 * 2)
             expected = 2 if name == "ts-aes" else 10
             assert expected-0.1 <= seconds <= expected+0.15, (name, seconds)
-        print("AAC decoded on all four HLS worker outputs: PASS")
+        print("AAC decoded on all six HLS worker/session outputs: PASS")
         assert calls["/master.m3u8"] == 2 and calls["/ts/index.m3u8"] == 2
         assert calls["/incorrect-variant"] == 0 and calls["/external.m3u8"] == 0
-        assert calls["/rolling.m3u8"] == 1
+        assert calls["/rolling.m3u8"] == 2
+        assert calls["/session-ts/index.m3u8"] == calls["/session-fmp4/index.m3u8"] == 1
         assert calls["/ts/part11.ts"] == 4  # two workers, unknown duration, missing-second
         assert all(calls[f"/ts/part{i}.ts"] == 2 for i in range(12, 16))
         assert all(calls[f"/fmp4/part{i}.m4s"] == 1 for i in range(21, 26))

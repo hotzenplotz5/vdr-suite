@@ -1096,9 +1096,11 @@
       seekClock.textContent=formatTime(currentSeekPosition());
       for(const element of [seekBack,seekForward,seekInput,seekGo])element.disabled=switching||!activeId||destroyed;
     }
+    function supportsVodCompatibility(){
+      return supportsContinuousFmp4Mse()&&global.MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
+    }
     function canCompatibility(){
-      return !attempted&&(sourceType==='video/webm'||sourceType==='video/x-matroska')&&
-        supportsContinuousFmp4Mse()&&global.MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
+      return !attempted&&(sourceType==='video/webm'||sourceType==='video/x-matroska')&&supportsVodCompatibility();
     }
     const lifecycle = global.VdrSuitePlaybackOwnerLifecycle?.create({state:'idle',sessionId:null,transport:'none'});
     function publish(transition, state, id) {
@@ -1325,9 +1327,13 @@
         if(compatibility){
           const contract=session.playbackContract.playback, base=contract?.presentationBasePositionSeconds;
           const offset=contract?.presentationTimestampOffsetSeconds;
-          if(resumeCompatibility&&(!validProgress(session.progress)||session.progress.completed||
+          // A finite non-seekable HLS session may honor resume intent only
+          // when there is no unfinished checkpoint. Never silently rewind.
+          const freshNonSeekable=session.playbackContract.seek?.supported===false&&base===0&&
+            validProgress(session.progress)&&(session.progress.completed||session.progress.positionSeconds===0);
+          if(resumeCompatibility&&!freshNonSeekable&&(!validProgress(session.progress)||session.progress.completed||
             session.progress.positionSeconds<=0))throw new Error('invalid_vod_timeline');
-          const target=seekTarget??(resumeCompatibility?session.progress.positionSeconds:0);
+          const target=seekTarget??(resumeCompatibility&&!freshNonSeekable?session.progress.positionSeconds:0);
           if(!Number.isSafeInteger(base)||base<0||base>2147483647||
             (seekTarget!==null&&contract.positionSeconds!==target))throw new Error('invalid_vod_timeline');
           if(offset!==undefined){
@@ -1364,6 +1370,12 @@
           Promise.resolve().then(() => !destroyed && video.play()).catch(() => null);
         }
       }).catch(error => {
+        if(!destroyed&&!compatibility&&!activeId&&!attempted&&error?.status===422&&
+            error.code==='iptv_vod_direct_mp4_unavailable'&&supportsVodCompatibility()){
+          attempted=true;
+          resetCompatibility(resource.resume!==false,null);
+          return requestSession();
+        }
         if(!destroyed&&seekTarget!==null&&!activeId){
           allowRestart=true;compatibilityButton.hidden=false;
           status.textContent='Sprung zu '+formatTime(seekTarget)+' nicht möglich. Der letzte bestätigte Fortschritt bleibt erhalten.';

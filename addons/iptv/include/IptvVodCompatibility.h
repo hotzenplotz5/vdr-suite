@@ -11,6 +11,9 @@ class IptvVodHttpSource;
 
 // Worker-only planning from bounded authenticated source bytes. No session,
 // output length, seekable adapted timeline or browser support is implied.
+FfprobeRecordingResult probeVodHlsPrefix(const std::string& bytes,bool fragmentedMp4);
+MediaPresentationProfile selectVodHlsProfile(const FfprobeRecordingResult& probe,
+    const ClientMediaCapabilities& client,const MediaTranscodePolicy& policy);
 FfprobeRecordingResult probeVodEbml(const IptvVodHttpSource& source);
 MediaPresentationProfile selectVodEbmlProfile(const FfprobeRecordingResult& probe,
     const ClientMediaCapabilities& client, const MediaTranscodePolicy& policy);

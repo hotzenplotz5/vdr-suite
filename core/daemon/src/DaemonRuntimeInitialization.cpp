@@ -8131,6 +8131,7 @@ bool DaemonRuntime::initialize()
                 if(selected.status!=200)return browse_detail::error(selected.status,selected.reason.c_str());
                 struct AcquiredVod {
                     std::shared_ptr<IptvVodHttpSource> source;
+                    std::shared_ptr<CompatibilitySource> hls;
                     MediaPresentationProfile profile;
                     std::optional<std::int64_t> sourceStartTimeMs;
                 };
@@ -8140,7 +8141,7 @@ bool DaemonRuntime::initialize()
                     AcquiredVod acquired;
                     acquired.source=IptvVodHttpSource::open(locator,MediaByteSource::Clock::now()+
                         std::chrono::seconds(MediaByteSessionRuntime::LifetimeSeconds));
-                    if(compatibility&&acquired.source){
+                    if(compatibility){
                         // Same bounded browser progressive capability profile used
                         // by the established browser recording/live transport.
                         ClientMediaCapabilities client;
@@ -8149,6 +8150,10 @@ bool DaemonRuntime::initialize()
                         client.videoCodecs={MediaCodec::H264};
                         client.audioCodecs={MediaCodec::Aac};
                         client.maxVideoWidth=1920;client.maxVideoHeight=1080;client.maxAudioChannels=2;
+                        if(!acquired.source){
+                            acquired.hls=prepareVodHls(locator,client,policy,MediaSessionWorkspace::DefaultRoot);
+                            return acquired;
+                        }
                         const auto probe=probeVodEbml(*acquired.source);
                         acquired.profile=selectVodEbmlProfile(probe,client,policy);
                         acquired.sourceStartTimeMs=probe.vodStartTimeMs;
@@ -8164,6 +8169,8 @@ bool DaemonRuntime::initialize()
                     if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
                     const auto progress=ContinueWatchingApiRuntime::instance().vodProgress(actorId,request.backend,
                         vodHistoryKey(*request.identity));
+                    if(request.compatibility&&acquired.hls)
+                        return createVodHlsSession(*mediaByteSessionRuntime_,actorId,request,std::move(acquired.hls),progress);
                     if(request.compatibility)
                         return createVodCompatibilitySession(*mediaByteSessionRuntime_,actorId,request,
                             std::move(acquired.source),acquired.profile,progress,
