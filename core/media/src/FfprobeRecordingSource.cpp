@@ -1,6 +1,9 @@
 #include "FfprobeRecordingSource.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <charconv>
+#include <limits>
 #include <climits>
 #include <cmath>
 #include <cctype>
@@ -202,6 +205,41 @@ FfprobeRecordingPlan FfprobeRecordingSource::vodHlsPlan(bool fragmentedMp4) cons
     }
     if(fragmentedMp4)args.insert(args.begin()+3,{"-enable_drefs","0"});
     return plan;
+}
+
+FfprobeRecordingPlan FfprobeRecordingSource::vodHlsBoundaryPlan(bool fragmentedMp4) const
+{
+    auto plan=vodHlsPlan(fragmentedMp4);
+    auto& args=plan.argv;
+    for(auto& arg:args){
+        if(arg.compare(0,7,"stream=")==0)arg="packet=pts_time,flags";
+    }
+    const auto at=std::find(args.begin(),args.end(),"-show_entries");
+    args.insert(at,{"-select_streams","v:0","-read_intervals","%+#1"});
+    return plan;
+}
+
+std::optional<std::uint64_t> FfprobeRecordingSource::parseVodHlsBoundary(const std::string& output) const
+{
+    std::istringstream input(output);
+    std::string line;
+    std::optional<std::uint64_t> pts;
+    while(std::getline(input,line)){
+        const auto fields=parseCompactLine(line);
+        const auto time=fieldValue(fields,"pts_time"),flags=fieldValue(fields,"flags");
+        if(time.empty()&&flags.empty())continue;
+        if(pts||flags.empty()||flags.front()!='K'||flags.find_first_not_of('_',1)!=std::string::npos)return {};
+        const auto dot=time.find('.');
+        if(dot==std::string::npos||dot==0||time.size()-dot-1!=6)return {};
+        std::uint64_t seconds=0,fraction=0;
+        const auto a=std::from_chars(time.data(),time.data()+dot,seconds);
+        const auto b=std::from_chars(time.data()+dot+1,time.data()+time.size(),fraction);
+        if(a.ec!=std::errc{}||a.ptr!=time.data()+dot||
+            b.ec!=std::errc{}||b.ptr!=time.data()+time.size()||
+            seconds>(std::numeric_limits<std::uint64_t>::max()-fraction)/1000000)return {};
+        pts=seconds*1000000+fraction;
+    }
+    return pts;
 }
 
 static FfprobeRecordingResult parseInventory(

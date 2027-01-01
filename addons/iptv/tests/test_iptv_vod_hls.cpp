@@ -132,12 +132,91 @@ std::size_t drain(int fd) {
     ::close(fd);
     return total;
 }
+void boundaryTests(const std::string& base,const std::string& directory){
+    const auto report=std::string(std::getenv("FFREPORT")?std::getenv("FFREPORT"):"");
+    ::unsetenv("FFREPORT");
+    const FfprobeRecordingSource parser;
+    assert(parser.parseVodHlsBoundary("pts_time=0.000000|flags=K__\n")==0);
+    for(const auto* malformed:{"pts_time=1.000000|flags=___","pts_time=N/A|flags=K__",
+        "pts_time=1.000000|flags=KD_","pts_time=-1.000000|flags=K__",
+        "pts_time=1.000000|flags=K__\npts_time=2.000000|flags=K__"})
+        assert(!parser.parseVodHlsBoundary(malformed));
+    ClientMediaCapabilities client;
+    client.protocols={MediaDeliveryProtocol::Progressive};client.containers={MediaContainer::Fmp4};
+    client.videoCodecs={MediaCodec::H264};client.audioCodecs={MediaCodec::Aac};
+    client.maxVideoWidth=320;client.maxVideoHeight=180;client.maxAudioChannels=2;
+    for(const std::string name:{"ts","fmp4","bad","aes"}){
+        const auto locator=base+"/seek-"+name+"/index.m3u8";
+        auto reference=IptvLiveHttpInput::openFiniteVod(locator,320,180,180);
+        assert(reference);
+        const auto fd=reference->takeReadFd();assert(fd>=0);
+        const auto firstPrefix=peekFiniteVodPrefix(*reference,fd);
+        const auto first=reference->finiteVodInfo();
+        assert(first&&first->manifestFingerprint&&first->independentSegments&&first->selectedMediaSequence==first->firstMediaSequence);
+        const auto firstPts=probeVodHlsBoundary(firstPrefix,first->fragmentedMp4);
+        assert(firstPts);
+        ::close(fd);reference.reset();
+        auto suffix=IptvLiveHttpInput::openFiniteVodAt(locator,*first->manifestFingerprint,5000000,320,180,180);
+        assert(suffix);
+        const auto reader=suffix->takeReadFd();assert(reader>=0);
+        const auto prefix=peekFiniteVodPrefix(*suffix,reader);
+        const auto selected=suffix->finiteVodInfo();
+        assert(selected&&selected->selectedMediaSequence==first->firstMediaSequence+2);
+        assert(selected->selectedStartMicroseconds==(name=="bad"?4500000:4000000));
+        const auto pts=probeVodHlsBoundary(prefix,selected->fragmentedMp4);assert(pts);
+        const auto measured=verifyVodHlsBoundary(*first,*selected,*firstPts,*pts);
+        if(name=="bad"){
+            assert(!measured);
+            ::close(reader);suffix.reset();
+            std::cout<<"HLS declared timestamp disagrees with actual key packet: rejected\n";
+            continue;
+        }
+        assert(measured&&*measured==4000000);
+        assert(!verifyVodHlsBoundary(*first,*selected,*firstPts,*pts+1001));
+        auto wrong=*selected;(*wrong.manifestFingerprint)[0]^=1;
+        assert(!verifyVodHlsBoundary(*first,wrong,*firstPts,*pts));
+        const auto profile=selectVodHlsProfile(probeVodHlsPrefix(prefix,selected->fragmentedMp4),client,MediaTranscodePolicy{});
+        assert(profile.available&&profile.adaptationClass==MediaAdaptationClass::Remux);
+        const auto plan=FfmpegLiveStreamCommandBuilder().buildInheritedFiniteHls(
+            profile,selected->fragmentedMp4,directory+"/seek-"+name+".mp4");
+        assert(plan.valid);
+        if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
+        const auto child=MediaProcessRunner().spawnLogged(plan.argv,directory,
+            directory+"/seek-"+name+".log",reader,MediaProcessEnvironment::WithoutFfmpegReport);
+        ::close(reader);assert(child>0);
+        int status=0;assert(::waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0);
+        assert(suffix->finiteVodSelectionComplete()&&!suffix->finiteVodComplete());
+        ::unsetenv("FFREPORT");
+        auto different=IptvLiveHttpInput::openFiniteVodAt(locator,*wrong.manifestFingerprint,5000000,320,180,180);
+        assert(different&&drain(different->takeReadFd())==0&&!different->finiteVodInfo());
+        assert(different->failureReason()=="iptv_hls_vod_seek_unavailable");
+        auto outside=IptvLiveHttpInput::openFiniteVodAt(locator,*first->manifestFingerprint,10000000,320,180,180);
+        assert(outside&&drain(outside->takeReadFd())==0&&!outside->finiteVodInfo());
+        assert(outside->failureReason()=="iptv_hls_vod_seek_unavailable");
+        std::cout<<"HLS "<<name<<" 5s request -> verified 4s segment and suffix worker: PASS\n";
+    }
+    // Ordinary playback without independence or exact duration evidence is
+    // unchanged, but random segment entry is not admitted.
+    for(const std::string name:{"no-independent","unknown"}){
+        const auto locator=base+"/seek-"+name+"/index.m3u8";
+        auto regular=IptvLiveHttpInput::openFiniteVod(locator,320,180,180);
+        assert(regular&&drain(regular->takeReadFd())>0);
+        const auto info=regular->finiteVodInfo();
+        assert(info&&info->manifestFingerprint&&(name=="unknown"?!info->declaredDurationMicroseconds:!info->independentSegments));
+        auto denied=IptvLiveHttpInput::openFiniteVodAt(locator,*info->manifestFingerprint,1000000,320,180,180);
+        assert(denied&&drain(denied->takeReadFd())==0&&!denied->finiteVodInfo());
+        assert(denied->failureReason()=="iptv_hls_vod_seek_unavailable");
+    }
+    if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
+}
+
 }
 
 int main(int argc,char** argv) {
     assert(argc==3);
     const std::string base=argv[1],directory=argv[2];
     sessionTests(base,directory);
+    boundaryTests(base,directory);
     for(const std::string name:{"ts-copy","ts-software","fmp4-copy","ts-aes"}){
         const bool mp4=name=="fmp4-copy",transcode=name=="ts-software",encrypted=name=="ts-aes";
         const auto locator=base+(mp4?"/fmp4/index.m3u8":encrypted?"/encrypted.m3u8":"/master.m3u8");

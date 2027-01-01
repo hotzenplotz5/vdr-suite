@@ -26,6 +26,10 @@ public:
     FfprobeRecordingPlan commandPlan() const;
     FfprobeRecordingPlan vodEbmlPlan() const;
     FfprobeRecordingPlan vodHlsPlan(bool fragmentedMp4) const;
+    FfprobeRecordingPlan vodHlsBoundaryPlan(bool fragmentedMp4) const;
+    // The first selected video packet must be a non-corrupt key packet
+    // with an exact representable PTS; no estimated format duration.
+    std::optional<std::uint64_t> parseVodHlsBoundary(const std::string& output) const;
     FfprobeRecordingResult parseVodHls(const std::string& output, bool fragmentedMp4) const;
     FfprobeRecordingResult parseVodEbml(const std::string& output, MediaContainer container) const;
     FfprobeRecordingPlan bitmapSidecarPlan(const std::string& path) const;

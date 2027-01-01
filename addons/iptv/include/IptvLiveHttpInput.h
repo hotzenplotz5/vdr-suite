@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <chrono>
 #include <cstdint>
@@ -14,10 +15,17 @@ namespace vdrsuite::iptv {
 // The URL is held by libcurl, never by FFmpeg or a public MediaSession.
 // Source-declared finite playlist metadata, not a measured presentation
 // duration or a promise of arbitrary seek. It contains no provider URLs.
+using IptvVodManifestFingerprint = std::array<unsigned char,32>;
+
 struct IptvFiniteVodInfo {
     std::uint64_t firstMediaSequence = 0;
     std::size_t segmentCount = 0;
     bool fragmentedMp4 = false;
+    bool independentSegments = false;
+    std::uint64_t selectedMediaSequence = 0;
+    std::uint64_t selectedStartMicroseconds = 0;
+    // Internal comparison only. Never publish this in the playback contract.
+    std::optional<IptvVodManifestFingerprint> manifestFingerprint;
     std::optional<std::uint64_t> declaredDurationMicroseconds;
 };
 
@@ -29,7 +37,14 @@ public:
     // media playlist, from its first segment. Never follows a live window.
     static std::unique_ptr<IptvLiveHttpInput> openFiniteVod(const std::string& locator,
         int maxWidth = 0, int maxHeight = 0, int preferredHeight = 0);
+    // A replacement acquisition may select an independent segment before
+    // the requested time, only from the same exact selected finite manifest.
+    static std::unique_ptr<IptvLiveHttpInput> openFiniteVodAt(const std::string& locator,
+        const IptvVodManifestFingerprint& expectedManifest,std::uint64_t targetMicroseconds,
+        int maxWidth = 0,int maxHeight = 0,int preferredHeight = 0);
     std::optional<IptvFiniteVodInfo> finiteVodInfo() const;
+    // Completion of the requested suffix is not completion from film start.
+    bool finiteVodSelectionComplete() const;
     bool finiteVodComplete() const;
     bool recentlyRead(std::chrono::steady_clock::duration interval) const;
     ~IptvLiveHttpInput();
@@ -43,8 +58,9 @@ public:
     std::string failureReason() const;
 
 private:
+    struct Seek { IptvVodManifestFingerprint manifest; std::uint64_t target; };
     static std::unique_ptr<IptvLiveHttpInput> openMode(const std::string& locator,
-        int maxWidth, int maxHeight, int preferredHeight, bool finiteVod);
+        int maxWidth, int maxHeight, int preferredHeight, bool finiteVod,std::optional<Seek> seek=std::nullopt);
     struct State;
     explicit IptvLiveHttpInput(std::unique_ptr<State> state);
     std::unique_ptr<State> state_;

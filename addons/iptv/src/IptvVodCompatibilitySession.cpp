@@ -4,9 +4,7 @@
 #include "MediaSessionWorkspace.h"
 #include "IptvLiveHttpInput.h"
 #include "FfmpegLiveStreamCommandBuilder.h"
-#include <sys/socket.h>
 #include <unistd.h>
-#include <thread>
 
 #include <mutex>
 #include <sys/wait.h>
@@ -104,30 +102,14 @@ std::shared_ptr<CompatibilitySource> prepareVodHls(const std::string& locator,
 {
     auto input=IptvLiveHttpInput::openFiniteVod(locator,client.maxVideoWidth,client.maxVideoHeight);
     if(!input)return {};
-    // Peek the same socket the worker will consume. Never refetch or skip
-    // initial segments. Bounded even when the producer fills the socket.
+    // Peek the same socket the worker will consume; ordinary playback
+    // keeps every initial segment. The shared probe is bounded.
     const int fd=input->takeReadFd();
     if(fd<0)return {};
     struct ReaderFd {int fd;~ReaderFd(){if(fd>=0)::close(fd);}} reader{fd};
-    constexpr std::size_t limit=256*1024;
-    std::string prefix(limit,'\0');
-    std::size_t count=0;
-    const auto deadline=MediaByteSource::Clock::now()+std::chrono::seconds(5);
-    auto changed=MediaByteSource::Clock::now();
-    while(MediaByteSource::Clock::now()<deadline){
-        if(!input->failureReason().empty())return {};
-        const auto n=::recv(fd,prefix.data(),prefix.size(),MSG_PEEK|MSG_DONTWAIT);
-        if(n<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)return {};
-        if(n>0&&static_cast<std::size_t>(n)!=count){
-            count=static_cast<std::size_t>(n);changed=MediaByteSource::Clock::now();
-        }
-        if(count==limit||input->finiteVodComplete()||
-            (count>=16384&&MediaByteSource::Clock::now()-changed>=std::chrono::milliseconds(150)))break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
+    const auto prefix=peekFiniteVodPrefix(*input,fd);
     const auto info=input->finiteVodInfo();
-    if(!info||!count||!input->failureReason().empty())return {};
-    prefix.resize(info->fragmentedMp4?count:count-count%188);
+    if(!info||prefix.empty())return {};
     const auto probe=probeVodHlsPrefix(prefix,info->fragmentedMp4);
     const auto profile=selectVodHlsProfile(probe,client,policy);
     if(!profile.available||profile.profileId!="progressive-fmp4"||!input->failureReason().empty())return {};

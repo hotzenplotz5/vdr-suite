@@ -11,6 +11,8 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <thread>
 
 namespace vdrsuite::iptv {
 static MediaProcessCaptureResult probePrefix(const std::string& bytes,const FfprobeRecordingPlan& plan)
@@ -43,6 +45,60 @@ FfprobeRecordingResult probeVodEbml(const IptvVodHttpSource& source)
     if(!capture.success||!source.available())return {};
     return FfprobeRecordingSource().parseVodEbml(capture.output,container);
 }
+std::string peekFiniteVodPrefix(const IptvLiveHttpInput& input,int fd)
+{
+    if(fd<0)return {};
+    constexpr std::size_t limit=256*1024;
+    std::string prefix(limit,'\0');
+    std::size_t count=0;
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    auto changed=std::chrono::steady_clock::now();
+    while(std::chrono::steady_clock::now()<deadline){
+        if(!input.failureReason().empty())return {};
+        const auto n=::recv(fd,prefix.data(),prefix.size(),MSG_PEEK|MSG_DONTWAIT);
+        if(n<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)return {};
+        if(n>0&&static_cast<std::size_t>(n)!=count){
+            count=static_cast<std::size_t>(n);changed=std::chrono::steady_clock::now();
+        }
+        if(count==limit||input.finiteVodSelectionComplete()||
+            (count>=16384&&std::chrono::steady_clock::now()-changed>=std::chrono::milliseconds(150)))break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    const auto info=input.finiteVodInfo();
+    if(!info||!count||!input.failureReason().empty())return {};
+    prefix.resize(info->fragmentedMp4?count:count-count%188);
+    return prefix;
+}
+
+std::optional<std::uint64_t> probeVodHlsBoundary(const std::string& bytes,bool fragmentedMp4)
+{
+    const auto capture=probePrefix(bytes,FfprobeRecordingSource().vodHlsBoundaryPlan(fragmentedMp4));
+    if(!capture.success)return {};
+    return FfprobeRecordingSource().parseVodHlsBoundary(capture.output);
+}
+
+std::optional<std::uint64_t> verifyVodHlsBoundary(const IptvFiniteVodInfo& reference,
+    const IptvFiniteVodInfo& selected,std::uint64_t referencePts,std::uint64_t selectedPts)
+{
+    if(!reference.independentSegments||!selected.independentSegments||
+        !reference.manifestFingerprint||reference.manifestFingerprint!=selected.manifestFingerprint||
+        reference.firstMediaSequence!=selected.firstMediaSequence||
+        reference.fragmentedMp4!=selected.fragmentedMp4||
+        reference.segmentCount!=selected.segmentCount||
+        !reference.declaredDurationMicroseconds||
+        reference.declaredDurationMicroseconds!=selected.declaredDurationMicroseconds||
+        reference.selectedMediaSequence!=reference.firstMediaSequence||reference.selectedStartMicroseconds!=0||
+        selected.selectedMediaSequence<reference.firstMediaSequence||
+        selected.selectedMediaSequence-reference.firstMediaSequence>=reference.segmentCount||
+        selected.selectedStartMicroseconds>=*reference.declaredDurationMicroseconds||
+        selectedPts<referencePts)return {};
+    const auto relative=selectedPts-referencePts;
+    const auto declared=selected.selectedStartMicroseconds;
+    const auto error=relative>declared?relative-declared:declared-relative;
+    if(error>1000)return {};
+    return relative;
+}
+
 FfprobeRecordingResult probeVodHlsPrefix(const std::string& bytes,bool fragmentedMp4)
 {
     const auto capture=probePrefix(bytes,FfprobeRecordingSource().vodHlsPlan(fragmentedMp4));

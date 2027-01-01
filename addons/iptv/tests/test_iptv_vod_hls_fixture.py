@@ -50,6 +50,16 @@ def main(binary):
                 assets[f"/{folder}/{path.name}"] = path.read_bytes()
         for name, payload in list(assets.items()):
             assets["/session-" + name.lstrip("/")] = payload
+        for name, payload in list(assets.items()):
+            if name.startswith(("/ts/", "/fmp4/")):
+                assets["/seek-" + name.lstrip("/")] = payload
+            if name.startswith("/ts/"):
+                bad = payload.replace(b"#EXTINF:2.000000,", b"#EXTINF:2.500000,", 1) if name.endswith(".m3u8") else payload
+                assets[name.replace("/ts/", "/seek-bad/")] = bad
+                ordinary = payload.replace(b"#EXT-X-INDEPENDENT-SEGMENTS\n", b"") if name.endswith(".m3u8") else payload
+                assets[name.replace("/ts/", "/seek-no-independent/")] = ordinary
+                unknown = payload.replace(b"#EXTINF:2.000000,", b"#EXTINF:2.0000001,", 1) if name.endswith(".m3u8") else payload
+                assets[name.replace("/ts/", "/seek-unknown/")] = unknown
         assets["/master.m3u8"] = (
             b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=640x360\n/incorrect-variant\n"
             b"#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180\nts/index.m3u8?private=manifest\n")
@@ -74,6 +84,15 @@ def main(binary):
             "-in", str(root / "ts/part11.ts"), "-out", str(encrypted))
         assets["/encrypted.ts"] = encrypted.read_bytes()
         assets["/encrypted.m3u8"] = prefix + b'#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n#EXTINF:2,\nencrypted.ts\n' + end
+        assets["/seek-aes/key.bin"] = key
+        aes_manifest = assets["/ts/index.m3u8"].replace(b"#EXTINF:", b'#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n#EXTINF:', 1)
+        assets["/seek-aes/index.m3u8"] = aes_manifest
+        for seq in range(11, 16):
+            encrypted_part = root / f"aes{seq}.ts"
+            run("/usr/bin/openssl", "enc", "-aes-128-cbc", "-K", key.hex(), "-iv", seq.to_bytes(16, "big").hex(),
+                "-in", str(root / "ts" / f"part{seq}.ts"), "-out", str(encrypted_part))
+            assets[f"/seek-aes/part{seq}.ts"] = encrypted_part.read_bytes()
+
         assets["/live-rolling.m3u8"] = prefix + b"".join(
             f"#EXTINF:2,\nliveparts/part{i}.ts\n".encode() for i in range(11, 16))
         for i in range(11, 16):
@@ -82,6 +101,7 @@ def main(binary):
         assets["/slow.ts"] = assets["/ts/part11.ts"] * 100
         assets["/direct"] = bytes([0x47]) * 256
         calls = collections.Counter()
+        seek_calls = collections.Counter()
         auth = "Basic " + base64.b64encode(b"fixture:synthetic-secret").decode()
         lock = threading.Lock()
 
@@ -94,6 +114,9 @@ def main(binary):
                 with lock:
                     calls[path] += 1
                     visit = calls[path]
+                    if path.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-bad/", "/seek-no-independent/", "/seek-aes/", "/seek-unknown/")):
+                        folder, filename = path.rsplit("/", 1)
+                        seek_calls[(folder, calls[folder + "/index.m3u8"], filename)] += 1
                 assert not self.headers.get("X-VDR-Suite-Media-Authorization")
                 if self.headers.get("Authorization") != auth:
                     self.send_error(401)
@@ -134,6 +157,14 @@ def main(binary):
         assert len(reference) == 150
         for name in ("ts-copy", "fmp4-copy", "session-ts", "session-fmp4"):
             assert hashes(root / f"{name}.mp4") == reference, f"{name} lost/altered frames"
+        for name, start, ext in (("ts", 11, "ts"), ("fmp4", 21, "m4s"), ("aes", 11, "ts")):
+            assert hashes(root / f"seek-{name}.mp4") == reference[60:]
+            folder = "/seek-" + name
+            assert all(seek_calls[(folder, 2, f"part{i}.{ext}")] == 0 for i in range(start, start+2))
+            assert all(seek_calls[(folder, 2, f"part{i}.{ext}")] == 1 for i in range(start+2, start+5))
+            assert not any(n > 0 and f == folder and phase in (3, 4) and filename != "index.m3u8"
+                           for (f, phase, filename), n in seek_calls.items())
+        print("Verified segment-start suffix: 270 exact decoded frame hashes; no preceding segment fetched in replacement")
         assert len(hashes(root / "ts-software.mp4")) == len(reference)
         assert hashes(root / "ts-aes.mp4") == reference[:30]
         print("HLS TS, fMP4 and AES-128 TS copy: 630 exact frame hashes (including session FIFO outputs); TS software: 150 frames PASS")
@@ -146,7 +177,12 @@ def main(binary):
             seconds = len(audio) / (48000 * 2)
             expected = 2 if name == "ts-aes" else 10
             assert expected-0.1 <= seconds <= expected+0.15, (name, seconds)
-        print("AAC decoded on all six HLS worker/session outputs: PASS")
+        for name in ("seek-ts", "seek-fmp4", "seek-aes"):
+            audio = run("/usr/bin/ffmpeg", "-v", "error", "-i", str(root / f"{name}.mp4"),
+                        "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+                        capture_output=True).stdout
+            assert 5.85 <= len(audio) / 96000 <= 6.15
+        print("AAC decoded on six full/short HLS outputs and three verified suffixes: PASS")
         assert calls["/master.m3u8"] == 2 and calls["/ts/index.m3u8"] == 2
         assert calls["/incorrect-variant"] == 0 and calls["/external.m3u8"] == 0
         assert calls["/rolling.m3u8"] == 2
