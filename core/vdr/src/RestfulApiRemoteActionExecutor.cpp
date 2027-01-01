@@ -11,10 +11,10 @@
 RestfulApiRemoteActionExecutor::RestfulApiRemoteActionExecutor(
     std::string backendId,
     std::string basePath,
-    IHttpClient& httpClient)
+    IHttpClient& httpClient, PipTransport pipTransport)
     : backendId_(std::move(backendId)),
       basePath_(std::move(basePath)),
-      httpClient_(httpClient)
+      httpClient_(httpClient), pipTransport_(std::move(pipTransport))
 {
 }
 
@@ -123,6 +123,27 @@ RemoteActionResult RestfulApiRemoteActionExecutor::execute(
             RemoteActionFailureKind::Validation,
             "Remote action executor backend mismatch",
             {"executor backend is " + backendId_});
+    }
+
+    if (isRemotePipAction(request.action))
+    {
+        const auto option = remotePipOption(request);
+        if (!option)
+            return RemoteActionResult::failed(request, RemoteActionFailureKind::Validation,
+                "Invalid PiP channel or action");
+        if (!pipTransport_)
+            return RemoteActionResult::failed(request, RemoteActionFailureKind::ExecutorUnavailable,
+                "PiP transport unavailable for this backend");
+        const auto reply = pipTransport_(*option);
+        if (!reply.received)
+            return RemoteActionResult::failed(request, RemoteActionFailureKind::Transport,
+                reply.message.empty() ? "PiP transport failed" : reply.message);
+        if (reply.code != 900 || reply.message.rfind("Picture in picture:", 0) != 0)
+            return RemoteActionResult::failed(request, RemoteActionFailureKind::BackendRejected,
+                reply.message.empty() ? "PiP not available" : reply.message, {}, reply.code);
+        auto result = RemoteActionResult::ok(request, reply.message);
+        result.backendStatusCode = reply.code;
+        return result;
     }
 
     std::string endpoint;

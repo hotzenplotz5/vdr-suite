@@ -56,5 +56,12 @@ int main()
 
     registry.addBackend(backend("no-executor", "read-write", true));
     assert(service.execute(action("no-executor")).failureKind == RemoteActionFailureKind::ExecutorUnavailable);
+    auto pip = action("read-only");
+    pip.action = RemoteActionType::PipOff;
+    assert(service.execute(pip).failureKind == RemoteActionFailureKind::Permission);
+    pip.backendId = "no-executor";
+    assert(service.execute(pip).failureKind == RemoteActionFailureKind::ExecutorUnavailable);
+    pip.backendId = "write";
+    assert(service.execute(pip).success);
     return 0;
 }

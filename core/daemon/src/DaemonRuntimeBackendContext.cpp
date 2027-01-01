@@ -156,9 +156,6 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
                     eventLimit);
             });
 
-        LiveRemoteApiRuntime::instance().registerRestfulApiBackend(
-            context->backendId,
-            *context->httpClient);
     }
 
     context->service = std::make_unique<VdrService>(
@@ -763,6 +760,18 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
             searchTimerPreviewEpgCache_.get());
     }
 
+    if (backendRegistryService_ && vdrSnapshotReadService_ && snapshotCacheService_) {
+        RestfulApiRemoteActionExecutor::PipTransport pip;
+        if (context->suiteBridgeTransport) {
+            pip = [transport = context->suiteBridgeTransport.get()](const std::string& option) {
+                const auto reply = transport->pictureInPicture(option);
+                return RestfulApiRemoteActionExecutor::PipReply{reply.transportSucceeded(),
+                    reply.replyCode, reply.transportSucceeded() ? reply.payload : reply.diagnostic};
+            };
+        }
+        LiveRemoteApiRuntime::instance().registerRestfulApiBackend(
+            context->backendId, *context->httpClient, std::move(pip));
+    }
     return context;
 }
 

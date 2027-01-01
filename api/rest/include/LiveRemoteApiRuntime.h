@@ -5,6 +5,7 @@
 #include "BackendAccessPolicy.h"
 #include "LiveOverlay.h"
 #include "RemoteActionService.h"
+#include "RestfulApiRemoteActionExecutor.h"
 
 #include <functional>
 #include <string>
@@ -29,7 +30,8 @@ public:
 
     void registerRestfulApiBackend(
         const std::string& backendId,
-        IHttpClient& httpClient);
+        IHttpClient& httpClient,
+        RestfulApiRemoteActionExecutor::PipTransport pipTransport = {});
 
     bool tryHandlePost(
         const std::string& requestTarget,

@@ -1473,3 +1473,33 @@ network ZapCache and native switching independently, and continue the remaining
 hardware acceptance. Reuse existing profiles, owners and test commands; the
 already verified native packages and Core runtime do not require reinstallation.
 No product change or runtime restriction in this documentation-only review.
+
+### PIP.2 — Native TV picture-in-picture remote control (01.01.2027)
+
+- Native VAAPIVideo 1.14.0 on yaVDR: the operator's SVDRP log showed
+  `h264 1280x720 hardware` on DVB device 2, first frame after 490 ms,
+  480x270 window and a clean close. Visual acceptance remains open.
+  SuiteOSD PIP.1 source: [320c15f](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/320c15f4d88a463dc9296c7b32606ef21d807787).
+- Existing Web remote dialog, separate from browser-local Picture-in-Picture:
+  native PiP status, on/off, next/previous, corner, swap, show (may end replay),
+  and selected native channel ID or number. Existing browser session/CSRF,
+  backend-scoped remote.control grant, RemoteAction owner and configured
+  backend's existing SVDRP transport; only typed VAAPIVideo PIP commands.
+  No generic command interface, new grant, tuner, player, daemon service,
+  persistence or periodic polling. Without a configured native transport or
+  plugin, only the PiP operation reports unavailable; independent remote
+  controls stay unchanged. Native status is authoritative at command response,
+  explicit status, opening and SSE reconnect/resync; no invented event for a
+  spontaneous tuner-driven PiP close. Show the last confirmed status, including
+  "none yet" before the first decoded frame.
+- Browser-local PiP already exists in the common player and remains independent.
+  Kodi/Plex/native remote competitor PiP behavior not verified; no second player
+  or speculative client capability. Native TV display and browser video remain
+  separate targets.
+- Acceptance: Web dialog -> exact selected backend remote API -> native SVDRP
+  command -> 900 state or reported failure (550/unavailable/timeout);
+  no free tuner, invalid channel, older plugin, disconnected/readonly backend,
+  close/reopen and backend switch. No automatic retry of mutations. Focused
+  production route, fake-SVDRP socket and Web DOM regression PASS locally.
+  Full daemon build/CI, real authenticated API and TV visual evidence separate.
+  PIP.3 (controls during native video/recordings from SuiteOSD) remains open.

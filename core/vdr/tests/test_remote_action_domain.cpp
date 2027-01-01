@@ -15,5 +15,17 @@ int main()
     assert(isRemoteActionRequestToken("remote-4711", 128));
     assert(!isRemoteActionRequestToken("", 128));
     assert(!isRemoteActionRequestToken("bad token", 128));
+    RemoteActionRequest pip;
+    pip.action = remoteActionTypeFromName("pipStatus");
+    assert(remotePipOption(pip) == "");
+    pip.action = remoteActionTypeFromName("pipCorner");
+    assert(remotePipOption(pip) == "corner");
+    pip.action = RemoteActionType::PipChannel;
+    pip.channelId = "C-1-2-3";
+    assert(remotePipOption(pip) == "C-1-2-3");
+    pip.channelId = "up";
+    assert(!remotePipOption(pip));
+    pip.channelId = "1\r\nPLUG";
+    assert(!remotePipOption(pip));
     return 0;
 }

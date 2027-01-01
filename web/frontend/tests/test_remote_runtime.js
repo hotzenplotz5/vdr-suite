@@ -66,7 +66,7 @@ assert(source.includes('function signInMessage()'));
 assert(source.includes('function refreshControl()'));
 assert(source.includes("if(!signedIn())return Promise.reject(Error(signInMessage()))"));
 assert(source.includes("if(!signedIn()){enabled(false);status(signInMessage(),'warning');release(x);return}"));
-assert(source.includes("if(signedIn()){subscribe();refresh()}else"));
+assert(source.includes("if(signedIn()){subscribe();refresh();pipRead()}else"));
 assert(source.includes("auth.subscribe(v=>{if(!d||!d.open)return;refreshControl()"));
 assert(!source.includes('lockControls(true)'));
 assert(!source.includes('button.disabled = locked'));
@@ -247,7 +247,7 @@ assert.deepStrictEqual(Array.from(context.VdrSuiteRemote.actions), [
   'four', 'five', 'six', 'seven', 'eight', 'nine', 'channelUp',
   'channelDown', 'volumeUp', 'volumeDown', 'mute', 'play', 'pause',
   'stop', 'record', 'fastForward', 'rewind', 'next', 'previous',
-  'switchChannel'
+  'switchChannel','pipStatus','pipOn','pipOff','pipNext','pipPrevious','pipCorner','pipSwap','pipShow','pipChannel'
 ]);
 assert.strictEqual(typeof context.VdrSuiteClientApi.fetchClientRemoteAction, 'function');
 assert.strictEqual(typeof context.VdrSuiteClientApi.fetchClientLiveOverlay, 'function');
@@ -276,7 +276,7 @@ assert.strictEqual(requests[0].url, '/api/vdr/live/overlay');
 
 console.log('remote frontend contract ok');
 async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
- const sockets=[], reads=[], timerReads=[], timerWrites=[]; let dialog, selected='default', token='a'.repeat(40);
+ const sockets=[], reads=[], timerReads=[], timerWrites=[], pipWrites=[]; let dialog, selected='default', token='a'.repeat(40);
  let binding='verified', operationState='accepted';
  function node(tag) {
   const listeners={};
@@ -287,7 +287,7 @@ async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
    addEventListener(k,fn){(listeners[k]||=[]).push(fn)},
    emit(k,event){(listeners[k]||=[]).forEach(fn=>fn(event))},
    querySelector(s){return this.querySelectorAll(s)[0]||null},
-   querySelectorAll(s){const out=[];for(const c of this.children){if(s==='[data-overlay]'&&c.dataset.overlay||s==='[data-status]'&&c.dataset.status||s==='[data-action]'&&c.dataset.action)out.push(c);out.push(...c.querySelectorAll(s))}return out},
+   querySelectorAll(s){const out=[];for(const c of this.children){if(s==='[data-overlay]'&&c.dataset.overlay||s==='[data-status]'&&c.dataset.status||s==='[data-action]'&&c.dataset.action||s==='[data-pip-status]'&&c.dataset.pipStatus||s==='[data-pip-channel]'&&c.dataset.pipChannel)out.push(c);out.push(...c.querySelectorAll(s))}return out},
    showModal(){this.open=true},close(){this.open=false;(listeners.close||[]).forEach(fn=>fn())}
   };
   if(tag==='dialog')dialog=x;
@@ -302,7 +302,7 @@ async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
  }
  const window={document,EventSource,console:log,setTimeout(){return 1},clearTimeout(){},fetch:async()=>({ok:true,status:200,text:async()=>JSON.stringify({csrfToken:token,expiresAt:'2099-01-01T00:00:00Z'})}),
   crypto:{getRandomValues(bytes){bytes.fill(5);return bytes}},confirm(){return true},
-  VdrSuiteClientApi:{requestJson(url,opts){assert.strictEqual(url,'/api/vdr/live/overlay');return new Promise((resolve,reject)=>reads.push({backend:opts.query.backend,resolve,reject}))},
+  VdrSuiteClientApi:{requestJson(url,opts){if(url==='/api/vdr/remote/actions'){const payload=JSON.parse(opts.body);pipWrites.push(payload);return Promise.resolve({success:true,message:'Picture in picture: '+(payload.action==='pipOff'?'off':'on')})}assert.strictEqual(url,'/api/vdr/live/overlay');return new Promise((resolve,reject)=>reads.push({backend:opts.query.backend,resolve,reject}))},
    fetchClientBackends(){return Promise.resolve({backends:[{backendId:selected,canRemoteControl:true}]})},
    fetchClientTimers(){return Promise.resolve({timers:[{id:'17',channelId:'Arte',recording:true}]})},
    fetchPublicNativeTimerDetail(input){timerReads.push(input);return Promise.resolve({status:200,etag:'"fixture-etag"',data:{bindingState:binding,directActions:true}})},
@@ -363,7 +363,21 @@ async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
  assert.equal(timerWrites[1].input.backendId,'secondary');assert.equal(timerWrites[1].input.timerId,'17');
  assert(message().includes('Aufnahme gestoppt und Timer gelöscht.'));
  assert.equal(reads.length,13);reads[12].resolve(payload('Arte'));await flush();
- assert.equal(timerReads.length,2);dialog.close();
+ assert.equal(timerReads.length,2);
+ const pipButton=a=>dialog.querySelectorAll('[data-action]').find(x=>x.dataset.action===a);
+ const clickPip=a=>dialog.children[0].emit('click',{target:{closest:()=>pipButton(a)}});
+ const pipInput=dialog.querySelector('[data-pip-channel]');
+ pipInput.value='C-1-2-3';
+ clickPip('pipChannel');await flush();
+ assert.strictEqual(pipWrites[pipWrites.length-1].action,'pipChannel');
+ assert.strictEqual(pipWrites[pipWrites.length-1].channelId,'C-1-2-3');
+ assert.strictEqual(pipWrites[pipWrites.length-1].backendId,'secondary');
+ assert(dialog.querySelector('[data-pip-status]').textContent.includes('Picture in picture: on'));
+ clickPip('pipOff');await flush();
+ assert.strictEqual(pipWrites[pipWrites.length-1].action,'pipOff');
+ assert(dialog.querySelector('[data-pip-status]').textContent.includes('Picture in picture: off'));
+ dialog.close();console.log('REMOTE_PIP_WEB_COMPOSITION=PASS');
+
 }
 
 exerciseRemoteOverlay(clientSource, source, assert, (code, window) => vm.runInNewContext(code, {window, document:window.document, console, Date, Promise, JSON, Object, Set, URLSearchParams, setTimeout, clearTimeout}),console).then(()=>console.log('remote overlay SSE lifecycle passed')).catch(error=>{console.error(error);process.exitCode=1});

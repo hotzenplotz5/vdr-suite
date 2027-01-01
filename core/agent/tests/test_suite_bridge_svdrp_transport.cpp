@@ -703,6 +703,24 @@ void testStockEpgsearchRuleAndCommands()
 
 int main()
 {
+    {
+        ScriptedSvdrpServer server("220 ready\r\n", "900 Picture in picture: off\r\n");
+        SuiteBridgeSvdrpTransport transport(configFor(server.port()));
+        const auto result=transport.pictureInPicture("");
+        assert(result.transportSucceeded() && result.replyCode==900);
+        assert(result.payload=="Picture in picture: off");
+        assert(server.request()=="PLUG vaapivideo PIP\r\n");
+    }
+    {
+        ScriptedSvdrpServer server("220 ready\r\n", "550 No free device\r\n");
+        SuiteBridgeSvdrpTransport transport(configFor(server.port()));
+        assert(!transport.pictureInPicture("1\r\nHITK 0").transportSucceeded());
+        const auto result=transport.pictureInPicture("C-1-2-3");
+        assert(result.transportSucceeded() && result.replyCode==550);
+        assert(server.request()=="PLUG vaapivideo PIP C-1-2-3\r\n");
+    }
+    std::cout << "REMOTE_PIP_SVDRP=PASS" << std::endl;
+
     testDiscoverCommandAndSingleLineReply();
     testLiveOpenModes();
     testSnapshotCommandAndLfNormalization();

@@ -43,7 +43,12 @@ const std::map<std::string, RemoteActionType>& actionNames()
         {"rewind", RemoteActionType::Rewind},
         {"next", RemoteActionType::Next},
         {"previous", RemoteActionType::Previous},
-        {"switchChannel", RemoteActionType::SwitchChannel}
+        {"switchChannel", RemoteActionType::SwitchChannel},
+        {"pipStatus", RemoteActionType::PipStatus}, {"pipOn", RemoteActionType::PipOn},
+        {"pipOff", RemoteActionType::PipOff}, {"pipNext", RemoteActionType::PipNext},
+        {"pipPrevious", RemoteActionType::PipPrevious}, {"pipCorner", RemoteActionType::PipCorner},
+        {"pipSwap", RemoteActionType::PipSwap}, {"pipShow", RemoteActionType::PipShow},
+        {"pipChannel", RemoteActionType::PipChannel}
     };
 
     return names;
@@ -148,4 +153,37 @@ bool isRemoteActionRequestToken(
     }
 
     return true;
+}
+
+bool isRemotePipAction(RemoteActionType type)
+{
+    return type >= RemoteActionType::PipStatus && type <= RemoteActionType::PipChannel;
+}
+
+bool isRemotePipChannelId(const std::string& value)
+{
+    if (!isRemoteActionRequestToken(value, 128)) return false;
+    if (value.find('-') != std::string::npos) return true;
+    for (const char c : value) if (c < '0' || c > '9') return false;
+    return true;
+}
+
+std::optional<std::string> remotePipOption(const RemoteActionRequest& request)
+{
+    if (request.action != RemoteActionType::PipChannel && !request.channelId.empty())
+        return std::nullopt;
+    switch (request.action) {
+        case RemoteActionType::PipStatus: return "";
+        case RemoteActionType::PipOn: return "on";
+        case RemoteActionType::PipOff: return "off";
+        case RemoteActionType::PipNext: return "up";
+        case RemoteActionType::PipPrevious: return "down";
+        case RemoteActionType::PipCorner: return "corner";
+        case RemoteActionType::PipSwap: return "swap";
+        case RemoteActionType::PipShow: return "show";
+        case RemoteActionType::PipChannel:
+            if (isRemotePipChannelId(request.channelId)) return request.channelId;
+            return std::nullopt;
+        default: return std::nullopt;
+    }
 }

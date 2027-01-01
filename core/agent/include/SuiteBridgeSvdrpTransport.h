@@ -228,6 +228,21 @@ public:
         return executeLiveLeaseRequest("STATUS", request);
     }
 
+    // Native VAAPIVideo command; only fixed options or a native channel token.
+    // No generic PLUG/SVDRP pass-through.
+    SuiteBridgeCommandReply pictureInPicture(const std::string& option)
+    {
+        static const std::string verbs[] = {"on","off","up","down","corner","swap","show"};
+        const bool verb = std::find(std::begin(verbs),std::end(verbs),option) != std::end(verbs);
+        const bool number = !option.empty() && std::all_of(option.begin(),option.end(),
+            [](char c){ return c >= '0' && c <= '9'; });
+        if (!option.empty() && !verb &&
+            (!safeNativeToken(option) || (!number && option.find('-') == std::string::npos)))
+            return {SuiteBridgeTransportStatus::Failed, 0, {}, "invalid PiP option"};
+        return executeRequest("PLUG vaapivideo PIP" +
+            (option.empty() ? std::string{} : " " + option) + "\r\n");
+    }
+
     // Standard epgsearch commands, independent of the SuiteBridge plugin.
     SuiteBridgeCommandReply readStockSearchTimer(const std::string& nativeId)
     {

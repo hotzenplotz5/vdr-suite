@@ -92,6 +92,37 @@ int main()
     assert(apiResponse.statusCode == 200);
     assert(httpClient.lastRequest().url == "/remote/ok");
     assert(published == 1);
+    std::vector<std::string> pipOptions;
+    int pipCode=900;
+    runtime.registerRestfulApiBackend("default", httpClient, [&](const std::string& option){
+        pipOptions.push_back(option);
+        return RestfulApiRemoteActionExecutor::PipReply{true,pipCode,
+            pipCode==900 ? "Picture in picture: off" : "No free device"};
+    });
+    const auto remote = [&](const std::string& action, const std::string& channel = "") {
+        assert(runtime.tryHandlePost("/api/vdr/remote/actions",
+            "{\"backendId\":\"default\",\"operationId\":\"pip-1\",\"action\":\""+action+
+            "\",\"channelId\":\""+channel+"\"}",apiResponse));
+        return apiResponse.statusCode;
+    };
+    assert(remote("pipStatus")==200 && pipOptions.back().empty());
+    assert(apiResponse.body.find("Picture in picture: off")!=std::string::npos);
+    assert(published==1); // status read must not publish a mutation/SSE loop
+    for (const auto& action : std::vector<std::pair<std::string,std::string>>{
+        {"pipOn","on"},{"pipOff","off"},{"pipNext","up"},{"pipPrevious","down"},
+        {"pipCorner","corner"},{"pipSwap","swap"},{"pipShow","show"}}) {
+        assert(remote(action.first)==200 && pipOptions.back()==action.second);
+    }
+    assert(remote("pipChannel","C-1-2-3")==200 && pipOptions.back()=="C-1-2-3");
+    const auto before=pipOptions.size();
+    assert(remote("pipChannel","swap")==400 && pipOptions.size()==before);
+    pipCode=550;
+    assert(remote("pipNext")==422 && apiResponse.body.find("No free device")!=std::string::npos);
+    runtime.registerRestfulApiBackend("default",httpClient);
+    assert(remote("pipStatus")==503);
+    assert(httpClient.lastRequest().url=="/remote/ok");
+    std::cout << "REMOTE_PIP_ROUTE=PASS" << std::endl;
+
 
     response.statusCode = 200;
     response.body = "{\"channel\":\"C-1\"}";

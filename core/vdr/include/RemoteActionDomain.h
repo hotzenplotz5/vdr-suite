@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,7 +42,8 @@ enum class RemoteActionType
     Rewind,
     Next,
     Previous,
-    SwitchChannel
+    SwitchChannel,
+    PipStatus, PipOn, PipOff, PipNext, PipPrevious, PipCorner, PipSwap, PipShow, PipChannel
 };
 
 enum class RemoteActionFailureKind
@@ -92,4 +94,7 @@ RemoteActionType remoteActionTypeFromName(const std::string& name);
 std::string remoteActionTypeName(RemoteActionType type);
 std::string remoteActionFailureKindName(RemoteActionFailureKind kind);
 bool isRemoteActionAllowlisted(RemoteActionType type);
+bool isRemotePipAction(RemoteActionType type);
+bool isRemotePipChannelId(const std::string& value);
+std::optional<std::string> remotePipOption(const RemoteActionRequest& request);
 bool isRemoteActionRequestToken(const std::string& value, std::size_t maximumLength);

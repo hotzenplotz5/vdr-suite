@@ -64,7 +64,13 @@ RemoteActionResult RemoteActionService::validate(
             {"unknown or disallowed action"});
     }
 
-    if (request.action == RemoteActionType::SwitchChannel)
+    if (isRemotePipAction(request.action))
+    {
+        if (!remotePipOption(request))
+            return RemoteActionResult::failed(request, RemoteActionFailureKind::Validation,
+                "Invalid PiP channel or action");
+    }
+    else if (request.action == RemoteActionType::SwitchChannel)
     {
         if (request.channelId.empty() || request.channelId.size() > 256)
         {

@@ -34,14 +34,14 @@ void LiveRemoteApiRuntime::configure(
 
 void LiveRemoteApiRuntime::registerRestfulApiBackend(
     const std::string& backendId,
-    IHttpClient& httpClient)
+    IHttpClient& httpClient, RestfulApiRemoteActionExecutor::PipTransport pipTransport)
 {
     remoteActionExecutorRegistry_.registerExecutor(
         backendId,
         std::make_shared<RestfulApiRemoteActionExecutor>(
             backendId,
             "",
-            httpClient));
+            httpClient, std::move(pipTransport)));
 
     liveChannelStateProviderRegistry_.registerProvider(
         backendId,
@@ -180,7 +180,7 @@ bool LiveRemoteApiRuntime::tryHandlePost(
         serializer,
         [this](const RemoteActionRequest& request)
         {
-            if (changePublisher_)
+            if (changePublisher_ && request.action != RemoteActionType::PipStatus)
             {
                 changePublisher_(request.backendId);
             }
