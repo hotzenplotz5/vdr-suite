@@ -1205,17 +1205,26 @@ async function runVod(){
   window.MediaSource=hlsMse;window.ReadableStream=hlsReadable;window.fetch=hlsFetch;
   const hlsRequests=[];
   const hlsResource={id:movieResource,title:'HLS fixture',resume:true};
-  let hlsCheckpoint=0;
+  let hlsCheckpoint=0,hlsRevision=0,hlsSeekEnabled=false;
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
     const body=JSON.parse(options.body);hlsRequests.push(body);
     if(body.operation==='stop')return {mediaSession:{id:body.sessionId,state:'ended'}};
+    if(body.operation==='progress'||body.operation==='progress-stop'){
+      assert.equal(body.expectedRevision,hlsRevision);
+      hlsCheckpoint=body.positionSeconds;
+      return {progress:{positionSeconds:hlsCheckpoint,completed:false,revision:++hlsRevision}};
+    }
     if(!body.presentationProfileId)throw Object.assign(new Error('direct unavailable'),
       {status:422,code:'iptv_vod_direct_mp4_unavailable'});
-    if(body.resume&&hlsCheckpoint>0)throw Object.assign(new Error('resume unavailable'),{status:422});
+    if(body.resume&&hlsCheckpoint>0&&!hlsSeekEnabled)throw Object.assign(new Error('resume unavailable'),{status:422});
     const result=sessionFor(body);
-    result.mediaSession.playbackContract.seek={supported:false};
-    result.mediaSession.playbackContract.playback.presentationBasePositionSeconds=0;
-    result.mediaSession.progress={positionSeconds:hlsCheckpoint,completed:false,revision:0};
+    result.mediaSession.playbackContract.seek={supported:hlsSeekEnabled,mode:'replacement-session-restart'};
+    const target=body.positionSeconds??(body.resume?hlsCheckpoint:0);
+    const playback=result.mediaSession.playbackContract.playback;
+    playback.presentationBasePositionSeconds=0;
+    playback.positionSeconds=body.positionSeconds??(target>0?target:null);
+    if(target>0&&hlsSeekEnabled)playback.presentationTimestampOffsetSeconds=-60;
+    result.mediaSession.progress={positionSeconds:hlsCheckpoint,completed:false,revision:hlsRevision};
     return result;
   }};
   emptyCompat=false;
@@ -1239,6 +1248,34 @@ async function runVod(){
   assert.equal(hlsRequests.at(-1).resume,undefined);
   await hlsResume.destroy();
   console.log('IPTV HLS direct rejection, canonical fallback, protected checkpoint and explicit restart: PASS');
+  hlsSeekEnabled=true;hlsCheckpoint=0;
+  const freshHls=realVod(hlsResource,'local');await freshHls.start();await flush();
+  assert(!freshHls.element.find(e=>e.className==='recordings2-playback-direct-seek').hidden);
+  await freshHls.destroy();
+  hlsCheckpoint=5;controlledRead=true;
+  const seekHls=realVod(hlsResource,'local');await seekHls.start();await flush();
+  const seekVideo=seekHls.element.find(e=>e.tagName==='video');
+  let hlsPlayed=0;seekVideo.play=()=>{++hlsPlayed;return Promise.resolve();};
+  await deliver(init,null);assert.equal(copyBuffer.timestampOffset,-60);
+  await deliver(frag,[4,4.9]);
+  seekVideo.currentTime=4;seekVideo.emit('loadedmetadata');seekVideo.emit('playing');
+  assert.equal(hlsPlayed,0);assert.equal(hlsCheckpoint,5);
+  await deliver(frag,[4,6]);assert.equal(seekVideo.currentTime,5);assert.equal(hlsPlayed,1);
+  seekVideo.emit('playing');seekVideo.currentTime=6;
+  const beforeHlsSeek=hlsRequests.length;
+  seekHls.element.find(e=>e.textContent==='+30 s').emit('click');await flush();
+  assert.deepEqual(hlsRequests.slice(beforeHlsSeek).map(r=>r.operation),['progress','stop',undefined]);
+  assert.equal(hlsRequests.at(-1).positionSeconds,36);assert.equal(hlsCheckpoint,6);
+  await deliver(init,null);await deliver(frag,[34,37]);
+  assert.equal(seekVideo.currentTime,36);
+  seekVideo.emit('loadedmetadata');seekVideo.emit('playing');seekVideo.currentTime=37;
+  const hlsSeekInput=seekHls.element.find(e=>e.tagName==='input'&&e.placeholder==='HH:MM:SS');
+  hlsSeekInput.value='00:00:08';
+  seekHls.element.find(e=>e.textContent==='Springen').emit('click');await flush();
+  assert.equal(hlsRequests.at(-1).positionSeconds,8);assert.equal(hlsCheckpoint,37);
+  await deliver(init,null);await deliver(frag,[7,9]);assert.equal(seekVideo.currentTime,8);
+  await seekHls.destroy();controlledRead=false;
+  console.log('IPTV HLS verified resume, preroll, relative and explicit replacement seek: PASS');
   delete window.MediaSource;delete window.ReadableStream;
   delete window.Blob;delete window.URL;delete window.fetch;delete window.addEventListener;delete window.removeEventListener;
   console.log('IPTV VOD mount, catalog/SSE, metadata, next episodes, progress/resume, completion and cancellation: PASS');

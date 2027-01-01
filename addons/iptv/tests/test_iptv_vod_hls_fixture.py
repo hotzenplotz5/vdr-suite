@@ -100,6 +100,9 @@ def main(binary):
         assets["/cancel.m3u8"] = prefix + b"#EXTINF:2,\nslow.ts\n" + end
         assets["/slow.ts"] = assets["/ts/part11.ts"] * 100
         assets["/direct"] = bytes([0x47]) * 256
+        for name, payload in list(assets.items()):
+            if name.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-aes/")):
+                assets[name.replace("/seek-", "/runtime-", 1)] = payload
         calls = collections.Counter()
         seek_calls = collections.Counter()
         auth = "Basic " + base64.b64encode(b"fixture:synthetic-secret").decode()
@@ -114,7 +117,7 @@ def main(binary):
                 with lock:
                     calls[path] += 1
                     visit = calls[path]
-                    if path.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-bad/", "/seek-no-independent/", "/seek-aes/", "/seek-unknown/")):
+                    if path.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-bad/", "/seek-no-independent/", "/seek-aes/", "/seek-unknown/", "/runtime-ts/", "/runtime-fmp4/", "/runtime-aes/")):
                         folder, filename = path.rsplit("/", 1)
                         seek_calls[(folder, calls[folder + "/index.m3u8"], filename)] += 1
                 assert not self.headers.get("X-VDR-Suite-Media-Authorization")
@@ -165,6 +168,27 @@ def main(binary):
             assert not any(n > 0 and f == folder and phase in (3, 4) and filename != "index.m3u8"
                            for (f, phase, filename), n in seek_calls.items())
         print("Verified segment-start suffix: 270 exact decoded frame hashes; no preceding segment fetched in replacement")
+        for name, start, ext in (("ts", 11, "ts"), ("fmp4", 21, "m4s"), ("aes", 11, "ts")):
+            path=root / f"runtime-{name}.mp4"
+            assert hashes(path)==reference[60:]
+            pts=run("/usr/bin/ffprobe","-v","error","-select_streams","v:0","-show_entries",
+                    "packet=pts_time","-of","csv=p=0",str(path),capture_output=True,text=True).stdout.splitlines()
+            timeline=[float(v.split(",")[0]) for v in pts if v]
+            assert len(timeline)==90 and abs(timeline[0]-64)<0.002 and abs(timeline[15]-65)<0.002, (name,timeline[:16])
+            reference_path=root / ("session-fmp4.mp4" if name=="fmp4" else "session-ts.mp4")
+            original=run("/usr/bin/ffprobe","-v","error","-select_streams","v:0","-show_entries",
+                         "packet=pts_time","-of","csv=p=0",str(reference_path),capture_output=True,text=True).stdout.splitlines()
+            original_pts=[float(v.split(",")[0]) for v in original if v]
+            assert max(abs((a-60)-b) for a,b in zip(timeline,original_pts[60:]))<0.035
+            audio=run("/usr/bin/ffmpeg","-v","error","-i",str(path),"-map","0:a:0","-ac","1","-ar","48000",
+                      "-f","s16le","-",capture_output=True).stdout
+            assert 5.85<=len(audio)/96000<=6.15
+
+            folder="/runtime-"+name
+            assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==0 for i in range(start,start+2))
+            assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==1 for i in range(start+2,start+5))
+        print("Actual replacement MediaSession: 270 identical frames, target at source 5s after MSE bias removal")
+
         assert len(hashes(root / "ts-software.mp4")) == len(reference)
         assert hashes(root / "ts-aes.mp4") == reference[:30]
         print("HLS TS, fMP4 and AES-128 TS copy: 630 exact frame hashes (including session FIFO outputs); TS software: 150 frames PASS")

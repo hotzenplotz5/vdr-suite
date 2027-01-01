@@ -1327,13 +1327,14 @@
         if(compatibility){
           const contract=session.playbackContract.playback, base=contract?.presentationBasePositionSeconds;
           const offset=contract?.presentationTimestampOffsetSeconds;
-          // A finite non-seekable HLS session may honor resume intent only
-          // when there is no unfinished checkpoint. Never silently rewind.
-          const freshNonSeekable=session.playbackContract.seek?.supported===false&&base===0&&
+          // A new HLS title may honor resume intent at zero even if a
+          // replacement seek is supported. Never silently rewind a checkpoint.
+          const freshAtStart=base===0&&offset===undefined&&
+            (contract.positionSeconds==null||contract.positionSeconds===0)&&
             validProgress(session.progress)&&(session.progress.completed||session.progress.positionSeconds===0);
-          if(resumeCompatibility&&!freshNonSeekable&&(!validProgress(session.progress)||session.progress.completed||
+          if(resumeCompatibility&&!freshAtStart&&(!validProgress(session.progress)||session.progress.completed||
             session.progress.positionSeconds<=0))throw new Error('invalid_vod_timeline');
-          const target=seekTarget??(resumeCompatibility&&!freshNonSeekable?session.progress.positionSeconds:0);
+          const target=seekTarget??(resumeCompatibility&&!freshAtStart?session.progress.positionSeconds:0);
           if(!Number.isSafeInteger(base)||base<0||base>2147483647||
             (seekTarget!==null&&contract.positionSeconds!==target))throw new Error('invalid_vod_timeline');
           if(offset!==undefined){

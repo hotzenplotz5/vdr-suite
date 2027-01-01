@@ -63,7 +63,7 @@ void sessionTests(const std::string& base,const std::string& directory){
         VodProgressState progress{};
         request->resumeCompatibility=true;progress.positionSeconds=12;
         assert(createVodHlsSession(sessions,"fixture-actor",*request,owner,progress).statusCode==422);
-        request->resumeCompatibility=false;request->seekCompatibility=true;
+        request->resumeCompatibility=false;request->seekCompatibility=true;request->positionSeconds=5;
         assert(createVodHlsSession(sessions,"fixture-actor",*request,owner,progress).statusCode==422);
         request->seekCompatibility=false;request->resumeCompatibility=true;progress.positionSeconds=0;
         const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
@@ -94,6 +94,40 @@ void sessionTests(const std::string& base,const std::string& directory){
         ::unsetenv("FFREPORT");
         std::cout<<"HLS "<<name<<" codec probe, MediaSession authorization, FIFO, completion and revoke: PASS\n";
     }
+    for(const std::string name:{"ts","fmp4","aes"}){
+        auto owner=prepareVodHls(base+"/runtime-"+name+"/index.m3u8",client,MediaTranscodePolicy{},directory,5);
+        assert(owner);
+        if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
+        VodProgressState progress{};
+        request->resumeCompatibility=true;request->seekCompatibility=false;
+        progress.positionSeconds=6;
+        assert(createVodHlsSession(sessions,"fixture-actor",*request,owner,progress).statusCode==422);
+        progress.positionSeconds=5;
+        if(name=="fmp4"){request->resumeCompatibility=false;request->seekCompatibility=true;request->positionSeconds=5;}
+        const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
+        assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
+        assert(response.body.find("\"presentationTimestampOffsetSeconds\":-60")!=std::string::npos);
+        assert(response.body.find("\"positionSeconds\":5")!=std::string::npos);
+        assert(response.body.find("replacement-session-restart")!=std::string::npos);
+        const auto from=response.body.find("\"id\":\"")+6;
+        const auto id=response.body.substr(from,response.body.find('"',from)-from);
+        HttpServerRequest get;get.method="GET";get.path="/api/v1/media/sessions/"+id+"/vod/stream.mp4";
+        assert(gateway.handleRequest(get).statusCode==401);
+        const auto cookie=response.headers.at("Set-Cookie");
+        get.headers["Cookie"]=cookie.substr(0,cookie.find(';'));
+        const auto stream=gateway.handleRequest(get);
+        assert(stream.statusCode==200&&!stream.streamBodyPath.empty());
+        std::ifstream input(stream.streamBodyPath,std::ios::binary);
+        std::ofstream output(directory+"/runtime-"+name+".mp4",std::ios::binary);
+        output<<input.rdbuf();output.close();
+        // A suffix must not assert full acquisition/completion.
+        assert(!sessions.presentationCompleted(id));
+        assert(sessions.stop("fixture-actor","default","iptv-vod",id)==MediaByteSessionRuntime::Stop::Stopped);
+        assert(gateway.handleRequest(get).statusCode==401);
+        ::unsetenv("FFREPORT");
+        std::cout<<"HLS "<<name<<" actual replacement MediaSession 5s with timestamp bias: PASS\n";
+    }
+    request->seekCompatibility=false;
     // Stop a live worker before its FIFO is opened by a viewer. The
     // canonical owner must release the socket, child, workspace and grant.
     auto cancelled=prepareVodHls(base+"/session-cancel.m3u8",client,MediaTranscodePolicy{},directory);

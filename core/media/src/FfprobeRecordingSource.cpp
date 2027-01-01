@@ -386,7 +386,10 @@ FfprobeRecordingResult FfprobeRecordingSource::parseVodHls(
     std::string line,inventory;
     while(std::getline(input,line)){
         const auto fields=parseCompactLine(line);
-        if(fieldValue(fields,"codec_type").empty())continue;
+        if(fieldValue(fields,"codec_type").empty()){
+            if(!fieldValue(fields,"start_time").empty())inventory+=line+"\n";
+            continue;
+        }
         if(fieldValue(fields,"index").empty())return {};
         const auto index=integerValue(fields,"index");
         if(index<0||index>1024)return {};

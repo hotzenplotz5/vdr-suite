@@ -6,7 +6,7 @@
 namespace vdrsuite::iptv {
 class CompatibilitySource;
 std::shared_ptr<CompatibilitySource> prepareVodHls(const std::string& locator,
-    const ClientMediaCapabilities& client,const MediaTranscodePolicy& policy,const std::string& workspaceRoot);
+    const ClientMediaCapabilities& client,const MediaTranscodePolicy& policy,const std::string& workspaceRoot,int targetSeconds=0);
 ApiResponse createVodHlsSession(MediaByteSessionRuntime& sessions,const std::string& actor,
     const VodSessionRequest& request,std::shared_ptr<CompatibilitySource> owner,
     const std::optional<VodProgressState>& progress);

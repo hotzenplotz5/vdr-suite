@@ -8137,7 +8137,15 @@ bool DaemonRuntime::initialize()
                 };
                 const auto policy=request->compatibility?
                     MediaTranscodeSettingsApiRuntime::instance().resolvePolicy(request->backend):MediaTranscodePolicy{};
-                const auto acquire=[locator=selected.privateUrl,compatibility=request->compatibility,policy]{
+                // Read the durable checkpoint on the owning thread before
+                // deferred acquisition. Never resolve a DB-backed checkpoint
+                // on the provider worker; recheck it before issuing HLS.
+                const auto initialProgress=request->resumeCompatibility?
+                    ContinueWatchingApiRuntime::instance().vodProgress(actor.actor.actorId,request->backend,
+                        vodHistoryKey(*request->identity)):std::optional<VodProgressState>{};
+                const int hlsTarget=request->seekCompatibility?request->positionSeconds:
+                    initialProgress&&!initialProgress->completed?initialProgress->positionSeconds:0;
+                const auto acquire=[locator=selected.privateUrl,compatibility=request->compatibility,policy,hlsTarget]{
                     AcquiredVod acquired;
                     acquired.source=IptvVodHttpSource::open(locator,MediaByteSource::Clock::now()+
                         std::chrono::seconds(MediaByteSessionRuntime::LifetimeSeconds));
@@ -8151,7 +8159,7 @@ bool DaemonRuntime::initialize()
                         client.audioCodecs={MediaCodec::Aac};
                         client.maxVideoWidth=1920;client.maxVideoHeight=1080;client.maxAudioChannels=2;
                         if(!acquired.source){
-                            acquired.hls=prepareVodHls(locator,client,policy,MediaSessionWorkspace::DefaultRoot);
+                            acquired.hls=prepareVodHls(locator,client,policy,MediaSessionWorkspace::DefaultRoot,hlsTarget);
                             return acquired;
                         }
                         const auto probe=probeVodEbml(*acquired.source);
@@ -8160,7 +8168,7 @@ bool DaemonRuntime::initialize()
                     }
                     return acquired;
                 };
-                const auto complete=[this,resolve,selected,request=*request,actorId=actor.actor.actorId,stillAuthorized]
+                const auto complete=[this,resolve,selected,request=*request,actorId=actor.actor.actorId,stillAuthorized,initialProgress]
                     (AcquiredVod acquired)->ApiResponse {
                     if(stillAuthorized&&!stillAuthorized())return browse_detail::error(403,"backend_scope_denied");
                     const auto latest=resolve();
@@ -8169,8 +8177,16 @@ bool DaemonRuntime::initialize()
                     if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
                     const auto progress=ContinueWatchingApiRuntime::instance().vodProgress(actorId,request.backend,
                         vodHistoryKey(*request.identity));
-                    if(request.compatibility&&acquired.hls)
+                    if(request.compatibility&&acquired.hls){
+                        if(request.resumeCompatibility&&initialProgress&&
+                            (!progress||initialProgress->revision!=progress->revision||
+                             initialProgress->completed!=progress->completed||
+                             initialProgress->positionSeconds!=progress->positionSeconds))
+                            return browse_detail::error(409,"vod_progress_conflict");
+                        if(request.resumeCompatibility&&!initialProgress&&progress)
+                            return browse_detail::error(409,"vod_progress_conflict");
                         return createVodHlsSession(*mediaByteSessionRuntime_,actorId,request,std::move(acquired.hls),progress);
+                    }
                     if(request.compatibility)
                         return createVodCompatibilitySession(*mediaByteSessionRuntime_,actorId,request,
                             std::move(acquired.source),acquired.profile,progress,
