@@ -748,10 +748,11 @@ async function runVod(){
   };
   const mutations=[],progressReads=[],saved=new Map();let delayedCreate=null,currentResource=null;
   const stateFor=resource=>saved.get(resource)||{positionSeconds:0,completed:false,revision:0};
+  let vodContentType='video/mp4';
   const sessionFor=body=>{
     currentResource=body.resourceId;
     return {mediaSession:{id:'ms_fixture',backendId:body.backendId,resourceKind:body.resourceKind,
-      resourceId:body.resourceId,presentationProfileId:'vod-progressive-direct',
+      resourceId:body.resourceId,presentationProfileId:'vod-progressive-direct',contentType:vodContentType,
       playbackContract:{contractVersion:1,resourceMode:'vod'},progress:stateFor(body.resourceId),
       mediaPath:'/api/v1/media/sessions/ms_fixture/vod/video'}};
   };
@@ -851,6 +852,7 @@ async function runVod(){
   assert.equal(mutations[1].operation,'stop');assert.equal(mutations[1].resourceKind,'iptv-vod');
   const movieResource='iptv-vod:'+id+':'+vodGeneration+':movie:'+movie.id;
   const currentVideo=()=>parent.find(e=>e.tagName==='video'&&e.src);
+  vodContentType='video/webm';
   await press('Abspielen');
   let movieVideo=currentVideo();movieVideo.duration=200;movieVideo.currentTime=0;
   movieVideo.emit('loadedmetadata');movieVideo.emit('playing');
@@ -865,6 +867,7 @@ async function runVod(){
   movieVideo.currentTime=65;await press('Wiedergabe stoppen');
   assert.equal(mutations.at(-1).operation,'progress-stop');assert.equal(stateFor(movieResource).positionSeconds,65);
   assert(parent.find(e=>e.textContent==='Fortsetzen: '+movie.title+' · 01:05'));
+  vodContentType='video/x-matroska';
   await press('Fortsetzen');
   movieVideo=currentVideo();movieVideo.duration=200;movieVideo.currentTime=0;movieVideo.emit('loadedmetadata');
   assert.equal(movieVideo.currentTime,65,'resume seeks on native metadata readiness');
@@ -898,6 +901,13 @@ async function runVod(){
   assert.equal(keepaliveRequests.at(-1).keepalive,true);
   assert.equal(keepaliveRequests.at(-1).body.operation,'progress-stop');
   assert.equal(stateFor(movieResource).positionSeconds,105);
+  await press('Wiedergabe stoppen');
+  await press('Fortsetzen');
+  movieVideo=currentVideo();assert(movieVideo);
+  movieVideo.emit('error');await flush();
+  assert.equal(mutations.at(-1).operation,'stop');
+  assert(parent.find(e=>e.textContent.includes('Format oder Codec')));
+  assert(!currentVideo(),'unsupported native decoder releases the same session');
   await press('Wiedergabe stoppen');
   await press('Details schließen');assert(revoked.includes('blob:fixture-1'));
   const search=parent.find(e=>e.tagName==='input'&&e.placeholder==='Titel suchen');

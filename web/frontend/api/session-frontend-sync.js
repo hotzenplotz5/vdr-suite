@@ -1095,7 +1095,7 @@
     });
     video.addEventListener('error', () => {
       if (!destroyed) {
-        status.textContent = 'Die VOD-Datei konnte nicht abgespielt werden.';
+        status.textContent = 'Die VOD-Datei konnte nicht abgespielt werden. Format oder Codec wird möglicherweise vom Browser nicht unterstützt.';
         void destroy();
       }
     });
@@ -1127,7 +1127,7 @@
         status.textContent = 'Zum Abspielen Play drücken.';
         Promise.resolve().then(() => !destroyed && video.play()).catch(() => null);
       }).catch(() => {
-        if (!destroyed) status.textContent = 'VOD nicht verfügbar (direktes MP4 mit Bereichsabruf erforderlich).';
+        if (!destroyed) status.textContent = 'VOD nicht verfügbar. Direktwiedergabe benötigt MP4, WebM oder Matroska mit Bereichsabruf.';
         if(!destroyed)publish('failed','failed',null);
         return stop();
       });

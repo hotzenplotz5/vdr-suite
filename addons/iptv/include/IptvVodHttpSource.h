@@ -3,7 +3,7 @@
 #include "../../../core/media/include/MediaFileSourceRegistry.h"
 
 namespace vdrsuite::iptv {
-// Finite HTTP MP4 adapter for the existing MediaSession byte gateway.
+// Finite HTTP video adapter for the existing MediaSession byte gateway.
 // Construct only from the authorized private VOD locator, never request URLs.
 // No media URL, cookie, origin header or provider credential is public.
 class IptvVodHttpSource final : public MediaByteSource {
@@ -16,13 +16,13 @@ public:
     bool recentlyRead(Clock::duration interval) const override;
     Reader openReader(std::uint64_t offset,std::uint64_t count) const override;
 private:
-    IptvVodHttpSource(std::string locator,std::uint64_t size,std::string validator,Clock::time_point deadline)
-        :locator_(std::move(locator)),size_(size),validator_(std::move(validator)),deadline_(deadline){}
+    IptvVodHttpSource(std::string locator,std::uint64_t size,std::string validator,std::string type,Clock::time_point deadline)
+        :locator_(std::move(locator)),size_(size),validator_(std::move(validator)),deadline_(deadline),type_(std::move(type)){}
     const std::string locator_;
     const std::uint64_t size_;
     const std::string validator_;
     const Clock::time_point deadline_;
-    const std::string type_="video/mp4";
+    const std::string type_;
     std::atomic<bool> revoked_{false};
     mutable std::atomic<Clock::duration::rep> lastRead_{0};
 };

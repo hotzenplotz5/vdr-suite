@@ -34,6 +34,42 @@ std::optional<Range> contentRange(std::string_view value) {
     return range;
 }
 
+// EBML IDs retain the length marker; element sizes remove it. Parse the
+// bounded header rather than trusting a URL extension, origin MIME or a
+// substring that could occur inside another EBML element.
+bool ebmlVint(std::string_view& data,std::uint64_t& value,bool size) {
+    if(data.empty())return false;
+    const auto first=static_cast<unsigned char>(data.front());
+    unsigned width=1,marker=0x80;
+    while(marker&&!(first&marker)){marker>>=1;++width;}
+    if(!marker||width>(size?8U:4U)||width>data.size())return false;
+    value=size?first&(marker-1):first;
+    for(unsigned i=1;i<width;++i)value=(value<<8)|static_cast<unsigned char>(data[i]);
+    if(size&&value==((std::uint64_t{1}<<(7*width))-1))return false;
+    data.remove_prefix(width);
+    return true;
+}
+std::string videoType(std::string_view prefix) {
+    if(prefix.size()>=12&&prefix.substr(4,4)=="ftyp")return "video/mp4";
+    std::uint64_t id=0,length=0;
+    if(!ebmlVint(prefix,id,false)||id!=0x1a45dfa3||
+        !ebmlVint(prefix,length,true)||length>prefix.size())return {};
+    auto header=prefix.substr(0,static_cast<std::size_t>(length));
+    std::string type;
+    while(!header.empty()){
+        if(!ebmlVint(header,id,false)||!ebmlVint(header,length,true)||length>header.size())return {};
+        const auto value=header.substr(0,static_cast<std::size_t>(length));
+        if(id==0x4282){ // EBML DocType
+            if(!type.empty())return {};
+            if(value=="webm")type="video/webm";
+            else if(value=="matroska")type="video/x-matroska";
+            else return {};
+        }
+        header.remove_prefix(static_cast<std::size_t>(length));
+    }
+    return type;
+}
+
 // One curl transfer per browser range. The existing HTTP response reader
 // pulls bounded chunks; pause/resume supplies backpressure without a new
 // thread, file cache, per-chunk origin request or polling service.
@@ -176,17 +212,20 @@ private:
 }
 
 std::shared_ptr<IptvVodHttpSource> IptvVodHttpSource::open(const std::string& locator,Clock::time_point deadline) {
-    // A tiny range proves a finite, byte-seekable origin and MP4 signature.
+    // One bounded range proves a finite, byte-seekable origin and identifies
+    // MP4 or the EBML DocType (WebM/Matroska). No codec claim is made.
     // Unknown/non-range formats remain for the existing adaptation pipeline.
-    RangeTransfer probe(locator,0,31,0,{},[deadline]{return Clock::now()<deadline;});
+    RangeTransfer probe(locator,0,511,0,{},[deadline]{return Clock::now()<deadline;});
     std::string prefix;
     for(;;) {
         auto bytes=probe.read();
         if(bytes.empty())break;
         prefix+=bytes;
     }
-    if(!probe.complete()||prefix.size()<12||prefix.substr(4,4)!="ftyp"||!probe.total())return {};
-    return std::shared_ptr<IptvVodHttpSource>(new IptvVodHttpSource(locator,probe.total(),probe.validator(),deadline));
+    if(!probe.complete()||!probe.total())return {};
+    auto type=videoType(prefix);
+    if(type.empty())return {};
+    return std::shared_ptr<IptvVodHttpSource>(new IptvVodHttpSource(locator,probe.total(),probe.validator(),std::move(type),deadline));
 }
 bool IptvVodHttpSource::recentlyRead(Clock::duration interval) const {
     const auto last=lastRead_.load();

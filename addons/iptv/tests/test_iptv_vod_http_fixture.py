@@ -9,6 +9,22 @@ PREFIX = b'\x00\x00\x00\x18ftypisom'
 DATA = PREFIX + bytes(i % 251 for i in range(len(PREFIX), LENGTH))
 REQUESTS = []
 
+def ebml(doctype):
+    # EBML header with version and a DocType child, not an extension/MIME hint.
+    children = b'\x42\x86\x81\x01\x42\x82' + bytes([0x80 | len(doctype)]) + doctype
+    return b'\x1a\x45\xdf\xa3' + bytes([0x80 | len(children)]) + children
+
+PREFIXES = {
+    '/webm': ebml(b'webm'),
+    '/mkv': ebml(b'matroska'),
+    '/unknown-ebml': ebml(b'unknown'),
+    '/truncated-ebml': b'\x1a\x45\xdf\xa3\x42\x00' + ebml(b'webm'),
+    '/unknown-size-ebml': b'\x1a\x45\xdf\xa3\xff' + ebml(b'webm'),
+    '/fake-doctype': b'\x1a\x45\xdf\xa3\x88\x42\x86\x85\x01webm',
+    '/duplicate-doctype': b'\x1a\x45\xdf\xa3\x8e' + b'\x42\x82\x84webm' * 2,
+}
+
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -31,7 +47,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('ETag', '"new"' if self.path == '/changed' and first else '"fixture"')
         self.end_headers()
         try:
-            self.wfile.write(b'x'*(last-first+1) if self.path == '/wrong-format' else DATA[first:last+1])
+            prefix = PREFIXES.get(self.path)
+            data = DATA if prefix is None else prefix + DATA[len(prefix):]
+            self.wfile.write(b'x'*(last-first+1) if self.path == '/wrong-format' else data[first:last+1])
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -43,9 +61,12 @@ if __name__ == '__main__':
         try:
             subprocess.run([sys.argv[1], f'http://127.0.0.1:{server.server_port}'], check=True, timeout=30)
             movie = [field for path, field in REQUESTS if path == '/movie?token=private']
-            assert movie == ['bytes=0-31', 'bytes=17-2000000',
+            assert movie == ['bytes=0-511', 'bytes=17-2000000',
                              f'bytes={LENGTH-57}-{LENGTH-1}',
                              f'bytes=0-{LENGTH-1}', f'bytes=0-{LENGTH-1}'], movie
+            for path in ('/webm', '/mkv'):
+                assert [field for p, field in REQUESTS if p == path] == [
+                    'bytes=0-511', 'bytes=0-31', f'bytes={LENGTH-57}-{LENGTH-1}']
         finally:
             server.shutdown()
             thread.join()

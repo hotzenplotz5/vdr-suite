@@ -50,6 +50,8 @@ int main(int argc,char** argv) {
     assert(!IptvVodHttpSource::open("file:///tmp/fixture",deadline));
     auto changed=IptvVodHttpSource::open(base+"/changed",deadline);
     assert(changed);
+    for(const auto* malformed:{"/unknown-ebml","/truncated-ebml","/unknown-size-ebml","/fake-doctype","/duplicate-doctype"})
+        assert(!IptvVodHttpSource::open(base+malformed,deadline));
     auto changedReader=changed->openReader(32,100);
     assert(changedReader&&changedReader().empty());
     assert(!source->openReader(Length,1)&&!source->openReader(0,Length+1));
@@ -182,5 +184,34 @@ int main(int argc,char** argv) {
     assert(conflictResponse.statusCode==409&&conflictResponse.headers.count("Set-Cookie"));
     assert(!sessions.activeResource("actor-fixture","default","iptv-vod",conflictStop.sessionId));
     assert(history.readVod("actor-fixture","default",key)->positionSeconds==12);
+    // Same issuer/gateway/cookie and range semantics for the two newly
+    // supported containers; the returned MIME comes from the EBML header.
+    for(const auto& [path,type]:std::vector<std::pair<std::string,std::string>>{
+        {"/webm","video/webm"},{"/mkv","video/x-matroska"}}){
+        auto alternate=IptvVodHttpSource::open(base+path,deadline);
+        assert(alternate&&alternate->size()==Length&&alternate->contentType()==type);
+        auto created=createVodSession(sessions,"actor-fixture",*request,alternate);
+        assert(created.statusCode==201&&created.body.find("\"contentType\":\""+type+"\"")!=std::string::npos);
+        const auto start=created.body.find("\"id\":\"")+6;
+        auto release=*stop;
+        release.sessionId=created.body.substr(start,created.body.find('"',start)-start);
+        HttpServerRequest read;
+        read.method="GET";read.path="/api/v1/media/sessions/"+release.sessionId+"/vod/video";
+        assert(gateway.handleRequest(read).statusCode==401);
+        const auto credential=created.headers.at("Set-Cookie");
+        read.headers["Cookie"]=credential.substr(0,credential.find(';'));
+        read.headers["Range"]="bytes=0-31";
+        auto prefix=gateway.handleRequest(read);
+        assert(prefix.statusCode==206&&prefix.headers.at("Content-Type")==type);
+        const auto payload=drain(prefix);
+        assert(payload.size()==32&&payload.substr(0,4)=="\x1a\x45\xdf\xa3");
+        assert(payload.find(path=="/webm"?"webm":"matroska")!=std::string::npos);
+        read.headers["Range"]="bytes=-57";
+        auto tail=gateway.handleRequest(read);
+        assert(tail.statusCode==206&&tail.headers.at("Content-Type")==type);
+        assert(drain(tail)==bytes(Length-57,57));
+        assert(stopVodSession(sessions,"actor-fixture",release).statusCode==200);
+        assert(!alternate->available()&&gateway.handleRequest(read).statusCode==401);
+    }
     std::cout<<"IPTV finite VOD HTTP and MediaGateway: PASS\n";
 }

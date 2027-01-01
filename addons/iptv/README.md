@@ -191,3 +191,18 @@ The scheduler retains the last explicitly approved backend while the change
 is pending. For epgd the owner must still supply the target paths; switching
 requires the existing explicit CLI publication approval and, when leaving epgd,
 withdrawal. Server default restores the original CLI routing.
+
+
+### Finite VOD direct playback (IPTV.8g)
+
+Film and episode playback reuses the authorized IPTV MediaSession and existing
+browser playback owner. Range-capable HTTP(S) MP4, WebM and Matroska files are
+recognized from the bounded media prefix, not their URL or provider MIME.
+The same protected `/api/v1/media/sessions/{id}/vod/video` route returns the
+detected content type. Progress, resume, stop and existing authorization are
+unchanged; provider URLs remain private. Container recognition does not
+guarantee browser codec support or a usable seek timeline. Browser-incompatible
+codecs, finite HLS, and origins without byte ranges require separate adaptation
+work; no automatic fallback or new importer is introduced here. Focused
+transport and mount tests pass; real provider/browser/device acceptance remains
+open. See [IPTV.8g](ROADMAP.md#iptv8g--direct-webmmatroska-vod-compatibility-01012027).
