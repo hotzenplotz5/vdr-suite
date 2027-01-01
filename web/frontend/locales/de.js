@@ -15,6 +15,7 @@
   "module.epg": "EPG Zeitleiste",
   "module.overview": "Home",
   "module.recordings": "Aufnahmen",
+  "module.onlineVideothek": "Online-Videothek",
   "module.imageGallery": "Bilder",
   "module.music": "Musik",
   "module.searchTimers": "Suchtimer",

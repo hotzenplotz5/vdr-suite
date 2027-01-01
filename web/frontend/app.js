@@ -161,6 +161,7 @@ if(typeof window.addEventListener==='function') window.addEventListener('vdr-sui
   if(event.detail&&event.detail.backendId===selectedBackendId) refreshMusicVisibility(selectedBackendId);
 });
 const iptvTab=document.querySelector('.module-tab[data-module="iptv"]');
+const onlineVodTab=document.querySelector('.module-tab[data-module="online-videothek"]');
 let iptvMount=null,iptvSettings=null,iptvEpoch=0,iptvClient=null,iptvBackend='';
 let iptvNeedsSetup = false;
 let iptvSetupBackend = '';
@@ -218,7 +219,7 @@ function disposeIptv() {if(iptvMount)iptvMount.dispose();iptvMount=null;}
 function disposeIptvSettings(){if(iptvSettings)iptvSettings.dispose();iptvSettings=null;}
 function resetIptvVisibility(){
   ++iptvEpoch;disposeIptv();disposeIptvSettings();iptvClient=null;iptvBackend='';
-  if(iptvTab){iptvTab.hidden=true;iptvTab.disabled=true;}
+  for(const tab of [iptvTab,onlineVodTab])if(tab){tab.hidden=true;tab.disabled=true;}
   iptvSetupBackend='';renderIptvHome();
 }
 function refreshIptvVisibility(backendId){
@@ -229,22 +230,23 @@ function refreshIptvVisibility(backendId){
   api.getIptvLibrary({backendId,cache:'no-store'}).then(async data=>{
     if(!current()||data.backendId!==backendId)return;
     if(data.enabled!==true){
-      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;renderIptvHome();
-      if(selectedModule==='iptv')selectModule('overview');return;
+      disposeIptv();iptvClient=null;iptvBackend='';for(const tab of [iptvTab,onlineVodTab])if(tab){tab.hidden=true;tab.disabled=true;}renderIptvHome();
+      if(selectedModule==='iptv'||selectedModule==='online-videothek')selectModule('overview');return;
     }
     if(!window.VdrSuiteIptv)await window.VdrSuiteDeferredFrontendRuntimes.loadIptv();
     if(!current()||!window.VdrSuiteIptv)return;
     const recordingsTab = document.querySelector('#module-nav .module-tab[data-module="recordings2"]');
     if (recordingsTab && iptvTab.parentNode === recordingsTab.parentNode && iptvTab.nextElementSibling !== recordingsTab)
       recordingsTab.parentNode.insertBefore(iptvTab, recordingsTab);
-    iptvClient=api;iptvBackend=backendId;iptvTab.hidden=false;iptvTab.disabled=false;
+    iptvClient=api;iptvBackend=backendId;
+    for(const tab of [iptvTab,onlineVodTab])if(tab){tab.hidden=false;tab.disabled=false;}
     iptvNeedsSetup=Array.isArray(data.sources)&&data.sources.length===0;
     renderIptvHome();
-    if(selectedModule==='iptv')renderSelectedModule(currentSnapshot);
+    if(selectedModule==='iptv'||selectedModule==='online-videothek')renderSelectedModule(currentSnapshot);
   }).catch(error=>{
     if(current()&&[401,403,404].includes(error.status)){
-      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;renderIptvHome();
-      if(selectedModule==='iptv')selectModule('overview');
+      disposeIptv();iptvClient=null;iptvBackend='';for(const tab of [iptvTab,onlineVodTab])if(tab){tab.hidden=true;tab.disabled=true;}renderIptvHome();
+      if(selectedModule==='iptv'||selectedModule==='online-videothek')selectModule('overview');
     }
   });
 }
@@ -673,6 +675,7 @@ const moduleLabels = {
   'media-import': 'Media Tools',
   'image-gallery': frontendTranslate('module.imageGallery', 'Bilder'),
   iptv: 'IPTV',
+  'online-videothek': frontendTranslate('module.onlineVideothek', 'Online-Videothek'),
   music: frontendTranslate('module.music', 'Musik')
 };
 
@@ -5383,10 +5386,11 @@ async function iptvProgrammeDetail(event,channel,backend,valid) {
 }
 
 function renderSelectedModule(data) {
-  if(selectedModule==='iptv'){
+  if(selectedModule==='iptv'||selectedModule==='online-videothek'){
     if(!iptvMount&&iptvBackend===selectedBackendId&&window.VdrSuiteIptv&&iptvClient)
       iptvMount=window.VdrSuiteIptv.mount(detailDataElement,{api:iptvClient,backendId:iptvBackend,
-        initialFavorite:iptvTab.initialFavorite,
+        section:selectedModule==='online-videothek'?'vod':'live',
+        initialFavorite:selectedModule==='iptv'?iptvTab.initialFavorite:null,
         programmeDetail:iptvProgrammeDetail,
         mutationHeaders:()=>{const session=window.VdrSuiteBrowserSession;
           return session&&typeof session.csrfHeaders==='function'?session.csrfHeaders():{};},
@@ -5556,6 +5560,7 @@ function selectModule(moduleName) {
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
   if(moduleName==='music'&&(!musicTab||musicTab.hidden||musicTab.disabled)) return;
   if(moduleName==='iptv'&&(!iptvTab||iptvTab.hidden||iptvTab.disabled))return;
+  if(moduleName==='online-videothek'&&(!onlineVodTab||onlineVodTab.hidden||onlineVodTab.disabled))return;
   if(moduleName==='weather'&&(!weatherOwner||!weatherEnabled))return;
   const previousModule = selectedModule;
   // Home's capture-phase navigation and programmatic returns do not reach
@@ -5566,7 +5571,7 @@ function selectModule(moduleName) {
     if (recordings && typeof recordings.deactivate === 'function')
       recordings.deactivate();
   }
-  if (previousModule === 'iptv' && moduleName !== 'iptv') disposeIptv();
+  if ((previousModule === 'iptv' || previousModule === 'online-videothek') && moduleName !== previousModule) disposeIptv();
   if (previousModule === 'settings' && moduleName !== 'settings') {
     disposeNativeGuideSettings();
     disposeIptvSettings();

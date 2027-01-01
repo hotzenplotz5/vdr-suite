@@ -18,6 +18,55 @@ const window={crypto:{randomUUID:()=> 'fixture-key'}};
 vm.runInNewContext(fs.readFileSync(process.argv[2]||'web/frontend/modules/iptv.js','utf8'),{window,AbortController,URL});
 const flush=()=>new Promise(r=>setImmediate(r));
 function events(){return {handlers:{},addEventListener(k,f){this.handlers[k]=f;},close(){this.closed=true;},emit(k,data){this.handlers[k]({data:JSON.stringify(data)});}};}
+async function runShell(){
+  // Exercise the real discovery, mount dispatch and navigation lifecycle from
+  // app.js independently of unrelated Home layout assertions.
+  const source=fs.readFileSync('web/frontend/app.js','utf8');
+  const html=fs.readFileSync('web/frontend/index.html','utf8');
+  const tabs=['iptv','online-videothek'].map(name=>{
+    assert(new RegExp('data-module="'+name+'"[^>]*hidden disabled').test(html));
+    return {hidden:true,disabled:true,dataset:{module:name},classList:{toggle(){}}};
+  });
+  const [iptvTab,onlineVodTab]=tabs, mounts=[];
+  let reads=0,enabled=true,error=null,disposed=0,resolveDiscovery=null;
+  const api={getIptvLibrary:async()=>{++reads;
+    if(resolveDiscovery)return new Promise(r=>{const callback=resolveDiscovery;resolveDiscovery=null;callback(r);});
+    if(error)throw {status:error};
+    return {backendId:'local',enabled,sources:[]};
+  }};
+  const scope={iptvTab,onlineVodTab,iptvEpoch:0,iptvMount:null,iptvSettings:null,
+    iptvClient:null,iptvBackend:'',iptvSetupBackend:'',iptvNeedsSetup:false,
+    selectedBackendId:'local',selectedBackend:{backendId:'local'},selectedModule:'overview',
+    browserSessionFrontendActive:true,currentSnapshot:null,detailDataElement:{},weatherOwner:null,
+    window:{location:{origin:'https://fixture.invalid'},VdrSuitePublicV1Client:{createClient:()=>api},
+      VdrSuiteIptv:{mount(_parent,options){mounts.push(options);return {dispose(){++disposed;}};}}},
+    document:{querySelector:()=>null,querySelectorAll:()=>tabs},
+    renderIptvHome(){},placeMediaImportTab(){},placeImageGalleryTab(){},
+    closeHomeHevcStream(){},clearMusicHome(){},clearImageGalleryHome(){},renderMediaToolsHomeShortcut(){},
+    shouldPublishHomeResume:()=>false,iptvProgrammeDetail(){},renderOtherModule(){}};
+  const slice=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+  vm.createContext(scope);
+  vm.runInContext(slice('function disposeIptv()','if(typeof window.addEventListener')+
+    slice('function renderSelectedModule(data)',"  if(selectedModule==='weather')")+
+    'renderOtherModule();}\n'+slice('function selectModule(moduleName)','\nfunction markSelected('),scope);
+  scope.selectModule('online-videothek');assert.equal(scope.selectedModule,'overview');
+  scope.refreshIptvVisibility('local');await flush();
+  assert.equal(reads,1);assert(tabs.every(t=>!t.hidden&&!t.disabled));
+  scope.selectModule('iptv');assert.equal(mounts.at(-1).section,'live');
+  scope.selectModule('online-videothek');assert.equal(mounts.at(-1).section,'vod');assert.equal(disposed,1);
+  scope.selectModule('online-videothek');assert.equal(mounts.length,2);
+  enabled=false;scope.refreshIptvVisibility('local');await flush();
+  assert.equal(scope.selectedModule,'overview');assert.equal(disposed,2);assert(tabs.every(t=>t.hidden&&t.disabled));
+  enabled=true;scope.refreshIptvVisibility('local');await flush();
+  scope.selectModule('online-videothek');
+  error=403;scope.refreshIptvVisibility('local');await flush();
+  assert.equal(scope.selectedModule,'overview');assert.equal(disposed,3);assert(tabs.every(t=>t.hidden&&t.disabled));
+  error=null;let finish;resolveDiscovery=r=>{finish=r;};
+  scope.refreshIptvVisibility('local');scope.resetIptvVisibility();
+  finish({backendId:'local',enabled:true,sources:[]});await flush();
+  assert(tabs.every(t=>t.hidden&&t.disabled),'late discovery cannot reveal tabs after reset');
+  console.log('IPTV shared shell discovery, Online-Videothek navigation and revoke/reset: PASS');
+}
 async function run(){
   const urls=[];window.EventSource=class{constructor(url){urls.push(url);}};
   const shared=events();window.VdrSuiteClientApi={createClientLiveUpdateSource:()=>shared};
@@ -836,6 +885,33 @@ async function runVod(){
     },
     getMetadataArtworkImage:async o=>{images.push(o);return {contentType:'image/jpeg',bytes:new Uint8Array([255,216,255]).buffer};}
   };
+  // The separate Online-Videothek uses the same VOD owner directly, without
+  // a preliminary live catalog request or a second simultaneous mount.
+  const scopedParent=doc.createElement('main'),vodStream=events(),liveStream=events();
+  let groupReads=0,libraryReads=0;
+  const scopedApi={...api,
+    getIptvGroups:async o=>{++groupReads;return api.getIptvGroups(o);},
+    getIptvLibrary:async o=>{++libraryReads;return api.getIptvLibrary(o);}};
+  const online=window.VdrSuiteIptv.mount(scopedParent,{api:scopedApi,backendId:'local',section:'vod',createSource:()=>vodStream});
+  await flush();
+  assert(scopedParent.find(e=>e.tagName==='h3'&&e.textContent==='Online-Videothek'));
+  assert(!scopedParent.find(e=>e.tagName==='button'&&e.textContent==='Live-TV'));
+  assert(scopedParent.find(e=>e.tagName==='button'&&e.textContent==='Filme')['aria-pressed']==='true');
+  assert.equal(libraryReads,1);
+  assert.equal(groupReads,0);
+  assert.deepEqual(reads.map(r=>r.vod),['movie']);
+  assert(scopedParent.find(e=>e.className==='iptv-vod-card'&&e.children.some(x=>x.textContent===movie.title)));
+  scopedParent.find(e=>e.tagName==='button'&&e.textContent==='Serien').emit('click');await flush();
+  assert.deepEqual(reads.map(r=>r.vod),['movie','series']);
+  assert.equal(groupReads,0);
+  online.dispose();assert(vodStream.closed);assert.equal(scopedParent.children.length,0);
+  const live=window.VdrSuiteIptv.mount(scopedParent,{api:scopedApi,backendId:'local',section:'live',createSource:()=>liveStream});
+  await flush();
+  assert(!scopedParent.find(e=>e.tagName==='button'&&['Filme','Serien'].includes(e.textContent)));
+  assert.equal(reads.at(-1).vod,undefined);assert.equal(groupReads,1);assert.equal(libraryReads,2);
+  assert(scopedParent.find(e=>e.textContent==='Live fixture'));
+  live.dispose();assert(liveStream.closed);
+  reads.length=0;
   const view=window.VdrSuiteIptv.mount(parent,{api,backendId:'local',createSource:()=>stream,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
   const press=async label=>{const el=parent.find(e=>e.tagName==='button'&&e.textContent===label);assert(el,label);el.emit('click');await flush();};
   const card=title=>parent.find(e=>e.className==='iptv-vod-card'&&e.children.some(x=>x.textContent===title));
@@ -1381,4 +1457,4 @@ async function runVod(){
   console.log('IPTV VOD mount, catalog/SSE, metadata, next episodes, progress/resume, completion and cancellation: PASS');
 }
 
-run().then(runVod).catch(e=>{console.error(e);process.exitCode=1;});
+runShell().then(run).then(runVod).catch(e=>{console.error(e);process.exitCode=1;});

@@ -15,6 +15,7 @@
   "module.epg": "EPG timeline",
   "module.overview": "Home",
   "module.recordings": "Recordings",
+  "module.onlineVideothek": "Online video library",
   "module.imageGallery": "Pictures",
   "module.music": "Music",
   "module.searchTimers": "Search timers",

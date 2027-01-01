@@ -161,9 +161,12 @@ function productionNodes(source, tag, attribute) {
 const moduleTabs = productionNodes(indexSource, 'button', 'data-module');
 const brandButtons = productionNodes(indexSource, 'article', 'data-brand-module');
 assert(moduleTabs.length >= 8);
-assert.deepStrictEqual(moduleTabs.slice(-4).map(node => node.dataset.module),
-  ['searchtimers', 'iptv', 'music', 'image-gallery'],
-  'optional IPTV follows SearchTimers; Music still immediately precedes Image Gallery');
+assert.deepStrictEqual(moduleTabs.slice(1,6).map(node => node.dataset.module),
+  ['channels2', 'iptv', 'recordings2', 'media-import', 'online-videothek'],
+  'IPTV Live follows channels; Online-Videothek follows local Media Tools');
+assert.deepStrictEqual(moduleTabs.slice(-3).map(node => node.dataset.module),
+  ['searchtimers', 'music', 'image-gallery']);
+assert(indexSource.includes('data-module="online-videothek" data-i18n="module.onlineVideothek" hidden disabled'));
 assert(indexSource.includes('data-module="iptv" hidden disabled'),
   'the optional IPTV tab must start hidden and disabled until discovery');
 assert(indexSource.includes('data-module="music" data-i18n="module.music" hidden disabled'),

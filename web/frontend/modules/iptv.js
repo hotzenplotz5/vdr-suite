@@ -644,7 +644,8 @@
     let initial=options.initialFavorite;
     const doc=parent.ownerDocument,api=options.api;
     const root=element(doc,'section');root.className='module-placeholder iptv-browser';
-    const heading=element(doc,'h3','IPTV'),status=element(doc,'p','Lade IPTV …');status.setAttribute('role','status');
+    const vodOnly=options.section==='vod',liveOnly=options.section==='live';
+    const heading=element(doc,'h3',vodOnly?'Online-Videothek':'IPTV'),status=element(doc,'p','Lade IPTV …');status.setAttribute('role','status');
     const source=element(doc,'select'),group=element(doc,'select'),search=element(doc,'input');
     search.type='search';search.maxLength=256;search.placeholder='Sender suchen';
     const groupsBack=button(doc,'Vorherige Gruppen',()=>loadGroups(groupPages[groupPages.length-2],-1));
@@ -698,9 +699,11 @@
     const modeControls=element(doc,'div');modeControls.className='iptv-views iptv-mode';
     const modeButtons=new Map();
     for(const [kind,label] of [['live','Live-TV'],['movie','Filme'],['series','Serien']]){
+      if((vodOnly&&kind==='live')||(liveOnly&&kind!=='live'))continue;
       const control=button(doc,label,()=>switchMode(kind));
       control.setAttribute('aria-pressed',String(kind==='live'));modeButtons.set(kind,control);modeControls.appendChild(control);
     }
+    modeControls.hidden=liveOnly;
     root.appendChild(heading);root.appendChild(modeControls);root.appendChild(status);root.appendChild(toolbar);
     const views=element(doc,'div');views.className='iptv-views';
     const layoutKey='vdr-suite.iptv.list.v1.'+options.backendId;
@@ -1546,6 +1549,7 @@
     const stream=options.createSource?options.createSource():null;
     listen(stream,'update',event=>{try{const data=JSON.parse(event.data);if(data.backendId===options.backendId){if(data.changedDomains.includes('iptv'))void reload();if(data.changedDomains.includes('continueWatching'))vod.refreshProgress();}}catch(_){}});
     listen(stream,'resync',()=>void reload(true));
+    if(vodOnly){switchMode('movie');status.hidden=false;}
     void reload();
     return {dispose(){disposed=true;vod.dispose();resetCatalog();disposeGuide();++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
   }
