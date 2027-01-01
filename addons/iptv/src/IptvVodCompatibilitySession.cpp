@@ -134,17 +134,19 @@ std::shared_ptr<CompatibilitySource> prepareVodHls(const std::string& locator,
     const auto probe=probeVodHlsPrefix(prefix,info->fragmentedMp4);
     auto profile=selectVodHlsProfile(probe,client,policy);
     if(!profile.available||profile.profileId!="progressive-fmp4"||!input->failureReason().empty())return {};
-    const auto canCopy=[](const MediaPresentationProfile& p){
-        return p.available&&p.profileId=="progressive-fmp4"&&p.videoAction==MediaTrackAction::Copy&&
+    const auto canPreserveTimeline=[](const MediaPresentationProfile& p){
+        return p.available&&p.profileId=="progressive-fmp4"&&
+            (p.videoAction==MediaTrackAction::Copy||(p.videoAction==MediaTrackAction::Transcode&&
+                p.videoEncoderBackend==MediaVideoEncoderBackend::SoftwareX264&&!p.deinterlaceVideo))&&
             p.targetVideoCodec==MediaCodec::H264&&
             (p.audioAction==MediaTrackAction::Omit||(p.audioAction==MediaTrackAction::Copy&&p.targetAudioCodec==MediaCodec::Aac));
     };
-    // Only positively evidenced, independent copied H264/AAC variants can
+    // Only positively evidenced independent variants with preserved timestamps can
     // use source-relative timestamps. Ordinary adaptation remains available.
     const auto firstPts=info->independentSegments&&info->manifestFingerprint&&info->declaredDurationMicroseconds&&
-        canCopy(profile)?probeVodHlsBoundary(prefix,info->fragmentedMp4):std::nullopt;
+        canPreserveTimeline(profile)?probeVodHlsBoundary(prefix,info->fragmentedMp4):std::nullopt;
     // Bound the difference between the normal demux start and the video
-    // anchor used for the copied timeline. Unusual lead/lag is not yet a
+    // anchor used for the preserved timeline. Unusual lead/lag is not yet a
     // verified replacement presentation (ordinary playback is unaffected).
     const auto nearDemuxStart=[](const FfprobeRecordingResult& inventory,std::uint64_t pts){
         if(!inventory.vodStartTimeMs||*inventory.vodStartTimeMs<0)return false;
@@ -171,8 +173,11 @@ std::shared_ptr<CompatibilitySource> prepareVodHls(const std::string& locator,
         const auto selectedPts=probeVodHlsBoundary(selectedPrefix,selected->fragmentedMp4);
         const auto selectedProbe=probeVodHlsPrefix(selectedPrefix,selected->fragmentedMp4);
         const auto selectedProfile=selectVodHlsProfile(selectedProbe,client,policy);
-        if(!selectedPts||!nearDemuxStart(selectedProbe,*selectedPts)||!canCopy(selectedProfile)||
+        if(!selectedPts||!nearDemuxStart(selectedProbe,*selectedPts)||!canPreserveTimeline(selectedProfile)||
             !verifyVodHlsBoundary(*info,*selected,*firstPts,*selectedPts)||
+            selectedProfile.videoAction!=profile.videoAction||
+            selectedProfile.videoEncoderBackend!=profile.videoEncoderBackend||
+            selectedProfile.deinterlaceVideo!=profile.deinterlaceVideo||
             selectedProfile.targetVideoWidth!=profile.targetVideoWidth||
             selectedProfile.targetVideoHeight!=profile.targetVideoHeight||
             selectedProfile.sourceVideoStreamIndex!=profile.sourceVideoStreamIndex||

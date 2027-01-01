@@ -56,8 +56,12 @@ void sessionTests(const std::string& base,const std::string& directory){
         identity+"\",\"presentationProfileId\":\"progressive-fmp4\"}");
     assert(request);
     assert(!prepareVodHls(base+"/rolling.m3u8",client,MediaTranscodePolicy{},directory));
-    for(const auto* name:{"ts","fmp4"}){
-        auto owner=prepareVodHls(base+"/session-"+name+"/index.m3u8",client,MediaTranscodePolicy{},directory);
+    MediaTranscodePolicyConfig software;software.videoEncoderMode=MediaVideoEncoderMode::Software;
+    const MediaTranscodePolicy softwarePolicy(software);
+    for(const std::string name:{"ts","fmp4","sw-ts","sw-fmp4"}){
+        auto capabilities=client;
+        if(name.rfind("sw-",0)==0){capabilities.maxVideoWidth=160;capabilities.maxVideoHeight=90;}
+        auto owner=prepareVodHls(base+"/session-"+name+"/index.m3u8",capabilities,softwarePolicy,directory);
         assert(owner);
         if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
         VodProgressState progress{};
@@ -96,8 +100,10 @@ void sessionTests(const std::string& base,const std::string& directory){
         ::unsetenv("FFREPORT");
         std::cout<<"HLS "<<name<<" codec probe, MediaSession authorization, FIFO, completion and revoke: PASS\n";
     }
-    for(const std::string name:{"ts","fmp4","aes"}){
-        auto owner=prepareVodHls(base+"/runtime-"+name+"/index.m3u8",client,MediaTranscodePolicy{},directory,5);
+    for(const std::string name:{"ts","fmp4","aes","sw-ts","sw-fmp4","sw-aes"}){
+        auto capabilities=client;
+        if(name.rfind("sw-",0)==0){capabilities.maxVideoWidth=160;capabilities.maxVideoHeight=90;}
+        auto owner=prepareVodHls(base+"/runtime-"+name+"/index.m3u8",capabilities,softwarePolicy,directory,5);
         assert(owner);
         if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
         VodProgressState progress{};
@@ -105,7 +111,7 @@ void sessionTests(const std::string& base,const std::string& directory){
         progress.positionSeconds=6;
         assert(createVodHlsSession(sessions,"fixture-actor",*request,owner,progress).statusCode==422);
         progress.positionSeconds=5;
-        if(name=="fmp4"){request->resumeCompatibility=false;request->seekCompatibility=true;request->positionSeconds=5;}
+        if(name=="fmp4"||name=="sw-fmp4"){request->resumeCompatibility=false;request->seekCompatibility=true;request->positionSeconds=5;}
         const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
         assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
         assert(response.body.find("\"durationSeconds\":null")!=std::string::npos);

@@ -108,6 +108,11 @@ def main(binary):
                 assets[name.replace("/runtime-ts/", "/runtime-cancel/")] = payload
                 if not name.endswith("part15.ts"):
                     assets[name.replace("/runtime-ts/", "/runtime-broken/")] = payload
+        for name,payload in list(assets.items()):
+            if name.startswith(("/runtime-ts/", "/runtime-fmp4/", "/runtime-aes/",
+                                "/session-ts/", "/session-fmp4/")):
+                prefix,rest=name[1:].split("-",1)
+                assets["/"+prefix+"-sw-"+rest]=payload
         calls = collections.Counter()
         seek_calls = collections.Counter()
         auth = "Basic " + base64.b64encode(b"fixture:synthetic-secret").decode()
@@ -122,7 +127,7 @@ def main(binary):
                 with lock:
                     calls[path] += 1
                     visit = calls[path]
-                    if path.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-bad/", "/seek-no-independent/", "/seek-aes/", "/seek-unknown/", "/runtime-ts/", "/runtime-fmp4/", "/runtime-aes/")):
+                    if path.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-bad/", "/seek-no-independent/", "/seek-aes/", "/seek-unknown/", "/runtime-ts/", "/runtime-fmp4/", "/runtime-aes/", "/runtime-sw-ts/", "/runtime-sw-fmp4/", "/runtime-sw-aes/")):
                         folder, filename = path.rsplit("/", 1)
                         seek_calls[(folder, calls[folder + "/index.m3u8"], filename)] += 1
                 assert not self.headers.get("X-VDR-Suite-Media-Authorization")
@@ -196,6 +201,43 @@ def main(binary):
             assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==1 for i in range(start+2,start+5))
         print("Actual replacement MediaSession: 270 identical frames, target at source 5s after MSE bias removal")
 
+        # Software resize forces the actual production profile to encode,
+        # not remux. Compare decoded frame content and source-relative PTS
+        # while allowing ordinary lossy-codec error.
+        def raw_frames(path, resize=False):
+            args=["/usr/bin/ffmpeg","-v","error","-i",str(path),"-map","0:v:0"]
+            if resize:
+                args+=["-vf","scale=160:90"]
+            return run(*args,"-pix_fmt","yuv420p","-f","rawvideo","-",capture_output=True).stdout
+        def packet_times(path, track="v:0"):
+            lines=run("/usr/bin/ffprobe","-v","error","-select_streams",track,
+                      "-show_entries","packet=pts_time","-of","csv=p=0",str(path),
+                      capture_output=True,text=True).stdout.splitlines()
+            return [float(v.split(",")[0]) for v in lines if v]
+        frame_bytes=160*90*3//2
+        scaled=raw_frames(media,True)
+        assert len(scaled)==150*frame_bytes
+        for name,start,ext in (("ts",11,"ts"),("fmp4",21,"m4s"),("aes",11,"ts")):
+            path=root/f"runtime-sw-{name}.mp4"
+            full=root/f"session-sw-{'fmp4' if name=='fmp4' else 'ts'}.mp4"
+            frames=raw_frames(path)
+            assert len(frames)==90*frame_bytes,(name,len(frames))
+            assert len(raw_frames(full))==150*frame_bytes
+            expected=scaled[60*frame_bytes:]
+            mae=sum(abs(a-b) for a,b in zip(frames,expected))/len(frames)
+            assert mae<5,(name,mae)
+            timeline=packet_times(path)
+            assert len(timeline)==90 and abs(timeline[0]-64)<0.035 and abs(timeline[15]-65)<0.035,(name,timeline[:16])
+            assert max(abs(a-60-b) for a,b in zip(timeline,packet_times(full)[60:]))<0.035
+            audio=run("/usr/bin/ffmpeg","-v","error","-i",str(path),"-map","0:a:0","-ac","1","-ar","48000",
+                      "-f","s16le","-",capture_output=True).stdout
+            assert 5.85<=len(audio)/96000<=6.15
+            audio_pts=packet_times(path,"a:0")
+            assert abs(audio_pts[0]-timeline[0])<0.1
+            folder="/runtime-sw-"+name
+            assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==0 for i in range(start,start+2))
+            assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==1 for i in range(start+2,start+5))
+            print(f"HLS software {name}: 90 resized frames, MAE={mae:.3f}, source PTS + audio PASS")
         assert len(hashes(root / "ts-software.mp4")) == len(reference)
         assert hashes(root / "ts-aes.mp4") == reference[:30]
         print("HLS TS, fMP4 and AES-128 TS copy: 630 exact frame hashes (including session FIFO outputs); TS software: 150 frames PASS")
