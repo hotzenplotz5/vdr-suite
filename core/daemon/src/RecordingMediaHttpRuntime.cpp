@@ -65,8 +65,7 @@
 namespace
 {
 
-constexpr const char* MediaSessionWorkspaceRoot =
-    "/var/cache/vdr-suite/media-sessions";
+constexpr const char* MediaSessionWorkspaceRoot = MediaSessionWorkspace::DefaultRoot;
 constexpr int MediaAccessIdleTimeoutSeconds = 300;
 // Fail fast: one thumbnail request may resolve a source, stage a workspace
 // and render a frame at a time. Prevent index scans and 1024 symlink trees

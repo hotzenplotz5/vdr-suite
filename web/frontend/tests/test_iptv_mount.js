@@ -751,10 +751,13 @@ async function runVod(){
   let vodContentType='video/mp4';
   const sessionFor=body=>{
     currentResource=body.resourceId;
-    return {mediaSession:{id:'ms_fixture',backendId:body.backendId,resourceKind:body.resourceKind,
-      resourceId:body.resourceId,presentationProfileId:'vod-progressive-direct',contentType:vodContentType,
+    const adapted=body.presentationProfileId==='progressive-fmp4';
+    const sessionId=adapted?'ms_compat':'ms_fixture';
+    return {mediaSession:{id:sessionId,backendId:body.backendId,resourceKind:body.resourceKind,
+      resourceId:body.resourceId,presentationProfileId:adapted?'progressive-fmp4':'vod-progressive-direct',
+      contentType:adapted?'video/mp4':vodContentType,
       playbackContract:{contractVersion:1,resourceMode:'vod'},progress:stateFor(body.resourceId),
-      mediaPath:'/api/v1/media/sessions/ms_fixture/vod/video'}};
+      mediaPath:'/api/v1/media/sessions/'+sessionId+(adapted?'/vod/stream.mp4':'/vod/video')}};
   };
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
     assert.equal(path,'/api/v1/addons/iptv/playback-sessions');
@@ -909,6 +912,52 @@ async function runVod(){
   assert(parent.find(e=>e.textContent.includes('Format oder Codec')));
   assert(!currentVideo(),'unsupported native decoder releases the same session');
   await press('Wiedergabe stoppen');
+  // Same actual mounted IPTV owner: decoder failure with saved progress asks
+  // before beginning; subsequent explicit retry replaces the direct session.
+  const priorFetch=window.fetch, compatGets=[];
+  let cancelled=0, emptyCompat=false;
+  window.MediaSource=class {
+    static isTypeSupported(){return true;}
+    constructor(){this.readyState='open';}
+  };
+  window.ReadableStream=class {};
+  window.AbortController=AbortController;
+  window.fetch=(path,options)=>{
+    if(options.method!=='GET')return priorFetch(path,options);
+    compatGets.push(path);
+    return Promise.resolve({ok:true,body:{getReader:()=>({
+      read:()=>emptyCompat?Promise.resolve({done:true}):new Promise(()=>{}),cancel:()=>{++cancelled;return Promise.resolve();}
+    })}});
+  };
+  await press('Fortsetzen');
+  movieVideo=currentVideo();movieVideo.error={code:4};movieVideo.emit('error');await flush();
+  assert.equal(mutations.at(-1).operation,'stop');
+  assert(!currentVideo());
+  assert.equal(stateFor(movieResource).positionSeconds,105,'saved position preserved until explicit restart');
+  await press('Kompatibilitätsmodus · von Anfang');
+  assert.equal(mutations.at(-1).presentationProfileId,'progressive-fmp4');
+  assert.equal(currentVideo(),movieVideo,'same canonical video owner');
+  assert.equal(compatGets.at(-1),'/api/v1/media/sessions/ms_compat/vod/stream.mp4');
+  movieVideo.duration=40;movieVideo.currentTime=40;movieVideo.emit('loadedmetadata');movieVideo.emit('playing');
+  movieVideo.emit('ended');await flush();
+  assert(!stateFor(movieResource).completed,'unconfirmed adapted EOF is not completion');
+  await press('Wiedergabe stoppen');
+  assert.equal(mutations.at(-1).sessionId,'ms_compat');
+  assert.equal(cancelled,1);
+  await press('Von Anfang');
+  movieVideo=currentVideo();movieVideo.error={code:3};movieVideo.emit('error');await flush();
+  assert.equal(mutations.at(-1).presentationProfileId,'progressive-fmp4','explicit restart automatically falls back');
+  assert.equal(currentVideo(),movieVideo);
+  await press('Wiedergabe stoppen');assert.equal(cancelled,2);
+  emptyCompat=true;
+  await press('Von Anfang');
+  movieVideo=currentVideo();movieVideo.error={code:4};movieVideo.emit('error');await flush();
+  assert.equal(mutations.at(-1).operation,'stop','empty adapted stream releases session');
+  assert(!currentVideo());
+  assert.equal(cancelled,3);
+  await press('Wiedergabe stoppen');
+  delete window.MediaSource;delete window.ReadableStream;
+  window.fetch=priorFetch;
   await press('Details schließen');assert(revoked.includes('blob:fixture-1'));
   const search=parent.find(e=>e.tagName==='input'&&e.placeholder==='Titel suchen');
   search.value='Über';await press('Titel suchen');assert.equal(reads.at(-1).search,'Über');

@@ -11,7 +11,7 @@
 namespace vdrsuite::iptv {
 struct VodSessionRequest {
     std::string backend,resourceId,sessionId,operation="create",operationId,sourceId,generation;
-    bool stop=false,completed=false;
+    bool stop=false,completed=false,compatibility=false;
     int positionSeconds=0;
     std::int64_t expectedRevision=0;
     std::optional<VodPlaybackIdentity> identity;
@@ -85,7 +85,10 @@ inline std::optional<VodSessionRequest> parseVodSessionRequest(const std::string
             q.sourceId=fields["sourceId"];q.generation=fields["generation"];return q;
         }
         if(q.operation!="state"||seen.size()!=4)return {};
-    }else if(seen.size()!=3)return {};
+    }else if(seen.size()!=3){
+        if(seen.size()!=4||fields["presentationProfileId"]!="progressive-fmp4")return {};
+        q.compatibility=true;
+    }
     q.resourceId=fields["resourceId"];q.identity=parseVodPlaybackIdentity(q.resourceId);
     if(!q.identity)return {};
     q.sourceId=q.identity->sourceId;q.generation=q.identity->generation;
@@ -157,6 +160,31 @@ inline ApiResponse finishVodSessionProgress(MediaByteSessionRuntime& sessions,co
     progress.headers["Set-Cookie"]=stopped.headers.at("Set-Cookie");
     return progress;
 }
+inline ApiResponse vodSessionResponse(MediaByteSessionRuntime& sessions,const std::string& actor,
+    const VodSessionRequest& q,MediaByteSessionRuntime::Created& created,
+    const std::optional<VodProgressState>& progress,bool compatibility=false){
+    using namespace browse_detail;
+    auto& issued=created.issuance.session;
+    const auto cookie=MediaAccessCredentialHttp::publicV1SessionCookie(issued.sessionId,issued.accessCredential,
+        MediaByteSessionRuntime::LifetimeSeconds,"");
+    issued.clearSecret();
+    if(cookie.empty()){
+        sessions.stop(actor,q.backend,"iptv-vod",issued.sessionId);
+        return error(503,"vod_session_cookie_failed");
+    }
+    const auto contract=compatibility?MediaPlaybackContractFactory::vodCompatibility():MediaPlaybackContractFactory::vodDirect();
+    auto response=json(201,"{\"mediaSession\":{\"id\":"+quote(issued.sessionId)+
+        ",\"backendId\":"+quote(q.backend)+",\"resourceKind\":\"iptv-vod\",\"resourceId\":"+quote(q.resourceId)+
+        ",\"state\":\"ready\",\"presentationProfileId\":"+quote(contract.presentationProfileId)+",\"mediaPath\":"+
+        quote("/api/v1/media/sessions/"+issued.sessionId+(compatibility?"/vod/stream.mp4":"/vod/video"))+
+        ",\"contentType\":"+quote(compatibility?"video/mp4":created.contentType)+
+        (compatibility?"":",\"byteLength\":"+quote(std::to_string(created.byteLength)))+
+        ",\"expiresAt\":"+quote(issued.expiresAt)+",\"playbackContract\":"+
+        MediaPlaybackContractFactory::json(contract)+
+        ",\"progress\":"+(progress?vodProgressJson(*progress):"null")+"}}");
+    response.headers["Set-Cookie"]=cookie;
+    return response;
+}
 inline ApiResponse createVodSession(MediaByteSessionRuntime& sessions,const std::string& actor,
     const VodSessionRequest& q,std::shared_ptr<IptvVodHttpSource> source,
     const std::optional<VodProgressState>& progress=std::nullopt){
@@ -168,23 +196,6 @@ inline ApiResponse createVodSession(MediaByteSessionRuntime& sessions,const std:
     request.presentationProfileId="vod-progressive-direct";request.lifetimeSeconds=MediaByteSessionRuntime::LifetimeSeconds;
     auto created=sessions.create(request,std::move(source),"vod");
     if(created.status!=201)return error(created.status,created.reason.c_str());
-    auto& issued=created.issuance.session;
-    const auto cookie=MediaAccessCredentialHttp::publicV1SessionCookie(issued.sessionId,issued.accessCredential,
-        MediaByteSessionRuntime::LifetimeSeconds,"");
-    issued.clearSecret();
-    if(cookie.empty()){
-        sessions.stop(actor,q.backend,"iptv-vod",issued.sessionId);
-        return error(503,"vod_session_cookie_failed");
-    }
-    auto response=json(201,"{\"mediaSession\":{\"id\":"+quote(issued.sessionId)+
-        ",\"backendId\":"+quote(q.backend)+",\"resourceKind\":\"iptv-vod\",\"resourceId\":"+quote(q.resourceId)+
-        ",\"state\":\"ready\",\"presentationProfileId\":\"vod-progressive-direct\",\"mediaPath\":"+
-        quote("/api/v1/media/sessions/"+issued.sessionId+"/vod/video")+
-        ",\"contentType\":"+quote(created.contentType)+",\"byteLength\":"+quote(std::to_string(created.byteLength))+
-        ",\"expiresAt\":"+quote(issued.expiresAt)+",\"playbackContract\":"+
-        MediaPlaybackContractFactory::json(MediaPlaybackContractFactory::vodDirect())+
-        ",\"progress\":"+(progress?vodProgressJson(*progress):"null")+"}}");
-    response.headers["Set-Cookie"]=cookie;
-    return response;
+    return vodSessionResponse(sessions,actor,q,created,progress);
 }
 }

@@ -121,6 +121,17 @@ MediaSessionWorkspaceResult MediaSessionWorkspace::prepareLive(
     return result;
 }
 
+MediaSessionWorkspaceResult MediaSessionWorkspace::prepareVodStream(const std::string& workspaceId)
+{
+    auto result = prepareDirectory(workspaceId);
+    if (!result.ready) return result;
+    if (::mkfifo(vodStreamPath().c_str(), 0600) != 0) {
+        cleanup();
+        return {false, "vod_stream_pipe_create_failed"};
+    }
+    return result;
+}
+
 MediaSessionWorkspaceResult MediaSessionWorkspace::prepare(
     const std::string& workspaceId,
     const std::vector<std::string>& sourceSegments,
@@ -313,4 +324,11 @@ std::string MediaSessionWorkspace::liveStreamPath() const
     return directory_.empty()
         ? std::string{}
         : (std::filesystem::path(directory_) / "live.fmp4").string();
+}
+
+
+std::string MediaSessionWorkspace::vodStreamPath() const
+{
+    return directory_.empty() ? std::string{} :
+        (std::filesystem::path(directory_) / "vod.fmp4").string();
 }

@@ -44,7 +44,8 @@ def main(binary):
                 pass
 
             def do_GET(self):
-                assert self.path == "/movie?token=private-fixture"
+                assert self.path in ("/movie?token=private-fixture", "/movie?token=private-fixture-compat")
+                seek_request = not self.path.endswith("-compat")
                 assert not self.headers.get("X-VDR-Suite-Media-Authorization")
                 assert not self.headers.get("Authorization")
                 match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers["Range"])
@@ -52,7 +53,7 @@ def main(binary):
                 first, last = map(int, match.groups())
                 last = min(last, len(data) - 1)
                 with lock:
-                    ranges.append((first, last))
+                    if seek_request: ranges.append((first, last))
                 self.send_response(206)
                 self.send_header("Content-Range", f"bytes {first}-{last}/{len(data)}")
                 self.send_header("Content-Length", str(last - first + 1))
@@ -69,7 +70,7 @@ def main(binary):
                     pass
                 finally:
                     with lock:
-                        sent.append(count)
+                        if seek_request: sent.append(count)
 
         with socket.socket() as reserved:
             reserved.bind(("127.0.0.1", 0))
@@ -89,6 +90,7 @@ def main(binary):
         assert not (root / "private-report.log").exists()
         expected = hashes(media, seek=True)
         actual = hashes(root / "seek.mp4")
+        assert hashes(root / "compat.mp4") == hashes(media), "actual compatibility gateway stream differs"
         assert len(expected) == 150 and actual == expected, (len(expected), len(actual))
         assert ranges[:2] == [(0, 511), (0, min(len(data), 1048576)-1)], ranges
         assert any(first > len(data) // 2 for first, _ in ranges[2:]), ranges

@@ -39,6 +39,9 @@
 #include "LiveMediaSessionController.h"
 #include "LiveMediaSessionRequestParser.h"
 #include "../../../addons/iptv/include/IptvVodSessionApi.h"
+#include "../../../addons/iptv/include/IptvVodCompatibilitySession.h"
+#include "MediaTranscodeSettingsApiRuntime.h"
+#include "MediaSessionWorkspace.h"
 #include "MediaPlaybackContractResponse.h"
 #include "MediaProcessRunner.h"
 #include "MediaAccessCredentialHttp.h"
@@ -8126,12 +8129,28 @@ bool DaemonRuntime::initialize()
                 };
                 const auto selected=resolve();
                 if(selected.status!=200)return browse_detail::error(selected.status,selected.reason.c_str());
-                const auto acquire=[locator=selected.privateUrl]{
-                    return IptvVodHttpSource::open(locator,MediaByteSource::Clock::now()+
+                using AcquiredVod=std::pair<std::shared_ptr<IptvVodHttpSource>,MediaPresentationProfile>;
+                const auto policy=request->compatibility?
+                    MediaTranscodeSettingsApiRuntime::instance().resolvePolicy(request->backend):MediaTranscodePolicy{};
+                const auto acquire=[locator=selected.privateUrl,compatibility=request->compatibility,policy]{
+                    AcquiredVod acquired;
+                    acquired.first=IptvVodHttpSource::open(locator,MediaByteSource::Clock::now()+
                         std::chrono::seconds(MediaByteSessionRuntime::LifetimeSeconds));
+                    if(compatibility&&acquired.first){
+                        // Same bounded browser progressive capability profile used
+                        // by the established browser recording/live transport.
+                        ClientMediaCapabilities client;
+                        client.protocols={MediaDeliveryProtocol::Progressive};
+                        client.containers={MediaContainer::Fmp4};
+                        client.videoCodecs={MediaCodec::H264};
+                        client.audioCodecs={MediaCodec::Aac};
+                        client.maxVideoWidth=1920;client.maxVideoHeight=1080;client.maxAudioChannels=2;
+                        acquired.second=selectVodEbmlProfile(probeVodEbml(*acquired.first),client,policy);
+                    }
+                    return acquired;
                 };
                 const auto complete=[this,resolve,selected,request=*request,actorId=actor.actor.actorId,stillAuthorized]
-                    (std::shared_ptr<IptvVodHttpSource> source)->ApiResponse {
+                    (AcquiredVod acquired)->ApiResponse {
                     if(stillAuthorized&&!stillAuthorized())return browse_detail::error(403,"backend_scope_denied");
                     const auto latest=resolve();
                     if(latest.status!=200)return browse_detail::error(latest.status,latest.reason.c_str());
@@ -8139,14 +8158,18 @@ bool DaemonRuntime::initialize()
                     if(!mediaByteSessionRuntime_)return browse_detail::error(503,"vod_session_unavailable");
                     const auto progress=ContinueWatchingApiRuntime::instance().vodProgress(actorId,request.backend,
                         vodHistoryKey(*request.identity));
-                    return createVodSession(*mediaByteSessionRuntime_,actorId,request,std::move(source),progress);
+                    if(request.compatibility)
+                        return createVodCompatibilitySession(*mediaByteSessionRuntime_,actorId,request,
+                            std::move(acquired.first),acquired.second,progress,
+                            MediaSessionWorkspace::DefaultRoot,config_.httpListenPort());
+                    return createVodSession(*mediaByteSessionRuntime_,actorId,request,std::move(acquired.first),progress);
                 };
                 if(deferred&&providerPollingAsync_&&backendPollingCoordinator_) {
                     const CacheRefreshScheduler schedule=[this](const std::string& backend,std::function<void()> read) {
                         return backendPollingCoordinator_->requestForegroundRead(backend,std::move(read),
                             [this]{recordingCompletionWakeup_.notify();});
                     };
-                    if(tryDeferProviderRead<std::shared_ptr<IptvVodHttpSource>>(schedule,request->backend,acquire,complete,*deferred))return {};
+                    if(tryDeferProviderRead<AcquiredVod>(schedule,request->backend,acquire,complete,*deferred))return {};
                     return browse_detail::error(503,"iptv_provider_busy");
                 }
                 return complete(acquire());

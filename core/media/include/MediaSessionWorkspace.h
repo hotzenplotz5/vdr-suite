@@ -12,6 +12,7 @@ struct MediaSessionWorkspaceResult
 class MediaSessionWorkspace
 {
 public:
+    inline static constexpr const char* DefaultRoot="/var/cache/vdr-suite/media-sessions";
     explicit MediaSessionWorkspace(std::string rootDirectory);
     ~MediaSessionWorkspace();
 
@@ -30,12 +31,15 @@ public:
     MediaSessionWorkspaceResult prepareLive(
         const std::string& workspaceId);
 
+    MediaSessionWorkspaceResult prepareVodStream(const std::string& workspaceId);
+
     void cleanup();
 
     const std::string& directory() const;
     std::string concatPath() const;
     std::string logPath() const;
     std::string liveStreamPath() const;
+    std::string vodStreamPath() const;
 
 private:
     MediaSessionWorkspaceResult prepareDirectory(

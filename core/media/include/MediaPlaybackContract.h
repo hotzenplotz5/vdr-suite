@@ -93,6 +93,7 @@ public:
     // Finite browser-native range presentation. Duration and current
     // position are learned from the media element, not fabricated by Core.
     static MediaPlaybackContract vodDirect();
+    static MediaPlaybackContract vodCompatibility();
 
     static MediaPlaybackContract live(
         const std::string& presentationProfileId,

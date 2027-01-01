@@ -221,6 +221,17 @@ MediaPlaybackContract MediaPlaybackContractFactory::vodDirect()
     return contract;
 }
 
+MediaPlaybackContract MediaPlaybackContractFactory::vodCompatibility()
+{
+    auto contract=vodDirect();
+    contract.presentationProfileId="progressive-fmp4";
+    contract.presentationBasePositionSeconds=0;
+    contract.seek.supported=false;
+    contract.seek.mode=MediaPlaybackSeekMode::Unsupported;
+    contract.restartSupported=false;
+    return contract;
+}
+
 MediaPlaybackContract MediaPlaybackContractFactory::live(
     const std::string& presentationProfileId,
     const MediaPlaybackTrackCapabilities& tracks)

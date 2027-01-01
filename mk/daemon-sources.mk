@@ -11,6 +11,7 @@ DAEMON_SRC := \
         addons/iptv/src/IptvLiveHttpInput.cpp \
         addons/iptv/src/IptvVodHttpSource.cpp \
         addons/iptv/src/IptvVodCompatibility.cpp \
+        addons/iptv/src/IptvVodCompatibilitySession.cpp \
         addons/iptv/src/M3uPrivateLocators.cpp \
         addons/iptv/src/M3uPersistentCatalog.cpp \
         addons/iptv/src/XtreamProvider.cpp \

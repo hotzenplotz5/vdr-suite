@@ -2,6 +2,8 @@
 #include "Database.h"
 #include "FfmpegLiveStreamCommandBuilder.h"
 #include "IptvVodCompatibility.h"
+#include "IptvVodCompatibilitySession.h"
+#include <curl/curl.h>
 #include "IptvVodHttpSource.h"
 #include "MediaAccessGrantAuthenticator.h"
 #include "MediaByteSessionRuntime.h"
@@ -16,6 +18,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <iostream>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <sys/wait.h>
@@ -141,6 +144,44 @@ int main(int argc, char** argv)
     // The exact same credential is no longer usable after canonical stop.
     result=run(true);
     assert(!result);
+    // The real API composition now owns one adapted session and exposes the
+    // existing progressive media contract, without pretending to have a
+    // finite output byte length. Feed the gateway FIFO to a real HTTP client.
+    auto compatSource=IptvVodHttpSource::open(std::string(argv[1])+"-compat",
+        MediaByteSource::Clock::now()+std::chrono::minutes(2));
+    assert(compatSource);
+    const auto identity="iptv-vod:"+std::string(32,'a')+":"+std::string(32,'b')+
+        ":movie:vod_"+std::string(32,'a')+"_m_p1";
+    const auto requestCompat=parseVodSessionRequest("{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"resourceId\":\""+
+        identity+"\",\"presentationProfileId\":\"progressive-fmp4\"}");
+    assert(requestCompat&&requestCompat->compatibility);
+    const auto response=createVodCompatibilitySession(sessions,"fixture-actor",*requestCompat,
+        compatSource,profile,std::nullopt,directory,port);
+    assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
+    const auto from=response.body.find("\"id\":\"")+6;
+    const auto compatId=response.body.substr(from,response.body.find('"',from)-from);
+    HttpServerRequest denied;
+    denied.method="GET";denied.path="/api/v1/media/sessions/"+compatId+"/vod/stream.mp4";
+    assert(gateway.handleRequest(denied).statusCode==401);
+    assert(response.body.find(argv[1])==std::string::npos);
+    const auto url="http://127.0.0.1:"+std::to_string(port)+"/api/v1/media/sessions/"+compatId+"/vod/stream.mp4";
+    const auto cookie=response.headers.at("Set-Cookie");
+    const auto cookieValue=cookie.substr(0,cookie.find(';'));
+    auto* curl=curl_easy_init();assert(curl);
+    auto* file=std::fopen((directory+"/compat.mp4").c_str(),"wb");assert(file);
+    curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
+    curl_easy_setopt(curl,CURLOPT_PROXY,"");
+    curl_easy_setopt(curl,CURLOPT_COOKIE,cookieValue.c_str());
+    curl_easy_setopt(curl,CURLOPT_WRITEDATA,file);
+    curl_easy_setopt(curl,CURLOPT_TIMEOUT,30L);
+    assert(curl_easy_perform(curl)==CURLE_OK);
+    long status=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);assert(status==200);
+    std::fclose(file);curl_easy_cleanup(curl);
+    assert(sessions.stop("fixture-actor","default","iptv-vod",compatId)==MediaByteSessionRuntime::Stop::Stopped);
+    assert(!compatSource->available()&& !sources.lookup(compatId));
+    assert(!std::filesystem::exists(std::filesystem::path(directory)/compatId));
+    denied.headers["Cookie"]=cookieValue;
+    assert(gateway.handleRequest(denied).statusCode==401);
     stop.store(true);
     server.join();
     assert(listenerResult==0);

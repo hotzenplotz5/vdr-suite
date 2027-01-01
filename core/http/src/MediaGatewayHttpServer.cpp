@@ -29,6 +29,7 @@ constexpr const char* RecordingStreamSuffix = "/recording/stream.mp4";
 constexpr const char* BitmapSubtitleMarker = "/recording/subtitles/";
 constexpr const char* MusicAudioSuffix = "/music/audio";
 constexpr const char* VodVideoSuffix = "/vod/video";
+constexpr const char* VodStreamSuffix = "/vod/stream.mp4";
 
 bool safeIdentifier(const std::string& value)
 {
@@ -52,6 +53,7 @@ struct MediaPath
     std::string subtitleTrackId;
     bool musicAudio = false;
     bool vodVideo = false;
+    bool vodStream = false;
     std::string sessionId;
     std::string artifactName;
 };
@@ -104,6 +106,14 @@ MediaPath parseMediaPath(const std::string& path)
         path.compare(path.size()-vodSuffix.size(),vodSuffix.size(),vodSuffix)==0) {
         result.sessionId=path.substr(prefix.size(),path.size()-prefix.size()-vodSuffix.size());
         result.vodVideo=true;
+        result.valid=result.publicV1 && safeIdentifier(result.sessionId);
+        return result;
+    }
+    const std::string vodStreamSuffix(VodStreamSuffix);
+    if (path.size() > prefix.size() + vodStreamSuffix.size() &&
+        path.compare(path.size()-vodStreamSuffix.size(),vodStreamSuffix.size(),vodStreamSuffix)==0) {
+        result.sessionId=path.substr(prefix.size(),path.size()-prefix.size()-vodStreamSuffix.size());
+        result.vodStream=true;
         result.valid=result.publicV1 && safeIdentifier(result.sessionId);
         return result;
     }
@@ -405,7 +415,8 @@ HttpServerResponse MediaGatewayHttpServer::handleRequest(
 
     if (mediaPath.musicAudio || mediaPath.vodVideo) {
         const auto profile=mediaPath.vodVideo?"vod-progressive-direct":"music-audio-direct";
-        if (lease->presentationProfileId!=profile)
+        if (lease->presentationProfileId!=profile &&
+            !(mediaPath.vodVideo && lease->presentationProfileId=="progressive-fmp4"))
             return jsonError(409,mediaPath.vodVideo?"media_presentation_not_vod_video":"media_presentation_not_music_audio");
         const auto source=fileSources_?fileSources_->lookup(mediaPath.sessionId):nullptr;
         const auto unavailable=mediaPath.vodVideo?"vod_source_unavailable":"music_source_unavailable";
@@ -461,6 +472,26 @@ HttpServerResponse MediaGatewayHttpServer::handleRequest(
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin";
         response.headers["X-Accel-Buffering"] = "no";
         response.streamBodyPath = streamPath;
+        return response;
+    }
+
+    if (mediaPath.vodStream) {
+        // The same authorized VOD resource owns the private source and
+        // adapted FIFO. Neither an unrelated recording nor a Live session
+        // acquires a VOD source through this path.
+        const auto source=fileSources_?fileSources_->lookup(mediaPath.sessionId):nullptr;
+        if (lease->presentationProfileId!="progressive-fmp4" || !source || !source->available())
+            return jsonError(409,"vod_stream_unavailable");
+        const auto path=workspaceFifoPath(workspaceRoot_,lease->workspaceId,"vod.fmp4");
+        if(path.empty())return jsonError(404,"vod_stream_not_ready");
+        HttpServerResponse response;
+        response.statusCode=200;
+        response.headers["Content-Type"]="video/mp4";
+        response.headers["Cache-Control"]="no-store";
+        response.headers["X-Content-Type-Options"]="nosniff";
+        response.headers["Cross-Origin-Resource-Policy"]="same-origin";
+        response.headers["X-Accel-Buffering"]="no";
+        response.streamBodyPath=path;
         return response;
     }
 
