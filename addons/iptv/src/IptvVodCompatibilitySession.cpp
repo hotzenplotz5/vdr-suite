@@ -20,12 +20,13 @@ public:
         :source_(std::move(source)),workspace_(root){}
     CompatibilitySource(std::unique_ptr<IptvLiveHttpInput> input,int fd,
         MediaPresentationProfile profile,bool mp4,const std::string& root,bool seekAvailable,int target,
-        std::optional<std::int64_t> timestampOffset)
+        std::optional<std::int64_t> timestampOffset,std::optional<int> declaredSeekEnd)
         :workspace_(root),input_(std::move(input)),fd_(fd),profile_(std::move(profile)),mp4_(mp4),hls_(true),
-         seekAvailable_(seekAvailable),target_(target),timestampOffset_(timestampOffset){}
+         seekAvailable_(seekAvailable),target_(target),timestampOffset_(timestampOffset),declaredSeekEnd_(declaredSeekEnd){}
     bool seekAvailable() const{return seekAvailable_;}
     int target() const{return target_;}
     bool timestampShifted() const{return timestampOffset_.has_value();}
+    std::optional<int> declaredSeekEnd() const{return declaredSeekEnd_;}
     ~CompatibilitySource() override {revoke();}
     std::uint64_t size() const override{return source_?source_->size():0;}
     const std::string& contentType() const override{return source_?source_->contentType():mp4Type_;}
@@ -110,6 +111,7 @@ private:
     bool seekAvailable_=false;
     int target_=0;
     std::optional<std::int64_t> timestampOffset_;
+    std::optional<int> declaredSeekEnd_;
     mutable std::mutex mutex_;
     mutable pid_t pid_=-1;
     mutable bool workerFailed_=false,workerSucceeded_=false;
@@ -182,8 +184,17 @@ std::shared_ptr<CompatibilitySource> prepareVodHls(const std::string& locator,
         timestampOffset=static_cast<std::int64_t>(HlsCopyTimestampBiasSeconds)*1000000-
             static_cast<std::int64_t>(*firstPts);
     }
+    std::optional<int> declaredSeekEnd;
+    if(seekAvailable&&info->declaredDurationMicroseconds){
+        // Integer targets strictly below the existing manifest limit.
+        // Round up without overflow; leave unrepresentable windows unknown.
+        const auto us=*info->declaredDurationMicroseconds;
+        const auto end=us/1000000+(us%1000000!=0);
+        if(end>0&&end<=static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
+            declaredSeekEnd=static_cast<int>(end);
+    }
     auto owner=std::make_shared<CompatibilitySource>(std::move(input),fd,profile,info->fragmentedMp4,root,
-        seekAvailable,targetSeconds,timestampOffset);
+        seekAvailable,targetSeconds,timestampOffset,declaredSeekEnd);
     reader.fd=-1;
     return owner;
 }
@@ -214,7 +225,7 @@ ApiResponse createVodHlsSession(MediaByteSessionRuntime& sessions,const std::str
     }
     return vodSessionResponse(sessions,actor,request,created,progress,true,0,
         (target>0||request.seekCompatibility)?std::optional<int>(target):std::nullopt,
-        target>0?std::optional<int>(-HlsCopyTimestampBiasSeconds):std::nullopt,owner->seekAvailable());
+        target>0?std::optional<int>(-HlsCopyTimestampBiasSeconds):std::nullopt,owner->seekAvailable(),owner->declaredSeekEnd());
 }
 
 ApiResponse createVodCompatibilitySession(MediaByteSessionRuntime& sessions,const std::string& actor,

@@ -1208,7 +1208,7 @@ async function runVod(){
   window.MediaSource=hlsMse;window.ReadableStream=hlsReadable;window.fetch=hlsFetch;
   const hlsRequests=[];
   const hlsResource={id:movieResource,title:'HLS fixture',resume:true};
-  let hlsCheckpoint=0,hlsRevision=0,hlsSeekEnabled=false,hlsWorkerFinished=false,hlsCompleted=false;
+  let hlsCheckpoint=0,hlsRevision=0,hlsSeekEnabled=false,hlsWorkerFinished=false,hlsCompleted=false,hlsWindow;
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
     const body=JSON.parse(options.body);hlsRequests.push(body);
     if(body.operation==='stop')return {mediaSession:{id:body.sessionId,state:'ended'}};
@@ -1222,7 +1222,7 @@ async function runVod(){
       {status:422,code:'iptv_vod_direct_mp4_unavailable'});
     if(body.resume&&hlsCheckpoint>0&&!hlsSeekEnabled)throw Object.assign(new Error('resume unavailable'),{status:422});
     const result=sessionFor(body);
-    result.mediaSession.playbackContract.seek={supported:hlsSeekEnabled,mode:'replacement-session-restart'};
+    result.mediaSession.playbackContract.seek={supported:hlsSeekEnabled,mode:'replacement-session-restart',window:hlsWindow};
     const target=body.positionSeconds??(body.resume?hlsCheckpoint:0);
     const playback=result.mediaSession.playbackContract.playback;
     playback.presentationBasePositionSeconds=0;
@@ -1280,28 +1280,53 @@ async function runVod(){
   await deliver(init,null);await deliver(frag,[7,9]);assert.equal(seekVideo.currentTime,8);
   await seekHls.destroy();controlledRead=false;
   console.log('IPTV HLS verified resume, preroll, relative and explicit replacement seek: PASS');
+  // The declared playlist target window is useful before any media bytes
+  // arrive. It remains distinct from actual duration/completion evidence.
+  hlsCheckpoint=0;hlsWindow={startSeconds:0,endSeconds:100};controlledRead=true;
+  const early=realVod(hlsResource,'local');await early.start();await flush();
+  const earlySlider=early.element.find(e=>e.tagName==='input'&&e.type==='range');
+  const earlyClock=early.element.find(e=>e.textContent.includes('(Playlist)'));
+  assert(!earlySlider.hidden&&earlySlider.max==='99'&&earlyClock);
+  assert(earlyClock.textContent.includes('ca. 00:01:40'));
+  earlySlider.value='12';earlySlider.emit('input');
+  assert(earlyClock.textContent.startsWith('00:00:12'));
+  hlsWindow={startSeconds:0,endSeconds:80};
+  const beforeEarly=hlsRequests.length;
+  earlySlider.emit('change');await flush();
+  assert.deepEqual(hlsRequests.slice(beforeEarly).map(r=>r.operation),['stop',undefined]);
+  assert.equal(hlsRequests.at(-1).positionSeconds,12);
+  assert(!earlySlider.hidden&&earlySlider.max==='79');
+  hlsWindow={startSeconds:1,endSeconds:90};
+  earlySlider.value='20';earlySlider.emit('change');await flush();
+  assert.equal(hlsRequests.at(-1).positionSeconds,20);
+  assert(earlySlider.hidden,'malformed replacement window cannot retain previous evidence');
+  await early.destroy();controlledRead=false;hlsWindow=undefined;
+  console.log('IPTV HLS declared early target slider, replacement refresh and invalid window fallback: PASS');
+
   // Measured endpoint is per presentation, not an EXTINF estimate.
   // Terminal index without successful worker evidence must not expose
   // a complete-film slider or mark the resumed source watched.
-  async function hlsTerminal(tail,worker,watchEnd=true,expectDuration=true){
+  async function hlsTerminal(tail,worker,watchEnd=true,expectDuration=true,declared=false){
     hlsCheckpoint=5;hlsCompleted=false;hlsWorkerFinished=worker;controlledRead=true;
     const owner=realVod(hlsResource,'local');await owner.start();await flush();
     const media=owner.element.find(e=>e.tagName==='video');
     const slider=owner.element.find(e=>e.tagName==='input'&&e.type==='range');
-    assert(slider.hidden);
+    assert.equal(slider.hidden,!declared);
     await deliver(init,null);await deliver(frag,[4,40]);
     media.emit('loadedmetadata');media.emit('playing');
     media.currentTime=30;media.emit('timeupdate');await flush();await flush();
     if(tail)await deliver(tail,null);
     const read=copyRead;copyRead=null;assert(read);read({done:true});await flush();await flush();
-    assert(slider.hidden,'EOF alone must not certify total duration');
+    assert.equal(slider.hidden,!declared,'EOF alone must not certify total duration');
     assert(!hlsCompleted);
     media.currentTime=36;media.emit('timeupdate');await flush();await flush();
     assert(!hlsCompleted,'confirmed delivery alone must not mark watched');
     if(worker&&tail===trailer&&expectDuration){
-      assert(!slider.hidden);assert.equal(slider.max,'39');
-      assert.equal(slider.value,'36');
-    }else assert(slider.hidden);
+      assert(!slider.hidden);
+      const max=Math.min(39,declared?hlsWindow.endSeconds-1:39);
+      assert.equal(slider.max,String(max));
+      assert.equal(slider.value,String(Math.min(36,max)));
+    }else assert.equal(slider.hidden,!declared);
     if(watchEnd){media.currentTime=40;media.emit('ended');await flush();await flush();}
     return {owner,media,slider};
   }
@@ -1326,6 +1351,20 @@ async function runVod(){
   assert(terminalHls.slider.hidden,'old endpoint evidence cleared on replacement');
   assert(hlsCompleted,'replacement before playing must retain confirmed completion');
   await terminalHls.owner.destroy();controlledRead=false;
+  hlsWindow={startSeconds:0,endSeconds:100};
+  terminalHls=await hlsTerminal(trailer,false,true,true,true);
+  assert(!hlsCompleted&&terminalHls.slider.max==='99');
+  assert(terminalHls.owner.element.find(e=>e.textContent.includes('(Playlist)')));
+  await terminalHls.owner.destroy();
+  terminalHls=await hlsTerminal(trailer,true,true,true,true);
+  assert(hlsCompleted&&terminalHls.slider.max==='39');
+  assert(!terminalHls.owner.element.find(e=>e.textContent.includes('(Playlist)')));
+  await terminalHls.owner.destroy();
+  hlsWindow={startSeconds:0,endSeconds:30};
+  terminalHls=await hlsTerminal(trailer,true,true,true,true);
+  assert(hlsCompleted&&terminalHls.slider.max==='29');
+  assert(terminalHls.owner.element.find(e=>e.textContent.includes('Playlist-Sprungbereich bis 00:00:29')));
+  await terminalHls.owner.destroy();hlsWindow=undefined;controlledRead=false;
   console.log('IPTV HLS suffix completion and measured-end slider, negative evidence and replacement reset: PASS');
   delete window.MediaSource;delete window.ReadableStream;
   delete window.Blob;delete window.URL;delete window.fetch;delete window.addEventListener;delete window.removeEventListener;

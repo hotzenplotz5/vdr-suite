@@ -1081,7 +1081,7 @@
     const seekSlider=global.document.createElement('input');
     seekSlider.type='range';seekSlider.min='0';seekSlider.step='1';seekSlider.hidden=true;
     seekSlider.setAttribute('aria-label','VOD-Zeitleiste');
-    seekSlider.addEventListener('input',()=>{sliderEditing=true;seekClock.textContent=formatTime(Number(seekSlider.value))+' / '+formatTime(verifiedEndSeconds);});
+    seekSlider.addEventListener('input',()=>{sliderEditing=true;seekClock.textContent=seekClockLabel(Number(seekSlider.value));});
     seekSlider.addEventListener('change',()=>{sliderEditing=false;seekTo(Number(seekSlider.value));});
     seekSlider.addEventListener('blur',()=>{sliderEditing=false;updateSeekControls();});
     function seekButton(label,action){
@@ -1102,7 +1102,7 @@
     let finiteEnd=false,completionAttempted=false,completionConfirmed=false;
     // Duration evidence belongs to this exact presentation only. A
     // replacement may resolve a different provider timeline.
-    let measuredEndSeconds=null,verifiedEndSeconds=null,sliderEditing=false;
+    let measuredEndSeconds=null,verifiedEndSeconds=null,declaredSeekEnd=null,sliderEditing=false;
     function currentSeekPosition(){
       if(played&&metadataReady&&resumePositionReady){
         const position=Math.floor(presentationBase+video.currentTime);
@@ -1110,12 +1110,22 @@
       }
       return seekPosition;
     }
+    function seekClockLabel(position){
+      if(Number.isFinite(verifiedEndSeconds)){
+        const limit=Number.isFinite(declaredSeekEnd)&&declaredSeekEnd<Math.ceil(verifiedEndSeconds)?
+          ' (Playlist-Sprungbereich bis '+formatTime(declaredSeekEnd-1)+')':'';
+        return formatTime(position)+' / '+formatTime(verifiedEndSeconds)+limit;
+      }
+      return formatTime(position)+(Number.isFinite(declaredSeekEnd)?
+        ' / ca. '+formatTime(declaredSeekEnd)+' (Playlist)':'');
+    }
     function updateSeekControls(){
       seekRow.hidden=!compatibility||!seekAvailable||destroyed;
       const position=currentSeekPosition();
-      const known=Number.isFinite(verifiedEndSeconds)&&verifiedEndSeconds>0;
-      const lastTarget=known?Math.ceil(verifiedEndSeconds)-1:0;
-      if(!sliderEditing)seekClock.textContent=formatTime(position)+(known?' / '+formatTime(verifiedEndSeconds):'');
+      const end=Math.min(verifiedEndSeconds??Infinity,declaredSeekEnd??Infinity);
+      const known=Number.isFinite(end)&&end>0;
+      const lastTarget=known?Math.ceil(end)-1:0;
+      if(!sliderEditing)seekClock.textContent=seekClockLabel(position);
       seekSlider.hidden=!known||lastTarget<=0||seekRow.hidden;
       if(known){
         seekSlider.max=String(lastTarget);
@@ -1272,7 +1282,7 @@
       seekAvailable=false;presentationBase=0;resumePositionReady=true;switching=false;
       progress=null;progressWritable=false;scheduled=null;progressTail=Promise.resolve();
       played=false;metadataReady=false;ended=false;finiteEnd=false;completionAttempted=false;completionConfirmed=false;
-      measuredEndSeconds=null;verifiedEndSeconds=null;sliderEditing=false;updateSeekControls();
+      measuredEndSeconds=null;verifiedEndSeconds=null;declaredSeekEnd=null;sliderEditing=false;updateSeekControls();
     }
     function seekTo(target){
       if(destroyed||switching||!activeId||!compatibility||!seekAvailable)return;
@@ -1389,6 +1399,12 @@
           seekPosition=target;
           seekAvailable=session.playbackContract.seek?.supported===true&&
             session.playbackContract.seek.mode==='replacement-session-restart';
+          const window=session.playbackContract.seek?.window;
+          // Optional declared target range; do not treat it as media duration.
+          // Malformed or absent evidence leaves the existing time controls.
+          if(seekAvailable&&window?.startSeconds===0&&Number.isSafeInteger(window.endSeconds)&&
+              window.endSeconds>0&&window.endSeconds<=2147483647)
+            declaredSeekEnd=window.endSeconds;
           updateSeekControls();
         }
         if(validProgress(session.progress)){progress=session.progress;progressWritable=true;resource.onProgress?.(progress);}

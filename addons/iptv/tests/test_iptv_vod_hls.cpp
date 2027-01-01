@@ -68,6 +68,8 @@ void sessionTests(const std::string& base,const std::string& directory){
         request->seekCompatibility=false;request->resumeCompatibility=true;progress.positionSeconds=0;
         const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
         assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
+        assert(response.body.find("\"durationSeconds\":null")!=std::string::npos);
+        assert(response.body.find("\"window\":{\"startSeconds\":0,\"endSeconds\":10}")!=std::string::npos);
         assert(response.body.find("synthetic-secret")==std::string::npos);
         const auto from=response.body.find("\"id\":\"")+6;
         const auto id=response.body.substr(from,response.body.find('"',from)-from);
@@ -106,6 +108,8 @@ void sessionTests(const std::string& base,const std::string& directory){
         if(name=="fmp4"){request->resumeCompatibility=false;request->seekCompatibility=true;request->positionSeconds=5;}
         const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
         assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
+        assert(response.body.find("\"durationSeconds\":null")!=std::string::npos);
+        assert(response.body.find("\"window\":{\"startSeconds\":0,\"endSeconds\":10}")!=std::string::npos);
         assert(response.body.find("\"presentationTimestampOffsetSeconds\":-60")!=std::string::npos);
         assert(response.body.find("\"positionSeconds\":5")!=std::string::npos);
         assert(response.body.find("replacement-session-restart")!=std::string::npos);
@@ -190,6 +194,8 @@ void sessionTests(const std::string& base,const std::string& directory){
     request->resumeCompatibility=false;
     const auto response=createVodHlsSession(sessions,"fixture-actor",*request,cancelled,std::nullopt);
     assert(response.statusCode==201);
+    assert(response.body.find("\"window\"")==std::string::npos);
+    assert(response.body.find("\"durationSeconds\":null")!=std::string::npos);
     const auto from=response.body.find("\"id\":\"")+6;
     const auto id=response.body.substr(from,response.body.find('"',from)-from);
     assert(!sessions.presentationCompleted(id));
