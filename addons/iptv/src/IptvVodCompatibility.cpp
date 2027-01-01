@@ -3,9 +3,12 @@
 #include "IptvVodHttpSource.h"
 #include "MediaPresentationSelector.h"
 #include "MediaProcessRunner.h"
+#include "MediaAccessCredentialHttp.h"
+#include "FfmpegLiveStreamCommandBuilder.h"
 
 #include <algorithm>
 #include <cerrno>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -65,5 +68,75 @@ MediaPresentationProfile selectVodEbmlProfile(const FfprobeRecordingResult& prob
     compatible.audioCodecs.erase(std::remove_if(compatible.audioCodecs.begin(), compatible.audioCodecs.end(),
         [](auto c){return c != MediaCodec::Aac;}), compatible.audioCodecs.end());
     return policy.apply(MediaPresentationSelector().select(source, compatible));
+}
+
+static int openVodSeekInput(const IssuedMediaSession& session, int localMediaPort,
+    std::uint64_t positionMs)
+{
+    // Match the existing issuer's opaque id and URL-safe secret alphabet.
+    // This is script syntax validation, not a second authorization decision.
+    const auto identifier = [](const std::string& value, const char* prefix) {
+        return value.size() == 35 && value.compare(0, 3, prefix) == 0 &&
+            std::all_of(value.begin()+3, value.end(), [](unsigned char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            });
+    };
+    const auto& credential = session.accessCredential;
+    if (localMediaPort <= 0 || localMediaPort > 65535 ||
+        !identifier(session.sessionId, "ms_") || !identifier(session.grantId, "mg_") ||
+        credential.size() != 79 || credential.compare(0, 35, session.grantId) != 0 ||
+        credential[35] != '.' ||
+        !std::all_of(credential.begin()+36, credential.end(), [](unsigned char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '-' || c == '_';
+        })) return -1;
+
+    const auto fraction = std::to_string(1000 + positionMs % 1000).substr(1);
+    std::string script = "ffconcat version 1.0\nfile 'http://127.0.0.1:" +
+        std::to_string(localMediaPort) + "/api/v1/media/sessions/" + session.sessionId +
+        "/vod/video'\ninpoint " + std::to_string(positionMs / 1000) + "." + fraction +
+        "\noption headers '" + MediaAccessCredentialHttp::AuthorizationHeader + ": Bearer ";
+    script += credential;
+    script += "'\noption http_proxy none\noption max_redirects 0\noption seekable 1\n"
+        "option icy 0\noption rw_timeout 5000000\n"
+        "option format_whitelist matroska,webm\noption protocol_whitelist http,tcp\n";
+
+    // One small fixed script fits in a pipe, with no named credential file
+    // and no credential in argv or an environment variable.
+    int descriptors[2] = {-1, -1};
+    const bool opened = ::pipe2(descriptors, O_CLOEXEC) == 0;
+    std::size_t offset = 0;
+    if (opened) {
+        while (offset < script.size()) {
+            const auto count = ::write(descriptors[1], script.data()+offset, script.size()-offset);
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) break;
+            offset += static_cast<std::size_t>(count);
+        }
+        ::close(descriptors[1]);
+    }
+    const bool complete = opened && offset == script.size();
+    volatile char* bytes = script.data();
+    for (std::size_t i = 0; i < script.size(); ++i) bytes[i] = 0;
+    if (!complete) {
+        if (opened) ::close(descriptors[0]);
+        return -1;
+    }
+    return descriptors[0];
+}
+
+pid_t startVodSeekWorker(const IssuedMediaSession& session, int localMediaPort,
+    std::uint64_t positionMs, const MediaPresentationProfile& profile,
+    const std::string& workingDirectory, const std::string& outputPath,
+    const std::string& logPath)
+{
+    const auto plan = FfmpegLiveStreamCommandBuilder().buildInheritedMatroskaSeek(profile,outputPath);
+    if (!plan.valid) return -1;
+    const int fd = openVodSeekInput(session,localMediaPort,positionMs);
+    if (fd < 0) return -1;
+    const auto child = MediaProcessRunner().spawnLogged(plan.argv,workingDirectory,logPath,fd,
+        MediaProcessEnvironment::WithoutFfmpegReport);
+    ::close(fd);
+    return child;
 }
 }

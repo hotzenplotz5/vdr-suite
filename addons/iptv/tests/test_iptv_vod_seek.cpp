@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "Database.h"
+#include "FfmpegLiveStreamCommandBuilder.h"
+#include "IptvVodCompatibility.h"
+#include "IptvVodHttpSource.h"
+#include "MediaAccessGrantAuthenticator.h"
+#include "MediaByteSessionRuntime.h"
+#include "MediaGatewayHttpServer.h"
+#include "MediaHlsArtifactReader.h"
+#include "MediaProcessRunner.h"
+#include "MediaRouteLeaseRepository.h"
+#include "SimpleHttpListener.h"
+
+#include <arpa/inet.h>
+#include <atomic>
+#include <cassert>
+#include <cstdlib>
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <sys/wait.h>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
+
+namespace {
+class Fallback : public IHttpServer {
+    HttpServerResponse handleRequest(const HttpServerRequest&) const override {
+        HttpServerResponse response; response.statusCode=404; return response;
+    }
+};
+}
+
+int main(int argc, char** argv)
+{
+    using namespace vdrsuite::iptv;
+    assert(argc == 4);
+    const int port = std::stoi(argv[2]);
+    const std::string directory = argv[3];
+    auto source = IptvVodHttpSource::open(argv[1],
+        MediaByteSource::Clock::now()+std::chrono::minutes(2));
+    assert(source && source->contentType() == "video/x-matroska");
+    const auto probe = probeVodEbml(*source);
+    assert(probe.valid && probe.source.videoStreams.size() == 1);
+    ClientMediaCapabilities client;
+    client.protocols = {MediaDeliveryProtocol::Progressive};
+    client.containers = {MediaContainer::Fmp4};
+    client.videoCodecs = {MediaCodec::H264};
+    client.audioCodecs = {MediaCodec::Aac};
+    const auto profile = selectVodEbmlProfile(probe, client, MediaTranscodePolicy{});
+    assert(profile.available && profile.adaptationClass == MediaAdaptationClass::Remux);
+    // FFprobe itself has no credential, so inject the report environment
+    // only after it exits. The credential-bearing child must suppress it.
+    const std::string report="file="+directory+"/private-report.log:level=48";
+    assert(::setenv("FFREPORT",report.c_str(),1)==0);
+
+    Database db; assert(db.open(":memory:"));
+    MediaSessionRepository repository(db); assert(repository.ensureSchema());
+    MediaSessionIssuanceService issuer(repository);
+    MediaRouteLeaseRepository routes(db);
+    MediaAccessGrantAuthenticator auth(repository,300,60);
+    MediaHlsArtifactReader artifacts(directory);
+    MediaFileSourceRegistry sources;
+    MediaByteSessionRuntime sessions(repository,issuer,sources);
+    const MediaSessionIssuanceRequest request{"fixture-actor","default","iptv-vod",
+        "fixture-resource","vod-progressive-direct","iptv",300};
+    auto created = sessions.create(request,source,"iptv_vod");
+    assert(created.status == 201 && created.issuance.issued);
+    auto& session = created.issuance.session;
+
+    MediaGatewayHttpServer gateway(std::make_unique<Fallback>(),auth,routes,artifacts,
+        directory,nullptr,[&](const std::string& id,const std::string& actor,
+        const std::string& backend,bool publicPath){
+            const auto stored=repository.findSession(id);
+            return publicPath && stored && stored->actorId==actor &&
+                stored->backendId==backend && stored->resourceKind=="iptv-vod" && sources.lookup(id);
+        },&sources);
+
+    std::atomic<bool> stop{false};
+    SimpleHttpListener listener("127.0.0.1",port,gateway,[&]{return stop.load();});
+    int listenerResult=-1;
+    std::thread server([&]{listenerResult=listener.runUntilStopped();});
+    bool ready=false;
+    for(int attempt=0;attempt<100&&!ready;++attempt) {
+        const int fd=::socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);
+        assert(fd>=0);
+        sockaddr_in address{};address.sin_family=AF_INET;
+        address.sin_port=htons(static_cast<uint16_t>(port));
+        address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        ready=::connect(fd,reinterpret_cast<sockaddr*>(&address),sizeof(address))==0;
+        ::close(fd);
+        if(!ready)std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    assert(ready);
+
+    const auto plan = FfmpegLiveStreamCommandBuilder().buildInheritedMatroskaSeek(
+        profile,directory+"/seek.mp4");
+    assert(plan.valid);
+    for(const auto& arg:plan.argv) {
+        assert(arg.find(session.accessCredential)==std::string::npos);
+        assert(arg.find(argv[1])==std::string::npos);
+        assert(arg.find(session.sessionId)==std::string::npos);
+    }
+    const auto run = [&](bool revoked){
+        const std::string output=directory+(revoked?"/revoked.mp4":"/seek.mp4");
+        const std::string log=directory+(revoked?"/revoked.log":"/seek.log");
+        MediaProcessRunner runner;
+        const pid_t child=startVodSeekWorker(session,port,30000,profile,directory,output,log);
+        assert(child>0);
+        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        int status=0;
+        pid_t waited=0;
+        do {
+            waited=::waitpid(child,&status,WNOHANG);
+            if(waited==0)std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        } while((waited==0 || (waited<0 && errno==EINTR)) && std::chrono::steady_clock::now()<end);
+        if(waited!=child)runner.terminateAndWait(child,std::chrono::milliseconds(50));
+        std::ifstream input(log);
+        std::ostringstream content; content<<input.rdbuf();
+        assert(content.str().find(session.accessCredential)==std::string::npos);
+        assert(content.str().find(argv[1])==std::string::npos);
+        if(!revoked && (waited!=child || !WIFEXITED(status) || WEXITSTATUS(status)!=0))
+            std::cerr<<content.str();
+        return waited==child && WIFEXITED(status) && WEXITSTATUS(status)==0;
+    };
+    assert(startVodSeekWorker(session,-1,30000,profile,directory,
+        directory+"/invalid.mp4",directory+"/invalid.log")==-1);
+    IssuedMediaSession invalid;
+    invalid.sessionId=session.sessionId;
+    invalid.grantId=session.grantId;
+    invalid.accessCredential=session.accessCredential;
+    invalid.accessCredential.back()='\n';
+    assert(startVodSeekWorker(invalid,port,30000,profile,directory,
+        directory+"/invalid.mp4",directory+"/invalid.log")==-1);
+    auto result=run(false);
+    assert(result);
+    assert(source->recentlyRead(std::chrono::seconds(10)));
+    assert(sessions.stop("fixture-actor","default","iptv-vod",session.sessionId)==
+        MediaByteSessionRuntime::Stop::Stopped);
+    assert(!source->available());
+    // The exact same credential is no longer usable after canonical stop.
+    result=run(true);
+    assert(!result);
+    stop.store(true);
+    server.join();
+    assert(listenerResult==0);
+    std::cout<<"IPTV seek worker through existing authenticated MediaGateway: PASS\n";
+}

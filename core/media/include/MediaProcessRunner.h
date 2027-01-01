@@ -28,6 +28,10 @@ struct MediaProcessLimits
     int niceAdjustment = 0; // Optional lower CPU priority for speculative work.
 };
 
+// Preserve existing process environments; a credential-bearing FFmpeg input
+// must not inherit FFREPORT, which can create verbose protocol traces.
+enum class MediaProcessEnvironment { Inherit, WithoutFfmpegReport };
+
 class MediaProcessRunner
 {
 public:
@@ -45,7 +49,8 @@ public:
         const std::vector<std::string>& argv,
         const std::string& workingDirectory,
         const std::string& logPath,
-        int inputFd = -1) const;
+        int inputFd = -1,
+        MediaProcessEnvironment environment = MediaProcessEnvironment::Inherit) const;
 
     bool terminateAndWait(
         pid_t pid,

@@ -22,7 +22,7 @@ enum class FfmpegLiveStreamReadTimeoutPolicy
 
 class FfmpegLiveStreamCommandBuilder
 {
-    enum class InputFormat { MpegTs, FragmentedMp4, Matroska };
+    enum class InputFormat { MpegTs, FragmentedMp4, Matroska, MatroskaSeekConcat };
 public:
     FfmpegLiveStreamCommandPlan build(
         const MediaPresentationProfile& profile,
@@ -67,6 +67,16 @@ public:
                           FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, InputFormat::Matroska);
     }
 
+    // A trusted owner supplies a single generated concat script on stdin.
+    // Its private HTTP headers and inpoint are never command-line arguments.
+    // Only the existing MediaGateway can authorize the source.
+    FfmpegLiveStreamCommandPlan buildInheritedMatroskaSeek(
+        const MediaPresentationProfile& profile, const std::string& outputPath) const
+    {
+        return buildInput(profile, "pipe:0", outputPath,
+                          FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, InputFormat::MatroskaSeekConcat);
+    }
+
     // An already connected TS descriptor can come from the IPTV input owner,
     // with no synthetic socket pathname and no network URL in argv.
     FfmpegLiveStreamCommandPlan buildInheritedTs(
@@ -101,7 +111,7 @@ private:
             "/usr/bin/ffmpeg",
             "-nostdin",
             "-hide_banner",
-            "-loglevel", "warning",
+            "-loglevel", format == InputFormat::MatroskaSeekConcat ? "error" : "warning",
             "-y"
         };
 
@@ -150,11 +160,14 @@ private:
             });
         }
 
-        if (format != InputFormat::MpegTs)
+        if (format == InputFormat::MatroskaSeekConcat)
+            plan.argv.insert(plan.argv.end(), {"-xerror", "-protocol_whitelist", "pipe,http,tcp", "-safe", "0"});
+        else if (format != InputFormat::MpegTs)
             plan.argv.insert(plan.argv.end(), {"-protocol_whitelist", "pipe"});
         if (format == InputFormat::FragmentedMp4)
             plan.argv.insert(plan.argv.end(), {"-enable_drefs", "0"});
         const char* demuxer = format == InputFormat::FragmentedMp4 ? "mov" :
+            format == InputFormat::MatroskaSeekConcat ? "concat" :
             format == InputFormat::Matroska ? "matroska" : "mpegts";
         plan.argv.insert(plan.argv.end(), {"-f", demuxer, "-i", input});
 

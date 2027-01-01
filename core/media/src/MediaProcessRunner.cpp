@@ -274,7 +274,8 @@ pid_t MediaProcessRunner::spawnLogged(
     const std::vector<std::string>& argv,
     const std::string& workingDirectory,
     const std::string& logPath,
-    int inputFd) const
+    int inputFd,
+    MediaProcessEnvironment environment) const
 {
     if (!validInvocation(argv, workingDirectory) ||
         logPath.empty() || logPath.front() != '/') {
@@ -282,6 +283,14 @@ pid_t MediaProcessRunner::spawnLogged(
     }
 
     const std::vector<char*> arguments = mutableArgv(argv);
+    std::vector<std::string> inherited;
+    if (environment == MediaProcessEnvironment::WithoutFfmpegReport) {
+        for (char** item = ::environ; *item; ++item) {
+            std::string value(*item);
+            if (value.rfind("FFREPORT=", 0) != 0) inherited.push_back(std::move(value));
+        }
+    }
+    const auto childEnvironment = mutableArgv(inherited);
     const long maximumDescriptor = maximumOpenDescriptor();
     const pid_t pid = ::fork();
     if (pid < 0) {
@@ -310,7 +319,10 @@ pid_t MediaProcessRunner::spawnLogged(
         if (sourceFd != STDIN_FILENO) ::close(sourceFd);
         ::close(logFd);
         closeInheritedDescriptors(maximumDescriptor);
-        ::execv(argv.front().c_str(), arguments.data());
+        if (environment == MediaProcessEnvironment::WithoutFfmpegReport)
+            ::execve(argv.front().c_str(), arguments.data(), childEnvironment.data());
+        else
+            ::execv(argv.front().c_str(), arguments.data());
         _exit(127);
     }
 
