@@ -764,7 +764,17 @@
                 boxTypeAt(pending,n-12)==='mfro'&&uint32At(pending,n-4)===n;
               try {
                 mediaSource.endOfStream();
-                if(completeTrailer&&typeof onFiniteEnd==='function')onFiniteEnd();
+                if(completeTrailer&&typeof onFiniteEnd==='function'){
+                  // EOS resolves MSE duration from the media that was
+                  // actually appended, including the applied timestamp
+                  // offset. Never use an in-progress Infinity or an estimate.
+                  const duration=mediaSource.duration;
+                  const ranges=sourceBuffer.buffered;
+                  const last=ranges?.length?ranges.end(ranges.length-1):null;
+                  const measured=Number.isFinite(duration)&&duration>0&&Number.isFinite(last)&&
+                    last>0&&Math.abs(duration-last)<=CONTINUOUS_BUFFER_EPSILON_SECONDS?duration:null;
+                  onFiniteEnd(measured);
+                }
               } catch (error) {}
             }
           });
@@ -1068,6 +1078,12 @@
     const seekClock=global.document.createElement('span');
     const seekInput=global.document.createElement('input');
     seekInput.type='text';seekInput.placeholder='HH:MM:SS';seekInput.setAttribute('aria-label','VOD-Zielzeit');
+    const seekSlider=global.document.createElement('input');
+    seekSlider.type='range';seekSlider.min='0';seekSlider.step='1';seekSlider.hidden=true;
+    seekSlider.setAttribute('aria-label','VOD-Zeitleiste');
+    seekSlider.addEventListener('input',()=>{sliderEditing=true;seekClock.textContent=formatTime(Number(seekSlider.value))+' / '+formatTime(verifiedEndSeconds);});
+    seekSlider.addEventListener('change',()=>{sliderEditing=false;seekTo(Number(seekSlider.value));});
+    seekSlider.addEventListener('blur',()=>{sliderEditing=false;updateSeekControls();});
     function seekButton(label,action){
       const button=global.document.createElement('button');button.type='button';button.textContent=label;
       button.addEventListener('click',action);return button;
@@ -1075,7 +1091,7 @@
     const seekBack=seekButton('−30 s',()=>seekTo(Math.max(0,currentSeekPosition()-30)));
     const seekForward=seekButton('+30 s',()=>seekTo(currentSeekPosition()+30));
     const seekGo=seekButton('Springen',()=>seekTo(parseTime(seekInput.value)));
-    for(const element of [seekClock,seekBack,seekForward,seekInput,seekGo])seekRow.appendChild(element);
+    for(const element of [seekClock,seekSlider,seekBack,seekForward,seekInput,seekGo])seekRow.appendChild(element);
     panel.appendChild(seekRow);
     let destroyed = false, keepalive = false, activeId = '', pending = null, stopping = Promise.resolve();
     let progress = null, progressWritable = false, progressTail = Promise.resolve(), scheduled = null;
@@ -1084,6 +1100,9 @@
     let resumeCompatibility=false, allowRestart=false, presentationBase=0, resumePositionReady=true;
     let seekAvailable=false,seekTarget=null,seekPosition=0;
     let finiteEnd=false,completionAttempted=false,completionConfirmed=false;
+    // Duration evidence belongs to this exact presentation only. A
+    // replacement may resolve a different provider timeline.
+    let measuredEndSeconds=null,verifiedEndSeconds=null,sliderEditing=false;
     function currentSeekPosition(){
       if(played&&metadataReady&&resumePositionReady){
         const position=Math.floor(presentationBase+video.currentTime);
@@ -1093,8 +1112,16 @@
     }
     function updateSeekControls(){
       seekRow.hidden=!compatibility||!seekAvailable||destroyed;
-      seekClock.textContent=formatTime(currentSeekPosition());
-      for(const element of [seekBack,seekForward,seekInput,seekGo])element.disabled=switching||!activeId||destroyed;
+      const position=currentSeekPosition();
+      const known=Number.isFinite(verifiedEndSeconds)&&verifiedEndSeconds>0;
+      const lastTarget=known?Math.ceil(verifiedEndSeconds)-1:0;
+      if(!sliderEditing)seekClock.textContent=formatTime(position)+(known?' / '+formatTime(verifiedEndSeconds):'');
+      seekSlider.hidden=!known||lastTarget<=0||seekRow.hidden;
+      if(known){
+        seekSlider.max=String(lastTarget);
+        if(!sliderEditing)seekSlider.value=String(Math.min(lastTarget,position));
+      }
+      for(const element of [seekBack,seekForward,seekInput,seekGo,seekSlider])element.disabled=switching||!activeId||destroyed;
     }
     function supportsVodCompatibility(){
       return supportsContinuousFmp4Mse()&&global.MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
@@ -1159,7 +1186,12 @@
       progressTail=progressTail.then(()=>{
         if(!progressWritable)return;
         return progressRequest(id,sample,'progress',false).then(r=>{
-          if(!acceptProgress(r,sample)||!completionProbe)return;
+          if(!acceptProgress(r,sample))return;
+          if(!destroyed&&!switching&&activeId===id&&finiteEnd&&r.presentationCompleted===true&&
+              Number.isFinite(measuredEndSeconds)&&measuredEndSeconds>0){
+            verifiedEndSeconds=measuredEndSeconds;updateSeekControls();
+          }
+          if(!completionProbe)return;
           // Only the canonical owner may promote a real browser end after
           // receiving a complete trailer AND the server's successful exit.
           // An unconfirmed worker leaves the actual played position intact.
@@ -1239,12 +1271,16 @@
       compatibility=true;resumeCompatibility=resume;seekTarget=target;seekPosition=target??0;
       seekAvailable=false;presentationBase=0;resumePositionReady=true;switching=false;
       progress=null;progressWritable=false;scheduled=null;progressTail=Promise.resolve();
-      played=false;metadataReady=false;ended=false;finiteEnd=false;completionAttempted=false;completionConfirmed=false;updateSeekControls();
+      played=false;metadataReady=false;ended=false;finiteEnd=false;completionAttempted=false;completionConfirmed=false;
+      measuredEndSeconds=null;verifiedEndSeconds=null;sliderEditing=false;updateSeekControls();
     }
     function seekTo(target){
       if(destroyed||switching||!activeId||!compatibility||!seekAvailable)return;
       if(!Number.isSafeInteger(target)||target<0||target>2147483647){
         status.textContent='Bitte eine gültige Zielzeit eingeben.';return;
+      }
+      if(Number.isFinite(verifiedEndSeconds)&&target>=verifiedEndSeconds){
+        status.textContent='Zielzeit liegt hinter dem bestätigten Filmende.';return;
       }
       const previousId=activeId;
       seekPosition=currentSeekPosition();
@@ -1361,7 +1397,14 @@
         if(compatibility){
           continuousTransport=createContinuousFmp4Mse(video,path,error=>{
             if(!destroyed&&!switching){status.textContent='Kompatibilitätsstream fehlgeschlagen: '+text(error?.message);void destroy();}
-          },true,true,false,true,initialPlayback,()=>{finiteEnd=true;});
+          },true,true,false,true,initialPlayback,measured=>{
+            if(destroyed||switching)return;
+            finiteEnd=true;
+            const sourceEnd=Number.isFinite(measured)?presentationBase+measured:null;
+            measuredEndSeconds=Number.isFinite(sourceEnd)&&sourceEnd>0&&sourceEnd<=2147483647?sourceEnd:null;
+            // A browser may enqueue ended in the same turn as EOS.
+            if(ended)void save(true);
+          });
           if(!continuousTransport)throw new Error('compatibility_transport_unavailable');
           status.textContent='Kompatibilitätswiedergabe wird geladen …';
         }else{

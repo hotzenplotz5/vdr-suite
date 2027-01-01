@@ -117,17 +117,72 @@ void sessionTests(const std::string& base,const std::string& directory){
         get.headers["Cookie"]=cookie.substr(0,cookie.find(';'));
         const auto stream=gateway.handleRequest(get);
         assert(stream.statusCode==200&&!stream.streamBodyPath.empty());
+        auto evidenceRequest=*request;
+        evidenceRequest.operation="progress";evidenceRequest.sessionId=id;
+        evidenceRequest.positionSeconds=10;evidenceRequest.operationId="verified-hls-end";
+        int calls=0;
+        const VodProgressUpdate progressUpdate=[&](const std::string&,const std::string&,const std::string&,
+            int position,bool completed,const std::string&,std::int64_t revision){
+            assert(position==(completed?0:10));++calls;
+            return ContinueWatchingMutationResult{ContinueWatchingMutationStatus::applied,revision+1};
+        };
+        const auto pending=updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate);
+        assert(pending.statusCode==200&&pending.body.find("presentationCompleted")==std::string::npos);
+        assert(updateVodSessionProgress(sessions,"foreign-actor",evidenceRequest,progressUpdate).statusCode==404&&calls==1);
         std::ifstream input(stream.streamBodyPath,std::ios::binary);
         std::ofstream output(directory+"/runtime-"+name+".mp4",std::ios::binary);
         output<<input.rdbuf();output.close();
-        // A suffix must not assert full acquisition/completion.
+        // Verified suffix delivery + successful child exit confirm THIS
+        // presentation, not full acquisition from source zero. The server
+        // only returns evidence, not an automatic watched mutation.
+        for(int i=0;i<100&&!sessions.presentationCompleted(id);++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        assert(sessions.presentationCompleted(id));
+        evidenceRequest.expectedRevision=1;evidenceRequest.operationId="confirmed-hls-end";
+        const auto terminal=updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate);
+        assert(terminal.statusCode==200&&terminal.body.find("\"presentationCompleted\":true")!=std::string::npos);
+        assert(terminal.body.find("\"completed\":false")!=std::string::npos&&calls==2);
+        evidenceRequest.expectedRevision=2;evidenceRequest.operationId="watched-hls";
+        evidenceRequest.completed=true;evidenceRequest.positionSeconds=0;
+        const auto watched=updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate);
+        assert(watched.statusCode==200&&watched.body.find("\"completed\":true")!=std::string::npos&&calls==3);
+        assert(sessions.stop("fixture-actor","default","iptv-vod",id)==MediaByteSessionRuntime::Stop::Stopped);
+        assert(gateway.handleRequest(get).statusCode==401&&!sessions.presentationCompleted(id));
+        assert(updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate).statusCode==404&&calls==3);
+        ::unsetenv("FFREPORT");
+        std::cout<<"HLS "<<name<<" replacement MediaSession, suffix completion evidence + authorized CAS: PASS\n";
+    }
+    request->seekCompatibility=false;request->resumeCompatibility=false;
+    // Actual later-start cancellation and failed terminal transfer must
+    // never produce successful presentation evidence.
+    for(const std::string name:{"runtime-cancel","runtime-broken"}){
+        auto owner=prepareVodHls(base+"/"+name+"/index.m3u8",client,MediaTranscodePolicy{},directory,5);
+        assert(owner);
+        request->seekCompatibility=true;request->positionSeconds=5;
+        const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,std::nullopt);
+        assert(response.statusCode==201);
+        const auto from=response.body.find("\"id\":\"")+6;
+        const auto id=response.body.substr(from,response.body.find('"',from)-from);
+        auto source=sources.lookup(id);assert(source&&!sessions.presentationCompleted(id));
+        if(name=="runtime-broken"){
+            HttpServerRequest get;get.method="GET";get.path="/api/v1/media/sessions/"+id+"/vod/stream.mp4";
+            const auto cookie=response.headers.at("Set-Cookie");
+            get.headers["Cookie"]=cookie.substr(0,cookie.find(';'));
+            const auto stream=gateway.handleRequest(get);
+            assert(stream.statusCode==200&&!stream.streamBodyPath.empty());
+            std::ifstream input(stream.streamBodyPath,std::ios::binary);
+            std::ofstream discard(directory+"/runtime-broken.mp4",std::ios::binary);
+            discard<<input.rdbuf();discard.close();
+            for(int i=0;i<100&&source->available();++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            assert(!source->available());
+        }
         assert(!sessions.presentationCompleted(id));
         assert(sessions.stop("fixture-actor","default","iptv-vod",id)==MediaByteSessionRuntime::Stop::Stopped);
-        assert(gateway.handleRequest(get).statusCode==401);
-        ::unsetenv("FFREPORT");
-        std::cout<<"HLS "<<name<<" actual replacement MediaSession 5s with timestamp bias: PASS\n";
+        assert(!source->available()&&!source->presentationCompleted());
     }
     request->seekCompatibility=false;
+    std::cout<<"HLS replacement cancellation and missing terminal segment never confirm completion: PASS\n";
     // Stop a live worker before its FIFO is opened by a viewer. The
     // canonical owner must release the socket, child, workspace and grant.
     auto cancelled=prepareVodHls(base+"/session-cancel.m3u8",client,MediaTranscodePolicy{},directory);

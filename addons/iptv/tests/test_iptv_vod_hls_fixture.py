@@ -103,6 +103,11 @@ def main(binary):
         for name, payload in list(assets.items()):
             if name.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-aes/")):
                 assets[name.replace("/seek-", "/runtime-", 1)] = payload
+        for name,payload in list(assets.items()):
+            if name.startswith("/runtime-ts/"):
+                assets[name.replace("/runtime-ts/", "/runtime-cancel/")] = payload
+                if not name.endswith("part15.ts"):
+                    assets[name.replace("/runtime-ts/", "/runtime-broken/")] = payload
         calls = collections.Counter()
         seek_calls = collections.Counter()
         auth = "Basic " + base64.b64encode(b"fixture:synthetic-secret").decode()
@@ -125,6 +130,8 @@ def main(binary):
                     self.send_error(401)
                     return
                 if path not in assets:
+                    if path == "/runtime-broken/part15.ts":
+                        time.sleep(0.5)
                     self.send_error(404)
                     return
                 payload = assets[path]

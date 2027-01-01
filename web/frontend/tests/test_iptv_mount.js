@@ -925,11 +925,14 @@ async function runVod(){
   // Same actual mounted IPTV owner: decoder failure with saved progress asks
   // before beginning; subsequent explicit retry replaces the direct session.
   const priorFetch=window.fetch, compatGets=[];
-  let cancelled=0, emptyCompat=false, controlledRead=false, copyRead=null, copyBuffer=null, copyRange=null;
+  let cancelled=0, emptyCompat=false, controlledRead=false, copyRead=null, copyBuffer=null, copyRange=null,mseDurationOverride;
   window.MediaSource=class {
     static isTypeSupported(){return true;}
     constructor(){this.readyState='open';}
-    endOfStream(){this.readyState='ended';}
+    endOfStream(){
+      this.readyState='ended';
+      this.duration=mseDurationOverride??(copyBuffer?.buffered.length?copyBuffer.buffered.end(copyBuffer.buffered.length-1):NaN);
+    }
     addSourceBuffer(){
       const events={};
       copyBuffer={updating:false,buffered:{length:0},
@@ -1205,14 +1208,15 @@ async function runVod(){
   window.MediaSource=hlsMse;window.ReadableStream=hlsReadable;window.fetch=hlsFetch;
   const hlsRequests=[];
   const hlsResource={id:movieResource,title:'HLS fixture',resume:true};
-  let hlsCheckpoint=0,hlsRevision=0,hlsSeekEnabled=false;
+  let hlsCheckpoint=0,hlsRevision=0,hlsSeekEnabled=false,hlsWorkerFinished=false,hlsCompleted=false;
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
     const body=JSON.parse(options.body);hlsRequests.push(body);
     if(body.operation==='stop')return {mediaSession:{id:body.sessionId,state:'ended'}};
     if(body.operation==='progress'||body.operation==='progress-stop'){
       assert.equal(body.expectedRevision,hlsRevision);
-      hlsCheckpoint=body.positionSeconds;
-      return {progress:{positionSeconds:hlsCheckpoint,completed:false,revision:++hlsRevision}};
+      hlsCheckpoint=body.positionSeconds;hlsCompleted=body.completed;
+      return {progress:{positionSeconds:hlsCheckpoint,completed:hlsCompleted,revision:++hlsRevision},
+        ...(hlsWorkerFinished&&!body.completed&&body.operation==='progress'?{presentationCompleted:true}:{})};
     }
     if(!body.presentationProfileId)throw Object.assign(new Error('direct unavailable'),
       {status:422,code:'iptv_vod_direct_mp4_unavailable'});
@@ -1224,7 +1228,7 @@ async function runVod(){
     playback.presentationBasePositionSeconds=0;
     playback.positionSeconds=body.positionSeconds??(target>0?target:null);
     if(target>0&&hlsSeekEnabled)playback.presentationTimestampOffsetSeconds=-60;
-    result.mediaSession.progress={positionSeconds:hlsCheckpoint,completed:false,revision:hlsRevision};
+    result.mediaSession.progress={positionSeconds:hlsCheckpoint,completed:hlsCompleted,revision:hlsRevision};
     return result;
   }};
   emptyCompat=false;
@@ -1276,6 +1280,53 @@ async function runVod(){
   await deliver(init,null);await deliver(frag,[7,9]);assert.equal(seekVideo.currentTime,8);
   await seekHls.destroy();controlledRead=false;
   console.log('IPTV HLS verified resume, preroll, relative and explicit replacement seek: PASS');
+  // Measured endpoint is per presentation, not an EXTINF estimate.
+  // Terminal index without successful worker evidence must not expose
+  // a complete-film slider or mark the resumed source watched.
+  async function hlsTerminal(tail,worker,watchEnd=true,expectDuration=true){
+    hlsCheckpoint=5;hlsCompleted=false;hlsWorkerFinished=worker;controlledRead=true;
+    const owner=realVod(hlsResource,'local');await owner.start();await flush();
+    const media=owner.element.find(e=>e.tagName==='video');
+    const slider=owner.element.find(e=>e.tagName==='input'&&e.type==='range');
+    assert(slider.hidden);
+    await deliver(init,null);await deliver(frag,[4,40]);
+    media.emit('loadedmetadata');media.emit('playing');
+    media.currentTime=30;media.emit('timeupdate');await flush();await flush();
+    if(tail)await deliver(tail,null);
+    const read=copyRead;copyRead=null;assert(read);read({done:true});await flush();await flush();
+    assert(slider.hidden,'EOF alone must not certify total duration');
+    assert(!hlsCompleted);
+    media.currentTime=36;media.emit('timeupdate');await flush();await flush();
+    assert(!hlsCompleted,'confirmed delivery alone must not mark watched');
+    if(worker&&tail===trailer&&expectDuration){
+      assert(!slider.hidden);assert.equal(slider.max,'39');
+      assert.equal(slider.value,'36');
+    }else assert(slider.hidden);
+    if(watchEnd){media.currentTime=40;media.emit('ended');await flush();await flush();}
+    return {owner,media,slider};
+  }
+  let terminalHls=await hlsTerminal(trailer.slice(0,-2),true);
+  assert(!hlsCompleted&&terminalHls.slider.hidden);await terminalHls.owner.destroy();
+  terminalHls=await hlsTerminal(trailer,false);
+  assert(!hlsCompleted&&terminalHls.slider.hidden);await terminalHls.owner.destroy();
+  mseDurationOverride=90;
+  terminalHls=await hlsTerminal(trailer,true,true,false);
+  assert(hlsCompleted&&terminalHls.slider.hidden,'inconsistent MSE duration cannot appear as a verified timeline');
+  await terminalHls.owner.destroy();mseDurationOverride=undefined;
+  terminalHls=await hlsTerminal(trailer,true,false);
+  assert(!hlsCompleted&&!terminalHls.slider.hidden);
+  await terminalHls.owner.destroy();assert(!hlsCompleted,'close before browser end does not mark watched');
+  terminalHls=await hlsTerminal(trailer,true);
+  assert(hlsCompleted&&hlsCheckpoint===0);
+  assert(!terminalHls.slider.hidden);
+  const completedRevision=hlsRevision;
+  terminalHls.media.emit('ended');await flush();assert.equal(hlsRevision,completedRevision);
+  terminalHls.slider.value='8';terminalHls.slider.emit('input');terminalHls.slider.emit('change');await flush();
+  assert.equal(hlsRequests.at(-1).positionSeconds,8);
+  assert(terminalHls.slider.hidden,'old endpoint evidence cleared on replacement');
+  assert(hlsCompleted,'replacement before playing must retain confirmed completion');
+  await terminalHls.owner.destroy();controlledRead=false;
+  console.log('IPTV HLS suffix completion and measured-end slider, negative evidence and replacement reset: PASS');
   delete window.MediaSource;delete window.ReadableStream;
   delete window.Blob;delete window.URL;delete window.fetch;delete window.addEventListener;delete window.removeEventListener;
   console.log('IPTV VOD mount, catalog/SSE, metadata, next episodes, progress/resume, completion and cancellation: PASS');

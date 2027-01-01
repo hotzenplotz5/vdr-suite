@@ -40,7 +40,15 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(!inputAvailableLocked())return false;
         reapWorkerLocked();
-        return workerSucceeded_&&(!hls_||input_->finiteVodComplete());
+        if(!workerSucceeded_)return false;
+        if(!hls_||input_->finiteVodComplete())return true;
+        // A positively verified replacement presentation begins at an
+        // independently verified boundary and includes every segment from
+        // there through ENDLIST. It may now confirm its own terminal result;
+        // this is not a claim that media before the checkpoint was acquired.
+        // Browser end, terminal index and the normal CAS remain necessary.
+        return seekAvailable_&&target_>0&&timestampOffset_.has_value()&&
+            input_->finiteVodSelectionComplete();
     }
     bool recentlyRead(Clock::duration interval) const override{
         std::lock_guard<std::mutex> lock(mutex_);
