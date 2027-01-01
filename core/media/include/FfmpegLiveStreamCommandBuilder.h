@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -71,17 +73,29 @@ public:
     // Its private HTTP headers and inpoint are never command-line arguments.
     // Only the existing MediaGateway can authorize the source.
     FfmpegLiveStreamCommandPlan buildInheritedMatroskaSeek(
-        const MediaPresentationProfile& profile, const std::string& outputPath, bool trimPreroll = false) const
+        const MediaPresentationProfile& profile, const std::string& outputPath, bool trimPreroll = false,
+        std::optional<std::int64_t> copyTimestampOffsetSeconds = std::nullopt) const
     {
         // Output-side accurate trim requires a decoded video stream. Copy
         // can only start at a later keyframe and must retain its old plan.
         if (trimPreroll && profile.videoAction != MediaTrackAction::Transcode) return {};
+        if (copyTimestampOffsetSeconds && (trimPreroll || profile.videoAction != MediaTrackAction::Copy)) return {};
         auto plan = buildInput(profile, "pipe:0", outputPath,
                           FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, InputFormat::MatroskaSeekConcat);
         if (trimPreroll && plan.valid) {
             const auto input = std::find(plan.argv.begin(),plan.argv.end(),"-i");
             plan.argv.insert(input+2, {"-ss", "0"});
             plan.argv.insert(plan.argv.begin()+1, "-copyts");
+        }
+        if (copyTimestampOffsetSeconds && plan.valid) {
+            // frag_discont preserves the initial absolute decode timestamp
+            // in tfdt instead of resetting every track to zero. No edit-list
+            // gap is needed; the MSE owner removes the known timestamp bias.
+            plan.argv.insert(plan.argv.begin()+1, "-copyts");
+            const auto flags = std::find(plan.argv.begin(),plan.argv.end(),"-movflags");
+            *(flags+1) += "+frag_discont";
+            plan.argv.insert(plan.argv.end()-1, {"-output_ts_offset",std::to_string(*copyTimestampOffsetSeconds),
+                "-avoid_negative_ts","disabled","-use_editlist","0"});
         }
         return plan;
     }

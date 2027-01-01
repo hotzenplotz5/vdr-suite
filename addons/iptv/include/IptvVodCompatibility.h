@@ -22,5 +22,6 @@ MediaPresentationProfile selectVodEbmlProfile(const FfprobeRecordingResult& prob
 pid_t startVodSeekWorker(const IssuedMediaSession& session, int localMediaPort,
     std::uint64_t positionMs, const MediaPresentationProfile& profile,
     const std::string& workingDirectory, const std::string& outputPath,
-    const std::string& logPath, bool trimPreroll=false);
+    const std::string& logPath, bool trimPreroll=false,
+    std::optional<std::int64_t> copyTimestampOffsetSeconds=std::nullopt);
 }

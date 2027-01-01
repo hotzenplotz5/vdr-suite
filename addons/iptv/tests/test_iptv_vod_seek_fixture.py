@@ -1,5 +1,6 @@
 """Real FFmpeg late seek via the existing Suite listener and MediaGateway."""
 import http.server
+import json
 import os
 import pathlib
 import re
@@ -40,6 +41,13 @@ def main(binary):
             "sine=frequency=550:sample_rate=48000", "-t", "12",
             "-c:v", "libvpx", "-g", "45", "-b:v", "500k",
             "-c:a", "libopus", "-output_ts_offset", "5", str(resume_media))
+        copy_media = root / "copy-source.mkv"
+        run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=size=320x180:rate=15", "-f", "lavfi", "-i",
+            "sine=frequency=550:sample_rate=48000", "-t", "12",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "45", "-bf", "2",
+            "-c:a", "aac", "-output_ts_offset", "5", str(copy_media))
+        copy_data = copy_media.read_bytes()
         fixture = media.read_bytes()
         resume_data = resume_media.read_bytes()
         data = fixture
@@ -52,8 +60,8 @@ def main(binary):
                 pass
 
             def do_GET(self):
-                assert self.path in ("/movie?token=private-fixture", "/movie?token=private-fixture-compat", "/movie?token=private-fixture-resume")
-                data = resume_data if self.path.endswith("-resume") else fixture
+                assert self.path in ("/movie?token=private-fixture", "/movie?token=private-fixture-compat", "/movie?token=private-fixture-resume", "/movie?token=private-fixture-copy", "/movie?token=private-fixture-copy-early")
+                data = copy_data if "-copy" in self.path else resume_data if self.path.endswith("-resume") else fixture
                 seek_request = self.path.endswith("private-fixture")
                 assert not self.headers.get("X-VDR-Suite-Media-Authorization")
                 assert not self.headers.get("Authorization")
@@ -101,6 +109,38 @@ def main(binary):
         actual = hashes(root / "seek.mp4")
         assert hashes(root / "compat.mp4") == hashes(media), "actual compatibility gateway stream differs"
         assert len(expected) == 150 and actual == expected, (len(expected), len(actual))
+        def frame_times(path):
+            result = run("/usr/bin/ffprobe", "-v", "error", "-select_streams", "v:0",
+                         "-show_frames", "-show_entries", "frame=best_effort_timestamp_time,key_frame:format=start_time",
+                         "-of", "json", str(path), capture_output=True, text=True)
+            data = json.loads(result.stdout)
+            return float(data["format"]["start_time"]), [(float(f["best_effort_timestamp_time"]), f["key_frame"])
+                                                          for f in data["frames"]]
+        def audio_packets(path):
+            result = run("/usr/bin/ffprobe", "-v", "error", "-select_streams", "a:0",
+                         "-show_packets", "-show_data_hash", "md5", "-show_entries", "packet=pts_time,data_hash",
+                         "-of", "json", str(path), capture_output=True, text=True)
+            return [(float(p["pts_time"]), p["data_hash"]) for p in json.loads(result.stdout)["packets"]]
+        source_start, source_frames = frame_times(copy_media)
+        source_hashes = hashes(copy_media)
+        source_audio = audio_packets(copy_media)
+        for checkpoint, suffix in ((7, "copy"), (1, "copy-early")):
+            output = root / f"resume-{suffix}.mp4"
+            _, output_frames = frame_times(output)
+            relative = [pts-60 for pts, _ in output_frames]
+            first_index = min(range(len(source_frames)), key=lambda i: abs(source_frames[i][0]-source_start-relative[0]))
+            assert output_frames[0][1] == 1 and relative[0] <= checkpoint < relative[-1], (checkpoint, relative[0], relative[-1])
+            assert len(relative) == len(source_frames)-first_index, (checkpoint,len(relative),first_index)
+            assert all(abs(actual-(reference[0]-source_start)) < 0.002
+                       for actual, reference in zip(relative, source_frames[first_index:])), (checkpoint, relative[:5])
+            assert hashes(output) == source_hashes[first_index:], "resume remux changed decoded frames"
+            audio = audio_packets(output)
+            audio_index = min(range(len(source_audio)), key=lambda i: abs(source_audio[i][0]-source_start-(audio[0][0]-60)))
+            assert len(audio) == len(source_audio)-audio_index
+            assert all(actual[1]==reference[1] and abs(actual[0]-60-(reference[0]-source_start))<0.002
+                       for actual, reference in zip(audio,source_audio[audio_index:])), (checkpoint,audio[:3])
+            print(f"Copy resume at {checkpoint}s: keyframe {relative[0]:.3f}s; {len(relative)} unchanged frame hashes, {len(audio)} unchanged audio packets, original PTS")
+
         resumed = root / "resume.mp4"
         reference = run("/usr/bin/ffmpeg", "-v", "error", "-ss", "7", "-i", str(resume_media),
                         "-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-",

@@ -54,6 +54,8 @@ struct MediaPlaybackContract
     std::optional<int> positionSeconds;
     std::optional<int> durationSeconds;
     std::optional<int> presentationBasePositionSeconds;
+    // Optional correction for biased, absolute VOD fMP4 media timestamps.
+    std::optional<int> presentationTimestampOffsetSeconds;
     std::optional<bool> pauseSupported;
     std::optional<bool> resumePlaybackSupported;
     std::optional<bool> restartSupported;
@@ -93,7 +95,9 @@ public:
     // Finite browser-native range presentation. Duration and current
     // position are learned from the media element, not fabricated by Core.
     static MediaPlaybackContract vodDirect();
-    static MediaPlaybackContract vodCompatibility(int presentationBasePositionSeconds=0);
+    static MediaPlaybackContract vodCompatibility(int presentationBasePositionSeconds=0,
+        std::optional<int> initialPositionSeconds=std::nullopt,
+        std::optional<int> timestampOffsetSeconds=std::nullopt);
 
     static MediaPlaybackContract live(
         const std::string& presentationProfileId,

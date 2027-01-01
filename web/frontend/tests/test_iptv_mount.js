@@ -748,7 +748,7 @@ async function runVod(){
   };
   const mutations=[],progressReads=[],saved=new Map();let delayedCreate=null,currentResource=null;
   const stateFor=resource=>saved.get(resource)||{positionSeconds:0,completed:false,revision:0};
-  let vodContentType='video/mp4', resumeAvailable=false;
+  let vodContentType='video/mp4', resumeAvailable=false, copyResume=false;
   const sessionFor=body=>{
     currentResource=body.resourceId;
     const adapted=body.presentationProfileId==='progressive-fmp4';
@@ -756,7 +756,10 @@ async function runVod(){
     return {mediaSession:{id:sessionId,backendId:body.backendId,resourceKind:body.resourceKind,
       resourceId:body.resourceId,presentationProfileId:adapted?'progressive-fmp4':'vod-progressive-direct',
       contentType:adapted?'video/mp4':vodContentType,
-      playbackContract:{contractVersion:1,resourceMode:'vod',presentationBasePositionSeconds:body.resume?stateFor(body.resourceId).positionSeconds:0},progress:stateFor(body.resourceId),
+      playbackContract:{contractVersion:1,resourceMode:'vod',playback:{
+        presentationBasePositionSeconds:body.resume&&!copyResume?stateFor(body.resourceId).positionSeconds:0,
+        positionSeconds:body.resume&&copyResume?stateFor(body.resourceId).positionSeconds:null,
+        ...(body.resume&&copyResume?{presentationTimestampOffsetSeconds:-60}:{})}},progress:stateFor(body.resourceId),
       mediaPath:'/api/v1/media/sessions/'+sessionId+(adapted?'/vod/stream.mp4':'/vod/video')}};
   };
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
@@ -916,10 +919,26 @@ async function runVod(){
   // Same actual mounted IPTV owner: decoder failure with saved progress asks
   // before beginning; subsequent explicit retry replaces the direct session.
   const priorFetch=window.fetch, compatGets=[];
-  let cancelled=0, emptyCompat=false;
+  let cancelled=0, emptyCompat=false, copyRead=null, copyBuffer=null, copyRange=null;
   window.MediaSource=class {
     static isTypeSupported(){return true;}
     constructor(){this.readyState='open';}
+    addSourceBuffer(){
+      const events={};
+      copyBuffer={updating:false,buffered:{length:0},
+        addEventListener(k,f){(events[k]||=[]).push(f);},
+        removeEventListener(k,f){events[k]=(events[k]||[]).filter(x=>x!==f);},
+        appendBuffer(bytes){
+          if(String.fromCharCode(...bytes.slice(4,8))!=='moov'&&copyRange){
+            const [start,end]=copyRange;
+            this.buffered={length:1,start:()=>start,end:()=>end};
+          }
+          for(const f of [...(events.updateend||[])])f();
+        },
+        remove(){for(const f of [...(events.updateend||[])])f();}
+      };
+      return copyBuffer;
+    }
   };
   window.ReadableStream=class {};
   window.AbortController=AbortController;
@@ -927,7 +946,7 @@ async function runVod(){
     if(options.method!=='GET')return priorFetch(path,options);
     compatGets.push(path);
     return Promise.resolve({ok:true,body:{getReader:()=>({
-      read:()=>emptyCompat?Promise.resolve({done:true}):new Promise(()=>{}),cancel:()=>{++cancelled;return Promise.resolve();}
+      read:()=>emptyCompat?Promise.resolve({done:true}):new Promise(resolve=>{if(copyResume)copyRead=resolve;}),cancel:()=>{++cancelled;return Promise.resolve();}
     })}});
   };
   await press('Fortsetzen');
@@ -961,12 +980,48 @@ async function runVod(){
   await press('Wiedergabe stoppen');await flush();
   assert.equal(stateFor(movieResource).positionSeconds,checkpoint+12,'progress is on source timeline');
   assert.equal(cancelled,3);
+  // Remux keeps the previous keyframe in the buffer, but it does not play
+  // or save progress until the checkpoint itself is actually buffered.
+  copyResume=true;
+  const copyCheckpoint=stateFor(movieResource).positionSeconds;
+  const box=(type,body=[])=>Uint8Array.from([0,0,0,8+body.length,...type.split('').map(c=>c.charCodeAt(0)),...body]);
+  const init=box('moov',box('avcC',[1,0x64,0,0x1f]));
+  const frag=Uint8Array.from([...box('moof'),...box('mdat',[1])]);
+  async function deliver(bytes,range){
+    copyRange=range;const read=copyRead;copyRead=null;assert(read);
+    read({done:false,value:bytes});await flush();await flush();
+  }
+  async function startCopy(){
+    await press('Fortsetzen');
+    movieVideo=currentVideo();let plays=0;
+    movieVideo.play=()=>{++plays;return Promise.resolve();};
+    movieVideo.error={code:4};movieVideo.emit('error');await flush();
+    assert.equal(mutations.at(-1).resume,true);
+    await deliver(init,null);assert.equal(copyBuffer.timestampOffset,-60);
+    await deliver(frag,[copyCheckpoint-3,copyCheckpoint-1]);
+    movieVideo.currentTime=copyCheckpoint-3;movieVideo.emit('loadedmetadata');movieVideo.emit('playing');
+    assert.equal(plays,0,'no playback during decoder preroll');
+    return ()=>plays;
+  }
+  await startCopy();
+  await press('Wiedergabe stoppen');await flush();
+  assert.equal(stateFor(movieResource).positionSeconds,copyCheckpoint,'stopping during preroll preserves checkpoint');
+  assert.equal(cancelled,4);
+  const plays=await startCopy();
+  await deliver(frag,[copyCheckpoint-3,copyCheckpoint+1]);
+  assert.equal(movieVideo.currentTime,copyCheckpoint,'absolute source checkpoint is initial MSE position');
+  assert.equal(plays(),1);
+  movieVideo.emit('playing');movieVideo.currentTime=copyCheckpoint+12;
+  await press('Wiedergabe stoppen');await flush();
+  assert.equal(stateFor(movieResource).positionSeconds,copyCheckpoint+12,'copy resume saves normalized source position');
+  assert.equal(cancelled,5);
+  copyResume=false;
   emptyCompat=true;
   await press('Von Anfang');
   movieVideo=currentVideo();movieVideo.error={code:4};movieVideo.emit('error');await flush();
   assert.equal(mutations.at(-1).operation,'stop','empty adapted stream releases session');
   assert(!currentVideo());
-  assert.equal(cancelled,4);
+  assert.equal(cancelled,6);
   await press('Wiedergabe stoppen');
   delete window.MediaSource;delete window.ReadableStream;
   window.fetch=priorFetch;

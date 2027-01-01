@@ -203,9 +203,9 @@ int main(int argc, char** argv)
     assert(!parseVodSessionRequest(resumeJson.substr(0,resumeJson.size()-1)+",\"positionSeconds\":7}"));
     const auto resumeRequest=*parsedResume;
     const VodProgressState saved{vodHistoryKey(*resumeRequest.identity),7,false,1,{}};
-    // The existing remux plan is not silently replaced or falsely rebased.
-    assert(createVodCompatibilitySession(sessions,"fixture-actor",resumeRequest,resumeSource,profile,
-        saved,directory,port,resumeProbe.vodStartTimeMs).statusCode==422);
+    // A missing source clock must not silently overwrite the checkpoint.
+    assert(createVodCompatibilitySession(sessions,"fixture-actor",resumeRequest,resumeSource,resumeProfile,
+        saved,directory,port,std::nullopt).statusCode==422);
     const auto resumed=createVodCompatibilitySession(sessions,"fixture-actor",resumeRequest,resumeSource,
         resumeProfile,saved,directory,port,resumeProbe.vodStartTimeMs);
     assert(resumed.statusCode==201);
@@ -227,6 +227,42 @@ int main(int argc, char** argv)
     std::fclose(file);curl_easy_cleanup(curl);
     assert(sessions.stop("fixture-actor","default","iptv-vod",resumeId)==MediaByteSessionRuntime::Stop::Stopped);
     assert(!resumeSource->available()&&!sources.lookup(resumeId));
+    for(const int checkpoint:{7,1}){
+        const auto suffix=checkpoint==7?"-copy":"-copy-early";
+        auto copySource=IptvVodHttpSource::open(std::string(argv[1])+suffix,
+            MediaByteSource::Clock::now()+std::chrono::minutes(2));
+        assert(copySource);
+        assert(::unsetenv("FFREPORT")==0);
+        const auto copyProbe=probeVodEbml(*copySource);
+        assert(::setenv("FFREPORT",report.c_str(),1)==0);
+        assert(copyProbe.valid&&copyProbe.vodStartTimeMs&&*copyProbe.vodStartTimeMs>4000);
+        const auto copyProfile=selectVodEbmlProfile(copyProbe,client,MediaTranscodePolicy{});
+        assert(copyProfile.available&&copyProfile.videoAction==MediaTrackAction::Copy&&copyProfile.audioAction==MediaTrackAction::Copy);
+        auto copySaved=saved;copySaved.positionSeconds=checkpoint;
+        const auto copied=createVodCompatibilitySession(sessions,"fixture-actor",resumeRequest,copySource,
+            copyProfile,copySaved,directory,port,copyProbe.vodStartTimeMs);
+        assert(copied.statusCode==201);
+        assert(copied.body.find("\"presentationBasePositionSeconds\":0")!=std::string::npos);
+        assert(copied.body.find("\"presentationTimestampOffsetSeconds\":-60")!=std::string::npos);
+        assert(copied.body.find("\"positionSeconds\":"+std::to_string(checkpoint))!=std::string::npos);
+        const auto copyFrom=copied.body.find("\"id\":\"")+6;
+        const auto copyId=copied.body.substr(copyFrom,copied.body.find('"',copyFrom)-copyFrom);
+        const auto copyUrl="http://127.0.0.1:"+std::to_string(port)+"/api/v1/media/sessions/"+copyId+"/vod/stream.mp4";
+        const auto copyCookie=copied.headers.at("Set-Cookie");
+        const auto copyCookieValue=copyCookie.substr(0,copyCookie.find(';'));
+        curl=curl_easy_init();assert(curl);
+        file=std::fopen((directory+"/resume"+suffix+".mp4").c_str(),"wb");assert(file);
+        curl_easy_setopt(curl,CURLOPT_URL,copyUrl.c_str());
+        curl_easy_setopt(curl,CURLOPT_PROXY,"");
+        curl_easy_setopt(curl,CURLOPT_COOKIE,copyCookieValue.c_str());
+        curl_easy_setopt(curl,CURLOPT_WRITEDATA,file);
+        curl_easy_setopt(curl,CURLOPT_TIMEOUT,30L);
+        assert(curl_easy_perform(curl)==CURLE_OK);
+        curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);assert(status==200);
+        std::fclose(file);curl_easy_cleanup(curl);
+        assert(sessions.stop("fixture-actor","default","iptv-vod",copyId)==MediaByteSessionRuntime::Stop::Stopped);
+        assert(!copySource->available()&&!sources.lookup(copyId));
+    }
     stop.store(true);
     server.join();
     assert(listenerResult==0);

@@ -221,11 +221,14 @@ MediaPlaybackContract MediaPlaybackContractFactory::vodDirect()
     return contract;
 }
 
-MediaPlaybackContract MediaPlaybackContractFactory::vodCompatibility(int presentationBasePositionSeconds)
+MediaPlaybackContract MediaPlaybackContractFactory::vodCompatibility(int presentationBasePositionSeconds,
+    std::optional<int> initialPositionSeconds,std::optional<int> timestampOffsetSeconds)
 {
     auto contract=vodDirect();
     contract.presentationProfileId="progressive-fmp4";
     contract.presentationBasePositionSeconds=presentationBasePositionSeconds;
+    contract.positionSeconds=initialPositionSeconds;
+    contract.presentationTimestampOffsetSeconds=timestampOffsetSeconds;
     contract.seek.supported=false;
     contract.seek.mode=MediaPlaybackSeekMode::Unsupported;
     contract.restartSupported=false;
@@ -422,6 +425,8 @@ std::string MediaPlaybackContractFactory::json(const MediaPlaybackContract& cont
             ",\"durationSeconds\":" + optionalIntJson(contract.durationSeconds) +
             ",\"presentationBasePositionSeconds\":" +
                 optionalIntJson(contract.presentationBasePositionSeconds) +
+            (contract.presentationTimestampOffsetSeconds?
+                ",\"presentationTimestampOffsetSeconds\":"+std::to_string(*contract.presentationTimestampOffsetSeconds):"") +
             ",\"pauseSupported\":" + optionalBoolJson(contract.pauseSupported) +
             ",\"resumeSupported\":" + optionalBoolJson(contract.resumePlaybackSupported) +
             ",\"restart\":{"

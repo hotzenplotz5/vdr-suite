@@ -32,10 +32,11 @@ public:
     }
     bool recentlyRead(Clock::duration interval) const override{return source_->recentlyRead(interval);}
     Reader openReader(std::uint64_t offset,std::uint64_t count) const override{return source_->openReader(offset,count);}
-    bool start(const IssuedMediaSession& issued,int port,const MediaPresentationProfile& profile,std::uint64_t positionMs,bool trimPreroll){
+    bool start(const IssuedMediaSession& issued,int port,const MediaPresentationProfile& profile,std::uint64_t positionMs,bool trimPreroll,
+        std::optional<std::int64_t> copyTimestampOffsetSeconds){
         std::lock_guard<std::mutex> lock(mutex_);
         if(!source_->available()||!workspace_.prepareVodStream(issued.workspaceId).ready)return false;
-        pid_=startVodSeekWorker(issued,port,positionMs,profile,workspace_.directory(),workspace_.vodStreamPath(),workspace_.logPath(),trimPreroll);
+        pid_=startVodSeekWorker(issued,port,positionMs,profile,workspace_.directory(),workspace_.vodStreamPath(),workspace_.logPath(),trimPreroll,copyTimestampOffsetSeconds);
         return pid_>0;
     }
     void revoke() override{
@@ -65,30 +66,41 @@ ApiResponse createVodCompatibilitySession(MediaByteSessionRuntime& sessions,cons
     if(!source||!profile.available||profile.profileId!="progressive-fmp4"||
         profile.adaptationClass==MediaAdaptationClass::PassThrough)
         return error(422,"iptv_vod_compatibility_unavailable");
-    // A resumed linear output starts at the saved source position, not at
-    // the previous keyframe. Only an already selected decoded-video plan
-    // can trim preroll; copy plans still support the existing start-at-zero.
+    // Decoded video is trimmed at the checkpoint. Copy retains the prior
+    // keyframe and original relative timestamps; a known positive bias
+    // keeps initial B-frame DTS above zero even at the beginning of a film.
+    // The browser removes this bias on the shared MSE SourceBuffer.
+    constexpr int copyTimestampBiasSeconds=60;
     int base=0;
+    std::optional<int> initialPosition,timestampOffset;
+    std::optional<std::int64_t> copyTimestampOffsetSeconds;
     std::int64_t sourcePositionMs=0;
     if(request.resumeCompatibility){
         if(!progress||progress->completed||progress->positionSeconds<=0)
             return error(422,"iptv_vod_compatibility_resume_unavailable");
         base=progress->positionSeconds;
-        if(!sourceStartTimeMs||profile.videoAction!=MediaTrackAction::Transcode||
-            profile.videoEncoderBackend!=MediaVideoEncoderBackend::SoftwareX264)
+        if(!sourceStartTimeMs||(profile.videoAction!=MediaTrackAction::Copy&&
+            (profile.videoAction!=MediaTrackAction::Transcode||
+             profile.videoEncoderBackend!=MediaVideoEncoderBackend::SoftwareX264)))
             return error(422,"iptv_vod_compatibility_resume_unavailable");
         sourcePositionMs=static_cast<std::int64_t>(base)*1000+*sourceStartTimeMs;
         if(sourcePositionMs<0)return error(422,"iptv_vod_compatibility_resume_unavailable");
+        if(profile.videoAction==MediaTrackAction::Copy){
+            initialPosition=base;
+            copyTimestampOffsetSeconds=static_cast<std::int64_t>(base)+copyTimestampBiasSeconds;
+            timestampOffset=-copyTimestampBiasSeconds;
+            base=0;
+        }
     }
     auto owner=std::make_shared<CompatibilitySource>(std::move(source),workspaceRoot);
     MediaSessionIssuanceRequest issue{actor,request.backend,"iptv-vod",request.resourceId,
         "progressive-fmp4","iptv-http",MediaByteSessionRuntime::LifetimeSeconds};
     auto created=sessions.create(issue,owner,"vod");
     if(created.status!=201)return error(created.status,created.reason.c_str());
-    if(!owner->start(created.issuance.session,localMediaPort,profile,static_cast<std::uint64_t>(sourcePositionMs),base>0)){
+    if(!owner->start(created.issuance.session,localMediaPort,profile,static_cast<std::uint64_t>(sourcePositionMs),base>0,copyTimestampOffsetSeconds)){
         sessions.stop(actor,request.backend,"iptv-vod",created.issuance.session.sessionId);
         return error(503,"iptv_vod_worker_start_failed");
     }
-    return vodSessionResponse(sessions,actor,request,created,progress,true,base);
+    return vodSessionResponse(sessions,actor,request,created,progress,true,base,initialPosition,timestampOffset);
 }
 }

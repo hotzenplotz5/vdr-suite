@@ -128,9 +128,9 @@ static int openVodSeekInput(const IssuedMediaSession& session, int localMediaPor
 pid_t startVodSeekWorker(const IssuedMediaSession& session, int localMediaPort,
     std::uint64_t positionMs, const MediaPresentationProfile& profile,
     const std::string& workingDirectory, const std::string& outputPath,
-    const std::string& logPath, bool trimPreroll)
+    const std::string& logPath, bool trimPreroll, std::optional<std::int64_t> copyTimestampOffsetSeconds)
 {
-    const auto plan = FfmpegLiveStreamCommandBuilder().buildInheritedMatroskaSeek(profile,outputPath,trimPreroll);
+    const auto plan = FfmpegLiveStreamCommandBuilder().buildInheritedMatroskaSeek(profile,outputPath,trimPreroll,copyTimestampOffsetSeconds);
     if (!plan.valid) return -1;
     const int fd = openVodSeekInput(session,localMediaPort,positionMs);
     if (fd < 0) return -1;

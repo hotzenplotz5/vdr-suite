@@ -552,7 +552,8 @@
     autoPlay,
     forwardBufferBackpressure,
     isLiveBroadcast,
-    requireFiniteInitialization
+    requireFiniteInitialization,
+    initialPlayback
   ) {
     if (!supportsContinuousFmp4Mse()) return null;
 
@@ -572,6 +573,7 @@
     let pending = new Uint8Array(0);
     let destroyed = false;
     let initAppended = false;
+    let initialPositionReady = !initialPlayback;
     let bufferRoomWait = null;
     let cancelSourceOpen = null;
     let cancelSourceOperation = null;
@@ -600,7 +602,7 @@
     }
 
     function waitForContinuousBufferRoom() {
-      if (!shouldBoundForwardBuffer || destroyed || !sourceBuffer ||
+      if (!shouldBoundForwardBuffer || destroyed || !sourceBuffer || !initialPositionReady ||
           continuousBufferedAheadSeconds(sourceBuffer, video) + CONTINUOUS_BUFFER_EPSILON_SECONDS <
             CONTINUOUS_BUFFER_FORWARD_SECONDS) {
         return Promise.resolve();
@@ -655,6 +657,27 @@
       if (typeof onFailure === 'function') onFailure(error);
     }
 
+    function startAtBufferedPosition() {
+      if (destroyed || initialPositionReady || !sourceBuffer?.buffered) return;
+      const target = initialPlayback.positionSeconds;
+      const buffered = sourceBuffer.buffered;
+      for (let i=0;i<buffered.length;++i) {
+        const start=buffered.start(i), end=buffered.end(i);
+        // Keep decoder preroll in MSE, but never start playback there.
+        // Tolerate a sub-frame/packet gap at the beginning of a range.
+        if (start<=target+CONTINUOUS_BUFFER_EPSILON_SECONDS && end>target) {
+          video.currentTime=Math.max(start,target);
+          initialPositionReady=true;
+          initialPlayback.onReady?.();
+          if (shouldAutoPlay && !destroyed) {
+            const request=video.play();
+            request?.catch?.(()=>{}); // Native controls still allow user activation.
+          }
+          return;
+        }
+      }
+    }
+
     function appendAvailableMedia() {
       if (destroyed || !sourceBuffer || pending.byteLength === 0) return Promise.resolve();
       const prefixLength = completeMediaPrefix(pending);
@@ -668,7 +691,7 @@
       pending = pending.slice(prefixLength);
       return trimContinuousHistory(sourceBuffer, video, setOperationCancel).then(function () {
         if (destroyed) return;
-        return appendBytes(sourceBuffer, ready, setOperationCancel);
+        return appendBytes(sourceBuffer, ready, setOperationCancel).then(startAtBufferedPosition);
       });
     }
 
@@ -693,6 +716,7 @@
 
       sourceBuffer = mediaSource.addSourceBuffer(mimeType);
       sourceBuffer.mode = 'segments';
+      if(initialPlayback)sourceBuffer.timestampOffset=initialPlayback.timestampOffsetSeconds;
       pending = pending.slice(initEnd);
       return appendBytes(sourceBuffer, initBytes, setOperationCancel).then(function () {
         if (destroyed) return;
@@ -721,6 +745,10 @@
             return;
           }
           return appendAvailableMedia().then(function () {
+            if (!destroyed && !initialPositionReady) {
+              fail(new Error('Gespeicherte Position ist im Kompatibilitätsstream nicht erreichbar.'));
+              return;
+            }
             if (!destroyed && mediaSource.readyState === 'open' && sourceBuffer && !sourceBuffer.updating) {
               try { mediaSource.endOfStream(); } catch (error) {}
             }
@@ -740,7 +768,7 @@
     video.src = objectUrl;
     video.hidden = false;
     if (typeof video.load === 'function') video.load();
-    const playRequest = shouldAutoPlay ? video.play() : null;
+    const playRequest = shouldAutoPlay && initialPositionReady ? video.play() : null;
 
     Promise.all([
       waitForSourceOpen(mediaSource, setOpenCancel),
@@ -997,7 +1025,7 @@
     let progress = null, progressWritable = false, progressTail = Promise.resolve(), scheduled = null;
     let played = false, metadataReady = false, ended = false, serial = 0;
     let compatibility=false, attempted=false, switching=false, continuousTransport=null, sourceType='';
-    let resumeCompatibility=false, allowRestart=false, presentationBase=0;
+    let resumeCompatibility=false, allowRestart=false, presentationBase=0, resumePositionReady=true;
     function canCompatibility(){
       return !attempted&&(sourceType==='video/webm'||sourceType==='video/x-matroska')&&
         supportsContinuousFmp4Mse()&&global.MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
@@ -1013,7 +1041,7 @@
     }
     function sameProgress(a,b) { return !!a&&!!b&&a.positionSeconds===b.positionSeconds&&a.completed===b.completed; }
     function sampleProgress() {
-      if(!played||!metadataReady)return null;
+      if(!played||!metadataReady||!resumePositionReady)return null;
       const position=Math.floor(presentationBase+video.currentTime);
       if(ended&&!compatibility)return {positionSeconds:0,completed:true};
       if(!Number.isSafeInteger(position)||position<=0||position>2147483647)return null;
@@ -1103,6 +1131,7 @@
       }
     });
     video.addEventListener('playing', () => {
+      if (!destroyed&&!switching&&!resumePositionReady){video.pause();return;}
       if (!destroyed&&!switching) {played=true;ended=false;status.textContent = '';publish('playing','playing',activeId);}
     });
     video.addEventListener('timeupdate',()=>{if(!destroyed&&!switching&&!ended)void save();});
@@ -1119,7 +1148,7 @@
       status.textContent='Kompatibilitätswiedergabe wird vorbereitet …';
       pending=Promise.resolve(released).then(()=>{
         if(destroyed)return;
-        compatibility=true;resumeCompatibility=resume;presentationBase=0;switching=false;
+        compatibility=true;resumeCompatibility=resume;presentationBase=0;resumePositionReady=true;switching=false;
         progress=null;progressWritable=false;scheduled=null;progressTail=Promise.resolve();
         played=false;metadataReady=false;ended=false;
         return requestSession();
@@ -1162,12 +1191,27 @@
             session.mediaPath !== '/api/v1/media/sessions/' + id + (compatibility?'/vod/stream.mp4':'/vod/video')) throw new Error('invalid_session');
         const path = publicMediaPath(session.mediaPath);
         if (!path) throw new Error('invalid_path');
+        let initialPlayback=null;
         if(compatibility){
-          const base=session.playbackContract.presentationBasePositionSeconds;
+          const contract=session.playbackContract.playback, base=contract?.presentationBasePositionSeconds;
+          const offset=contract?.presentationTimestampOffsetSeconds;
           if(!Number.isSafeInteger(base)||base<0||base>2147483647||
             (resumeCompatibility?(!validProgress(session.progress)||session.progress.completed||
-              base<=0||base!==session.progress.positionSeconds):base!==0))throw new Error('invalid_vod_timeline');
-          presentationBase=base;
+              session.progress.positionSeconds<=0):base!==0))throw new Error('invalid_vod_timeline');
+          if(resumeCompatibility&&offset!==undefined){
+            // Copy streams retain source-relative PTS with an encoding bias.
+            // Normalize at the MSE boundary; the displayed clock and CAS
+            // progress then use the absolute source timeline without bias.
+            if(!Number.isSafeInteger(offset)||offset>=0||base!==0||
+              contract.positionSeconds!==session.progress.positionSeconds)throw new Error('invalid_vod_timeline');
+            resumePositionReady=false;
+            presentationBase=0;
+            initialPlayback={positionSeconds:contract.positionSeconds,timestampOffsetSeconds:offset,
+              onReady:()=>{resumePositionReady=true;}};
+          }else{
+            if(offset!==undefined||(resumeCompatibility&&base!==session.progress.positionSeconds))throw new Error('invalid_vod_timeline');
+            presentationBase=base;
+          }
         }
         if(validProgress(session.progress)){progress=session.progress;progressWritable=true;resource.onProgress?.(progress);}
         else{progressStatus.textContent='Wiedergabefortschritt derzeit nicht verfügbar.';progressStatus.hidden=false;}
@@ -1175,7 +1219,7 @@
         if(compatibility){
           continuousTransport=createContinuousFmp4Mse(video,path,error=>{
             if(!destroyed){status.textContent='Kompatibilitätsstream fehlgeschlagen: '+text(error?.message);void destroy();}
-          },true,true,false,true);
+          },true,true,false,true,initialPlayback);
           if(!continuousTransport)throw new Error('compatibility_transport_unavailable');
           status.textContent='Kompatibilitätswiedergabe wird geladen …';
         }else{
