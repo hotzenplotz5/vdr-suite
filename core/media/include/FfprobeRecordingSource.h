@@ -21,6 +21,8 @@ class FfprobeRecordingSource
 {
 public:
     FfprobeRecordingPlan commandPlan() const;
+    FfprobeRecordingPlan vodEbmlPlan() const;
+    FfprobeRecordingResult parseVodEbml(const std::string& output, MediaContainer container) const;
     FfprobeRecordingPlan bitmapSidecarPlan(const std::string& path) const;
 
     FfprobeRecordingResult parse(

@@ -960,7 +960,7 @@ test-addon-iptv-vod:
 test-addon-iptv-vod-ffmpeg:
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/media/include $$($(PKG_CONFIG) --cflags libcurl) \
-		addons/iptv/src/IptvVodHttpSource.cpp core/media/src/MediaProcessRunner.cpp addons/iptv/tests/test_iptv_vod_ffmpeg.cpp \
+		addons/iptv/src/IptvVodHttpSource.cpp addons/iptv/src/IptvVodCompatibility.cpp core/media/src/MediaProcessRunner.cpp core/media/src/FfprobeRecordingSource.cpp core/media/src/MediaPresentationSelector.cpp core/media/src/MediaTranscodePolicy.cpp addons/iptv/tests/test_iptv_vod_ffmpeg.cpp \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_ffmpeg"
 	python3 addons/iptv/tests/test_iptv_vod_ffmpeg_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_ffmpeg"
 

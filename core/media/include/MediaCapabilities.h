@@ -7,7 +7,8 @@ enum class MediaResourceKind
 {
     Recording,
     LiveChannel,
-    GrowingRecording
+    GrowingRecording,
+    Vod
 };
 
 enum class MediaDeliveryProtocol
@@ -21,7 +22,9 @@ enum class MediaContainer
     Unknown,
     MpegTs,
     Mp4,
-    Fmp4
+    Fmp4,
+    Matroska,
+    WebM
 };
 
 enum class MediaCodec
@@ -35,7 +38,12 @@ enum class MediaCodec
     Ac3,
     Eac3,
     Dts,
-    MpegAudio
+    MpegAudio,
+    Vp8,
+    Vp9,
+    Av1,
+    Opus,
+    Vorbis
 };
 
 enum class MediaSubtitleFormat

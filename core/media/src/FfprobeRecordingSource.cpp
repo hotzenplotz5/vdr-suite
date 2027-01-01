@@ -11,7 +11,7 @@
 namespace
 {
 
-MediaCodec codecFromName(const std::string& name)
+MediaCodec codecFromName(const std::string& name, bool vod)
 {
     if (name == "h264") return MediaCodec::H264;
     if (name == "hevc" || name == "h265") return MediaCodec::H265;
@@ -21,6 +21,13 @@ MediaCodec codecFromName(const std::string& name)
     if (name == "eac3") return MediaCodec::Eac3;
     if (name == "dts") return MediaCodec::Dts;
     if (name == "mp2" || name == "mp3") return MediaCodec::MpegAudio;
+    if (vod) {
+        if (name == "vp8") return MediaCodec::Vp8;
+        if (name == "vp9") return MediaCodec::Vp9;
+        if (name == "av1") return MediaCodec::Av1;
+        if (name == "opus") return MediaCodec::Opus;
+        if (name == "vorbis") return MediaCodec::Vorbis;
+    }
     return MediaCodec::Unknown;
 }
 
@@ -174,12 +181,23 @@ FfprobeRecordingPlan FfprobeRecordingSource::bitmapSidecarPlan(const std::string
     return plan;
 }
 
-FfprobeRecordingResult FfprobeRecordingSource::parse(
-    const std::string& output, bool subtitleOnly) const
+FfprobeRecordingPlan FfprobeRecordingSource::vodEbmlPlan() const
+{
+    // Only inherited bytes. Never interpret an origin URL or provider tags.
+    return {{"/usr/bin/ffprobe", "-v", "error", "-protocol_whitelist", "pipe",
+        "-probesize", "1048576", "-analyzeduration", "1000000",
+        "-f", "matroska", "-i", "pipe:0", "-show_entries",
+        "stream=codec_type,codec_name,profile,level,bits_per_raw_sample,width,height,r_frame_rate,field_order,color_primaries,color_transfer,color_space,pix_fmt,time_base,bit_rate,channels,channel_layout:stream_disposition=default",
+        "-of", "compact=p=0:nk=0"}};
+}
+
+static FfprobeRecordingResult parseInventory(
+    const std::string& output, bool subtitleOnly, MediaContainer container)
 {
     FfprobeRecordingResult result;
-    result.source.resourceKind = MediaResourceKind::Recording;
-    result.source.container = MediaContainer::MpegTs;
+    const bool vod = container == MediaContainer::Matroska || container == MediaContainer::WebM;
+    result.source.resourceKind = vod ? MediaResourceKind::Vod : MediaResourceKind::Recording;
+    result.source.container = container;
     result.source.seekable = true;
     result.source.growing = false;
 
@@ -196,7 +214,7 @@ FfprobeRecordingResult FfprobeRecordingSource::parse(
 
         if (codecType == "video") {
             MediaVideoStreamDescriptor video;
-            video.codec = codecFromName(codecName);
+            video.codec = codecFromName(codecName, vod);
             video.width = integerValue(fields, "width");
             video.height = integerValue(fields, "height");
             video.framesPerSecond = frameRateValue(fieldValue(fields, "r_frame_rate"));
@@ -225,7 +243,7 @@ FfprobeRecordingResult FfprobeRecordingSource::parse(
         }
         else if (codecType == "audio") {
             MediaAudioStreamDescriptor audio;
-            audio.codec = codecFromName(codecName);
+            audio.codec = codecFromName(codecName, vod);
             audio.channels = integerValue(fields, "channels");
             audio.language = fieldValue(fields, "tag:language");
             audio.label = fieldValue(fields, "tag:title");
@@ -282,4 +300,18 @@ FfprobeRecordingResult FfprobeRecordingSource::parse(
 
     result.valid = true;
     return result;
+}
+
+FfprobeRecordingResult FfprobeRecordingSource::parse(
+    const std::string& output, bool subtitleOnly) const
+{
+    return parseInventory(output, subtitleOnly, MediaContainer::MpegTs);
+}
+
+FfprobeRecordingResult FfprobeRecordingSource::parseVodEbml(
+    const std::string& output, MediaContainer container) const
+{
+    if (container != MediaContainer::Matroska && container != MediaContainer::WebM)
+        return {};
+    return parseInventory(output, false, container);
 }

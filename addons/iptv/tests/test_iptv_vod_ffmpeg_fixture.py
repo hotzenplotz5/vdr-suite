@@ -51,6 +51,13 @@ def main(binary):
                 "-pix_fmt", "yuv420p", str(target))
             media["/" + mode] = target
 
+        # A separate bounded probe-only fixture with a valid EBML Void element.
+        prefix = root / "prefix.mkv"
+        padding_size = 1048576
+        prefix.write_bytes(media["/copy"].read_bytes() + b"\xec" +
+                           (0x200000 | padding_size).to_bytes(3, "big") + bytes(padding_size))
+        media["/prefix"] = prefix
+
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -78,6 +85,11 @@ def main(binary):
                     directory.mkdir()
                     run(binary, f"http://127.0.0.1:{server.server_port}{path}",
                         str(directory), mode)
+                    if mode == "prefix":
+                        assert [r for p, r in requests if p == path] == [
+                            "bytes=0-511", "bytes=0-1048575"]
+                        print("bounded probe and revoked source: PASS", flush=True)
+                        continue
                     output = directory / "output.mp4"
                     streams = inspect(output)
                     assert streams["video"]["codec_name"] == "h264", streams
@@ -88,7 +100,8 @@ def main(binary):
                     run(FFMPEG, "-hide_banner", "-loglevel", "error", "-xerror",
                         "-i", str(output), "-f", "null", "-")
                     assert [r for p, r in requests if p == path] == [
-                        "bytes=0-511", f"bytes=0-{target.stat().st_size - 1}"]
+                        "bytes=0-511", f"bytes=0-{min(1048576, target.stat().st_size) - 1}",
+                        f"bytes=0-{target.stat().st_size - 1}"]
                     print(f"{mode}: fMP4 codec/frame/HTTP evidence PASS", flush=True)
             finally:
                 server.shutdown()

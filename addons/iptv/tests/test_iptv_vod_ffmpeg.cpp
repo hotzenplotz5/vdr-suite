@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FfmpegLiveStreamCommandBuilder.h"
 #include "IptvVodHttpSource.h"
+#include "IptvVodCompatibility.h"
 #include "MediaProcessRunner.h"
 
 #include <cassert>
@@ -17,30 +18,57 @@ int main(int argc, char** argv)
 {
     assert(argc == 4);
     const std::string base = argv[1], directory = argv[2], mode = argv[3];
-    assert(mode == "copy" || mode == "audio" || mode == "both");
+    assert(mode == "copy" || mode == "audio" || mode == "both" || mode == "prefix");
     auto source = IptvVodHttpSource::open(base,
         MediaByteSource::Clock::now() + std::chrono::seconds(20));
     assert(source && source->contentType() ==
         (mode == "both" ? "video/webm" : "video/x-matroska"));
 
-    // Exercise the existing typed FFmpeg plan, not a second command builder.
-    // These are explicit test profiles, not runtime codec negotiation.
-    MediaPresentationProfile profile;
-    profile.available = true;
-    profile.profileId = "vod-adaptation-test";
-    profile.protocol = MediaDeliveryProtocol::Progressive;
-    profile.container = MediaContainer::Fmp4;
-    profile.adaptationClass = mode == "copy" ? MediaAdaptationClass::Remux :
-        MediaAdaptationClass::Transcode;
-    profile.videoAction = mode == "both" ? MediaTrackAction::Transcode : MediaTrackAction::Copy;
-    profile.audioAction = mode == "copy" ? MediaTrackAction::Copy : MediaTrackAction::Transcode;
-    profile.sourceVideoStreamIndex = profile.sourceAudioStreamIndex = 0;
-    profile.targetVideoCodec = MediaCodec::H264;
-    profile.targetAudioCodec = MediaCodec::Aac;
-    profile.targetVideoWidth = 128;
-    profile.targetVideoHeight = 96;
-    profile.targetAudioChannels = 1;
-    profile.videoEncoderPreset = MediaSoftwareEncoderPreset::Superfast;
+    const auto probe = probeVodEbml(*source);
+    assert(probe.valid && probe.source.resourceKind == MediaResourceKind::Vod);
+    assert(probe.source.videoStreams.size() == 1 && probe.source.audioStreams.size() == 1);
+    assert(probe.source.videoStreams[0].codec == (mode == "both" ? MediaCodec::Vp8 : MediaCodec::H264));
+    assert(probe.source.audioStreams[0].codec == (mode == "both" ? MediaCodec::Opus :
+        mode == "audio" ? MediaCodec::Ac3 : MediaCodec::Aac));
+    assert(!source->recentlyRead(std::chrono::seconds(30)));
+    if (mode == "prefix") {
+        assert(source->size() > 1048576);
+        source->revoke();
+        assert(!probeVodEbml(*source).valid);
+        return 0;
+    }
+    ClientMediaCapabilities client;
+    client.protocols = {MediaDeliveryProtocol::Progressive};
+    client.containers = {MediaContainer::Fmp4};
+    client.videoCodecs = {MediaCodec::H264};
+    client.audioCodecs = {MediaCodec::Aac};
+    client.supportsByteRanges = true;
+    client.maxAudioChannels = 2;
+    MediaTranscodePolicyConfig config;
+    config.videoEncoderMode = MediaVideoEncoderMode::Software;
+    const MediaTranscodePolicy policy(config);
+    if (mode == "both") assert(!selectVodEbmlProfile(probe, client, MediaTranscodePolicy{}).available);
+    auto directClient = client;
+    directClient.containers.push_back(probe.source.container);
+    directClient.videoCodecs.push_back(probe.source.videoStreams[0].codec);
+    directClient.audioCodecs.push_back(probe.source.audioStreams[0].codec);
+    const auto direct = selectVodEbmlProfile(probe, directClient, policy);
+    assert(direct.available && direct.adaptationClass == MediaAdaptationClass::PassThrough);
+    directClient.supportsByteRanges = false;
+    assert(selectVodEbmlProfile(probe, directClient, policy).adaptationClass != MediaAdaptationClass::PassThrough);
+    auto unsupported = client;
+    unsupported.protocols = {MediaDeliveryProtocol::Hls};
+    assert(!selectVodEbmlProfile(probe, unsupported, policy).available);
+    assert(!selectVodEbmlProfile({}, client, policy).available);
+    auto noH264 = client;
+    noH264.videoCodecs = {MediaCodec::Vp8};
+    assert(!selectVodEbmlProfile(probe, noH264, policy).available);
+
+    const auto profile = selectVodEbmlProfile(probe, client, policy);
+    assert(profile.available && profile.container == MediaContainer::Fmp4);
+    assert(profile.adaptationClass == (mode == "copy" ? MediaAdaptationClass::Remux : MediaAdaptationClass::Transcode));
+    assert(profile.videoAction == (mode == "both" ? MediaTrackAction::Transcode : MediaTrackAction::Copy));
+    assert(profile.audioAction == (mode == "copy" ? MediaTrackAction::Copy : MediaTrackAction::Transcode));
     const auto plan = FfmpegLiveStreamCommandBuilder().buildInheritedMatroska(
         profile, directory + "/output.mp4");
     assert(plan.valid);

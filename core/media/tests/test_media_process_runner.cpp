@@ -82,6 +82,18 @@ int main()
     }
 
     {
+        int fds[2];
+        assert(::pipe2(fds, O_CLOEXEC) == 0);
+        const std::string input = "private media bytes";
+        assert(::write(fds[1], input.data(), input.size()) == static_cast<ssize_t>(input.size()));
+        ::close(fds[1]);
+        const auto result = runner.runAndCapture({"/bin/cat"}, workingDirectory,
+            std::chrono::seconds(1), 4096, {}, nullptr, {}, fds[0]);
+        ::close(fds[0]);
+        assert(result.success && result.output == input);
+    }
+
+    {
         const auto result = runner.runAndCapture(
             {"printf", "unsafe"},
             workingDirectory,

@@ -14,6 +14,8 @@ public:
     bool available() const override {return !revoked_.load()&&Clock::now()<deadline_;}
     void revoke() override {revoked_.store(true);}
     bool recentlyRead(Clock::duration interval) const override;
+    // Private worker metadata acquisition; never renews playback activity.
+    std::string readProbePrefix() const;
     Reader openReader(std::uint64_t offset,std::uint64_t count) const override;
 private:
     IptvVodHttpSource(std::string locator,std::uint64_t size,std::string validator,std::string type,Clock::time_point deadline)

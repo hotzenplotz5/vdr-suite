@@ -38,7 +38,8 @@ public:
         std::size_t maximumOutputBytes,
         MediaProcessLimits limits = {},
         const std::atomic<bool>* stopRequested = nullptr,
-        const std::function<void(const std::string&)>& onOutput = {}) const;
+        const std::function<void(const std::string&)>& onOutput = {},
+        int inputFd = -1) const;
 
     pid_t spawnLogged(
         const std::vector<std::string>& argv,

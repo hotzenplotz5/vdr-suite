@@ -51,6 +51,8 @@ const char* codecName(MediaCodec codec)
     case MediaCodec::Dts: return "dts";
     case MediaCodec::MpegAudio: return "mpeg-audio";
     case MediaCodec::None: return "none";
+    case MediaCodec::Vp8: case MediaCodec::Vp9: case MediaCodec::Av1:
+    case MediaCodec::Opus: case MediaCodec::Vorbis:
     case MediaCodec::Unknown: return "unknown";
     }
     return "unknown";

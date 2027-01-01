@@ -2,6 +2,7 @@
 #include "IptvVodHttpSource.h"
 #include "M3uHttpTransfer.h"
 
+#include <algorithm>
 #include <charconv>
 #include <limits>
 #include <optional>
@@ -230,6 +231,21 @@ std::shared_ptr<IptvVodHttpSource> IptvVodHttpSource::open(const std::string& lo
 bool IptvVodHttpSource::recentlyRead(Clock::duration interval) const {
     const auto last=lastRead_.load();
     return last!=0&&Clock::now()-Clock::time_point(Clock::duration(last))<interval;
+}
+std::string IptvVodHttpSource::readProbePrefix() const {
+    if(!available())return {};
+    const auto deadline=Clock::now()+std::chrono::seconds(5);
+    const auto count=std::min<std::uint64_t>(size_,1048576);
+    RangeTransfer transfer(locator_,0,count-1,size_,validator_,
+        [this,deadline]{return available()&&Clock::now()<deadline;});
+    std::string prefix;
+    for(;;) {
+        auto bytes=transfer.read();
+        if(bytes.empty())break;
+        if(bytes.size()>count-prefix.size())return {};
+        prefix+=bytes;
+    }
+    return transfer.complete()&&prefix.size()==count ? prefix : std::string{};
 }
 MediaByteSource::Reader IptvVodHttpSource::openReader(std::uint64_t offset,std::uint64_t count) const {
     if(!available()||!count||offset>=size_||count>size_-offset)return {};

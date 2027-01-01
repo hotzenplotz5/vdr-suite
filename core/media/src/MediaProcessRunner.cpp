@@ -104,7 +104,8 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
     std::size_t maximumOutputBytes,
     MediaProcessLimits limits,
     const std::atomic<bool>* stopRequested,
-    const std::function<void(const std::string&)>& onOutput) const
+    const std::function<void(const std::string&)>& onOutput,
+    int inputFd) const
 {
     MediaProcessCaptureResult result;
     if (!validInvocation(argv, workingDirectory) ||
@@ -157,7 +158,9 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
             _exit(126);
         }
         if (::chdir(workingDirectory.c_str()) != 0 ||
-            ::dup2(pipeFds[1], STDOUT_FILENO) < 0) {
+            ::dup2(pipeFds[1], STDOUT_FILENO) < 0 ||
+            (inputFd >= 0 && (::dup2(inputFd, STDIN_FILENO) < 0 ||
+                ::fcntl(STDIN_FILENO, F_SETFD, 0) < 0))) {
             _exit(126);
         }
 
