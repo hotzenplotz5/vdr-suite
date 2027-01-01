@@ -20,15 +20,14 @@ public:
     bool available() const override{
         if(!source_->available())return false;
         std::lock_guard<std::mutex> lock(mutex_);
-        if(pid_>0){
-            int status=0;
-            if(waitpid(pid_,&status,WNOHANG)==pid_){
-                pid_=-1;
-                workerFailed_=!WIFEXITED(status)||WEXITSTATUS(status)!=0;
-            }
-        }
-        // Successful worker exit does not prove browser playback completion.
+        reapWorkerLocked();
         return !workerFailed_;
+    }
+    bool presentationCompleted() const override {
+        if(!source_->available())return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        reapWorkerLocked();
+        return workerSucceeded_;
     }
     bool recentlyRead(Clock::duration interval) const override{return source_->recentlyRead(interval);}
     Reader openReader(std::uint64_t offset,std::uint64_t count) const override{return source_->openReader(offset,count);}
@@ -46,14 +45,27 @@ public:
             MediaProcessRunner().terminateAndWait(pid_,std::chrono::milliseconds(100));
             pid_=-1;
         }
+        workerSucceeded_=false;
         workspace_.cleanup();
     }
 private:
+    void reapWorkerLocked() const {
+        if(pid_<=0)return;
+        int status=0;
+        const auto result=waitpid(pid_,&status,WNOHANG);
+        if(result==pid_){
+            pid_=-1;
+            workerSucceeded_=WIFEXITED(status)&&WEXITSTATUS(status)==0;
+            workerFailed_=!workerSucceeded_;
+        }else if(result<0&&errno==ECHILD){
+            pid_=-1;workerFailed_=true;workerSucceeded_=false;
+        }
+    }
     std::shared_ptr<IptvVodHttpSource> source_;
     MediaSessionWorkspace workspace_;
     mutable std::mutex mutex_;
     mutable pid_t pid_=-1;
-    mutable bool workerFailed_=false;
+    mutable bool workerFailed_=false,workerSucceeded_=false;
 };
 }
 

@@ -163,6 +163,19 @@ int main(int argc, char** argv)
     HttpServerRequest denied;
     denied.method="GET";denied.path="/api/v1/media/sessions/"+compatId+"/vod/stream.mp4";
     assert(gateway.handleRequest(denied).statusCode==401);
+    auto evidenceRequest=*requestCompat;
+    evidenceRequest.operation="progress";evidenceRequest.sessionId=compatId;
+    evidenceRequest.positionSeconds=12;evidenceRequest.operationId="test-progress";
+    int calls=0;
+    const VodProgressUpdate progressUpdate=[&](const std::string&,const std::string&,const std::string&,
+            int position,bool completed,const std::string&,std::int64_t revision){
+        assert(position==12&&!completed);++calls;
+        return ContinueWatchingMutationResult{ContinueWatchingMutationStatus::applied,revision+1};
+    };
+    assert(!sessions.presentationCompleted(compatId));
+    const auto pendingProgress=updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate);
+    assert(pendingProgress.statusCode==200&&pendingProgress.body.find("presentationCompleted")==std::string::npos);
+    assert(updateVodSessionProgress(sessions,"foreign-actor",evidenceRequest,progressUpdate).statusCode==404&&calls==1);
     assert(response.body.find(argv[1])==std::string::npos);
     const auto url="http://127.0.0.1:"+std::to_string(port)+"/api/v1/media/sessions/"+compatId+"/vod/stream.mp4";
     const auto cookie=response.headers.at("Set-Cookie");
@@ -177,11 +190,56 @@ int main(int argc, char** argv)
     assert(curl_easy_perform(curl)==CURLE_OK);
     long status=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);assert(status==200);
     std::fclose(file);curl_easy_cleanup(curl);
+    // EOF on the socket can precede waitpid by a few scheduling ticks.
+    // Wait only in the fixture; the production progress path never blocks.
+    for(int n=0;n<100&&!sessions.presentationCompleted(compatId);++n)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(sessions.presentationCompleted(compatId));
+    evidenceRequest.expectedRevision=1;evidenceRequest.operationId="test-terminal";
+    const auto terminal=updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate);
+    assert(terminal.statusCode==200&&terminal.body.find("\"presentationCompleted\":true")!=std::string::npos);
+    assert(terminal.body.find("\"completed\":false")!=std::string::npos&&calls==2);
     assert(sessions.stop("fixture-actor","default","iptv-vod",compatId)==MediaByteSessionRuntime::Stop::Stopped);
     assert(!compatSource->available()&& !sources.lookup(compatId));
     assert(!std::filesystem::exists(std::filesystem::path(directory)/compatId));
     denied.headers["Cookie"]=cookieValue;
     assert(gateway.handleRequest(denied).statusCode==401);
+    assert(!sessions.presentationCompleted(compatId));
+    assert(updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate).statusCode==404&&calls==2);
+    // Test actual cancellation and a failed FFmpeg process, retaining the
+    // valid origin and session owner. A bound but non-listening loopback
+    // port makes the FFmpeg input connection fail deterministically.
+    const int refused=::socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);
+    assert(refused>=0);
+    sockaddr_in refusedAddress{};refusedAddress.sin_family=AF_INET;
+    refusedAddress.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    assert(::bind(refused,reinterpret_cast<sockaddr*>(&refusedAddress),sizeof(refusedAddress))==0);
+    socklen_t addressLength=sizeof(refusedAddress);
+    assert(::getsockname(refused,reinterpret_cast<sockaddr*>(&refusedAddress),&addressLength)==0);
+    for(const bool cancel:{true,false}){
+        auto failureSource=IptvVodHttpSource::open(std::string(argv[1])+"-compat",
+            MediaByteSource::Clock::now()+std::chrono::minutes(2));
+        assert(failureSource);
+        const auto failure=createVodCompatibilitySession(sessions,"fixture-actor",*requestCompat,
+            failureSource,profile,std::nullopt,directory,cancel?port:ntohs(refusedAddress.sin_port));
+        assert(failure.statusCode==201);
+        const auto from=failure.body.find("\"id\":\"")+6;
+        const auto id=failure.body.substr(from,failure.body.find('"',from)-from);
+        auto owner=sources.lookup(id);assert(owner);
+        if(!cancel){
+            for(int n=0;n<200&&owner->available();++n)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            assert(!owner->available());
+            evidenceRequest.sessionId=id;
+            const auto incomplete=updateVodSessionProgress(sessions,"fixture-actor",evidenceRequest,progressUpdate);
+            assert(incomplete.statusCode==200&&incomplete.body.find("presentationCompleted")==std::string::npos);
+        }
+        assert(!sessions.presentationCompleted(id));
+        assert(sessions.stop("fixture-actor","default","iptv-vod",id)==MediaByteSessionRuntime::Stop::Stopped);
+        assert(!owner->presentationCompleted()&&!sessions.presentationCompleted(id));
+    }
+    ::close(refused);
+    std::cout<<"IPTV VOD worker completion evidence: success, failure, cancellation and ownership PASS\n";
     // Real non-keyframe resume with an already-selected software video
     // transcode, a nonzero source start timestamp and audio preroll.
     auto resumeSource=IptvVodHttpSource::open(std::string(argv[1])+"-resume",

@@ -54,6 +54,11 @@ public:
             stored->state!="ready"||active_.count(id)==0)return {};
         return stored->resourceId;
     }
+    // Called after the existing actor/backend/session ownership check.
+    bool presentationCompleted(const std::string& id) const {
+        const auto source=sources_.lookup(id);
+        return active_.count(id)!=0&&source&&source->presentationCompleted();
+    }
     enum class Stop {Stopped,NotFound,Failed};
     Stop stop(const std::string& actor,const std::string& backend,const std::string& kind,const std::string& id){
         const auto stored=repository_.findSession(id);

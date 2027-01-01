@@ -140,7 +140,12 @@ inline ApiResponse updateVodSessionProgress(MediaByteSessionRuntime& sessions,co
     if(result.status==Status::conflict)return error(409,"vod_progress_conflict");
     if(result.status==Status::invalid)return error(400,"invalid_vod_progress");
     if(result.status!=Status::applied&&result.status!=Status::replayed)return error(503,"vod_progress_unavailable");
-    return json(200,"{\"progress\":"+vodProgressJson({key,q.positionSeconds,q.completed,result.revision,{}})+"}");
+    // Informational worker outcome on the existing CAS response. Never
+    // automatically change a user's progress merely because FFmpeg exited.
+    const bool presentationCompleted=q.operation=="progress"&&!q.completed&&
+        sessions.presentationCompleted(q.sessionId);
+    return json(200,"{\"progress\":"+vodProgressJson({key,q.positionSeconds,q.completed,result.revision,{}})+
+        (presentationCompleted?",\"presentationCompleted\":true":"")+"}");
 }
 
 inline ApiResponse stopVodSession(MediaByteSessionRuntime& sessions,const std::string& actor,

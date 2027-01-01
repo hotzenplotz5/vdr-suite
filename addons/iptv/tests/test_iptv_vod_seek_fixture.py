@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,23 @@ def main(binary):
         actual = hashes(root / "seek.mp4")
         assert hashes(root / "compat.mp4") == hashes(media), "actual compatibility gateway stream differs"
         assert len(expected) == 150 and actual == expected, (len(expected), len(actual))
+        # Verify the exact terminal structure used by the browser's finite
+        # transport owner on actual FFmpeg output, not merely a mock EOF.
+        for name in ("compat.mp4", "resume.mp4", "resume-copy.mp4", "resume-copy-early.mp4"):
+            payload = (root / name).read_bytes()
+            offset = 0
+            media_boxes = 0
+            while offset < len(payload):
+                size, kind = struct.unpack_from(">I4s", payload, offset)
+                assert 8 <= size <= len(payload) - offset
+                if kind == b"mdat":
+                    media_boxes += 1
+                last_box = payload[offset:offset+size]
+                offset += size
+            assert media_boxes > 0 and kind == b"mfra"
+            assert struct.unpack_from(">I4s", last_box, size-16) == (16, b"mfro")
+            assert struct.unpack_from(">I", last_box, size-4)[0] == size
+        print("Actual FFmpeg terminal mfra/mfro structures: 4/4 PASS")
         def frame_times(path):
             result = run("/usr/bin/ffprobe", "-v", "error", "-select_streams", "v:0",
                          "-show_frames", "-show_entries", "frame=best_effort_timestamp_time,key_frame:format=start_time",

@@ -553,7 +553,8 @@
     forwardBufferBackpressure,
     isLiveBroadcast,
     requireFiniteInitialization,
-    initialPlayback
+    initialPlayback,
+    onFiniteEnd
   ) {
     if (!supportsContinuousFmp4Mse()) return null;
 
@@ -573,6 +574,7 @@
     let pending = new Uint8Array(0);
     let destroyed = false;
     let initAppended = false;
+    let mediaAppended = false;
     let initialPositionReady = !initialPlayback;
     let bufferRoomWait = null;
     let cancelSourceOpen = null;
@@ -691,7 +693,10 @@
       pending = pending.slice(prefixLength);
       return trimContinuousHistory(sourceBuffer, video, setOperationCancel).then(function () {
         if (destroyed) return;
-        return appendBytes(sourceBuffer, ready, setOperationCancel).then(startAtBufferedPosition);
+        return appendBytes(sourceBuffer, ready, setOperationCancel).then(function () {
+          if (!destroyed) mediaAppended=true;
+          startAtBufferedPosition();
+        });
       });
     }
 
@@ -750,7 +755,17 @@
               return;
             }
             if (!destroyed && mediaSource.readyState === 'open' && sourceBuffer && !sourceBuffer.updating) {
-              try { mediaSource.endOfStream(); } catch (error) {}
+              // FFmpeg's finite fragmented MP4 ends with the complete mfra
+              // index and its mfro size footer. A bare HTTP EOF or a partial
+              // final box is not evidence that the whole presentation arrived.
+              const n=pending.byteLength;
+              const completeTrailer=mediaAppended&&n>=24&&uint32At(pending,0)===n&&
+                boxTypeAt(pending,4)==='mfra'&&uint32At(pending,n-16)===16&&
+                boxTypeAt(pending,n-12)==='mfro'&&uint32At(pending,n-4)===n;
+              try {
+                mediaSource.endOfStream();
+                if(completeTrailer&&typeof onFiniteEnd==='function')onFiniteEnd();
+              } catch (error) {}
             }
           });
         }
@@ -1068,6 +1083,7 @@
     let compatibility=false, attempted=false, switching=false, continuousTransport=null, sourceType='';
     let resumeCompatibility=false, allowRestart=false, presentationBase=0, resumePositionReady=true;
     let seekAvailable=false,seekTarget=null,seekPosition=0;
+    let finiteEnd=false,completionAttempted=false,completionConfirmed=false;
     function currentSeekPosition(){
       if(played&&metadataReady&&resumePositionReady){
         const position=Math.floor(presentationBase+video.currentTime);
@@ -1097,7 +1113,7 @@
     function sampleProgress() {
       if(!played||!metadataReady||!resumePositionReady)return null;
       const position=Math.floor(presentationBase+video.currentTime);
-      if(ended&&!compatibility)return {positionSeconds:0,completed:true};
+      if(ended&&(!compatibility||completionConfirmed))return {positionSeconds:0,completed:true};
       if(!Number.isSafeInteger(position)||position<=0||position>2147483647)return null;
       return {positionSeconds:position,completed:false};
     }
@@ -1116,8 +1132,10 @@
     function acceptProgress(result,sample) {
       if(validProgress(result?.progress)&&sameProgress(result.progress,sample)&&result.progress.revision===progress.revision+1){
         progress=result.progress;progressStatus.hidden=true;resource.onProgress?.(progress);
+        return true;
       }else{
         progressWritable=false;progressStatus.textContent='Fortschritt konnte nicht bestätigt werden.';progressStatus.hidden=false;
+        return false;
       }
     }
     function reportProgressFailure(error) {
@@ -1130,13 +1148,32 @@
     }
     function save(force=false) {
       const sample=sampleProgress();
-      if(!activeId||!progressWritable||!sample||sameProgress(sample,scheduled||progress))return progressTail;
+      const completionProbe=compatibility&&ended&&finiteEnd&&!completionAttempted&&sample&&!sample.completed;
+      if(!activeId||!progressWritable||!sample||(!completionProbe&&sameProgress(sample,scheduled||progress)))return progressTail;
       if(!force&&!sample.completed&&Math.abs(sample.positionSeconds-(scheduled||progress).positionSeconds)<30)return progressTail;
+      if(completionProbe)completionAttempted=true;
       scheduled=sample;
       const id=activeId;
       progressTail=progressTail.then(()=>{
         if(!progressWritable)return;
-        return progressRequest(id,sample,'progress',false).then(r=>acceptProgress(r,sample)).catch(reportProgressFailure);
+        return progressRequest(id,sample,'progress',false).then(r=>{
+          if(!acceptProgress(r,sample)||!completionProbe)return;
+          // Only the canonical owner may promote a real browser end after
+          // receiving a complete trailer AND the server's successful exit.
+          // An unconfirmed worker leaves the actual played position intact.
+          if(destroyed||switching||activeId!==id||!ended)return;
+          if(r.presentationCompleted!==true){
+            status.textContent='Filmende nicht bestätigt. Fortschritt gespeichert.';
+            return;
+          }
+          const completed={positionSeconds:0,completed:true};
+          return progressRequest(id,completed,'progress',false).then(result=>{
+            if(acceptProgress(result,completed)){
+              completionConfirmed=ended;scheduled=completed;
+              if(!destroyed&&!switching&&ended&&activeId===id)status.textContent='Wiedergabe beendet · Gesehen';
+            }
+          });
+        }).catch(reportProgressFailure);
       }).catch(reportProgressFailure);
       return progressTail;
     }
@@ -1145,7 +1182,7 @@
       activeId='';
       if(!id)return stopping;
       const release=()=>{
-        if(progressWritable&&finalSample&&!sameProgress(finalSample,progress)){
+        if(progressWritable&&finalSample&&!sameProgress(finalSample,progress)&&!(compatibility&&ended&&completionConfirmed)){
           return progressRequest(id,finalSample,'progress-stop',keepalive)
             .then(r=>acceptProgress(r,finalSample)).catch(reportProgressFailure);
         }
@@ -1189,7 +1226,7 @@
     });
     video.addEventListener('playing', () => {
       if (!destroyed&&!switching&&!resumePositionReady){video.pause();return;}
-      if (!destroyed&&!switching) {played=true;ended=false;status.textContent = '';publish('playing','playing',activeId);}
+      if (!destroyed&&!switching) {if(ended){completionAttempted=false;completionConfirmed=false;}played=true;ended=false;status.textContent = '';publish('playing','playing',activeId);}
     });
     video.addEventListener('timeupdate',()=>{if(!destroyed&&!switching){updateSeekControls();if(!ended)void save();}});
     video.addEventListener('pause',()=>{if(!destroyed&&!switching&&!ended)void save(true);});
@@ -1200,7 +1237,7 @@
       compatibility=true;resumeCompatibility=resume;seekTarget=target;seekPosition=target??0;
       seekAvailable=false;presentationBase=0;resumePositionReady=true;switching=false;
       progress=null;progressWritable=false;scheduled=null;progressTail=Promise.resolve();
-      played=false;metadataReady=false;ended=false;updateSeekControls();
+      played=false;metadataReady=false;ended=false;finiteEnd=false;completionAttempted=false;completionConfirmed=false;updateSeekControls();
     }
     function seekTo(target){
       if(destroyed||switching||!activeId||!compatibility||!seekAvailable)return;
@@ -1317,7 +1354,7 @@
         if(compatibility){
           continuousTransport=createContinuousFmp4Mse(video,path,error=>{
             if(!destroyed&&!switching){status.textContent='Kompatibilitätsstream fehlgeschlagen: '+text(error?.message);void destroy();}
-          },true,true,false,true,initialPlayback);
+          },true,true,false,true,initialPlayback,()=>{finiteEnd=true;});
           if(!continuousTransport)throw new Error('compatibility_transport_unavailable');
           status.textContent='Kompatibilitätswiedergabe wird geladen …';
         }else{

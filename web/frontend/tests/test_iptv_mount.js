@@ -748,7 +748,7 @@ async function runVod(){
   };
   const mutations=[],progressReads=[],saved=new Map();let delayedCreate=null,currentResource=null;
   const stateFor=resource=>saved.get(resource)||{positionSeconds:0,completed:false,revision:0};
-  let vodContentType='video/mp4', resumeAvailable=false, copyResume=false,failStop=false,seekSerial=0;
+  let vodContentType='video/mp4', resumeAvailable=false, copyResume=false,failStop=false,seekSerial=0,workerFinished=false;
   const sessionFor=body=>{
     currentResource=body.resourceId;
     const adapted=body.presentationProfileId==='progressive-fmp4';
@@ -783,7 +783,7 @@ async function runVod(){
       if(body.expectedRevision!==old.revision)throw Object.assign(new Error('conflict'),{status:409});
       const progress={positionSeconds:body.positionSeconds,completed:body.completed,revision:old.revision+1};
       saved.set(currentResource,progress);
-      return {progress};
+      return {progress,...(workerFinished?{presentationCompleted:true}:{})};
     }
     if(body.operation==='stop'){
       if(failStop){failStop=false;throw new Error('stop not confirmed');}
@@ -925,10 +925,11 @@ async function runVod(){
   // Same actual mounted IPTV owner: decoder failure with saved progress asks
   // before beginning; subsequent explicit retry replaces the direct session.
   const priorFetch=window.fetch, compatGets=[];
-  let cancelled=0, emptyCompat=false, copyRead=null, copyBuffer=null, copyRange=null;
+  let cancelled=0, emptyCompat=false, controlledRead=false, copyRead=null, copyBuffer=null, copyRange=null;
   window.MediaSource=class {
     static isTypeSupported(){return true;}
     constructor(){this.readyState='open';}
+    endOfStream(){this.readyState='ended';}
     addSourceBuffer(){
       const events={};
       copyBuffer={updating:false,buffered:{length:0},
@@ -952,7 +953,7 @@ async function runVod(){
     if(options.method!=='GET')return priorFetch(path,options);
     compatGets.push(path);
     return Promise.resolve({ok:true,body:{getReader:()=>({
-      read:()=>emptyCompat?Promise.resolve({done:true}):new Promise(resolve=>{if(copyResume)copyRead=resolve;}),cancel:()=>{++cancelled;return Promise.resolve();}
+      read:()=>emptyCompat?Promise.resolve({done:true}):new Promise(resolve=>{if(copyResume||controlledRead)copyRead=resolve;}),cancel:()=>{++cancelled;return Promise.resolve();}
     })}});
   };
   await press('Fortsetzen');
@@ -1059,6 +1060,50 @@ async function runVod(){
   assert(!currentVideo());
   assert.equal(cancelled,9);
   await press('Wiedergabe stoppen');
+  // Real production mount: normal HTTP EOF alone (even with a successful
+  // worker) cannot mark completion. Only a complete trailer, actual playing,
+  // browser ended and the confirmed worker response permit the second CAS.
+  emptyCompat=false;controlledRead=true;
+  const trailer=box('mfra',box('mfro',[0,0,0,0,0,0,0,24]));
+  async function completeTransport(tail,watchEnd=true){
+    await press('Von Anfang');
+    movieVideo=currentVideo();movieVideo.error={code:4};movieVideo.emit('error');await flush();
+    await deliver(init,null);await deliver(frag,[0,40]);
+    movieVideo.currentTime=38;movieVideo.emit('loadedmetadata');movieVideo.emit('playing');movieVideo.emit('timeupdate');await flush();
+    if(tail)await deliver(tail,null);
+    const read=copyRead;copyRead=null;assert(read);
+    read({done:true});await flush();await flush();
+    assert(!stateFor(movieResource).completed,'worker/transport EOF cannot mark a film before browser ended');
+    if(watchEnd){
+      movieVideo.currentTime=40;movieVideo.emit('timeupdate');await flush();
+      movieVideo.emit('ended');await flush();await flush();
+    }
+  }
+  workerFinished=true;
+  await completeTransport(trailer,false);
+  await press('Wiedergabe stoppen');
+  assert(!stateFor(movieResource).completed,'closing after delivery but before playing the end is not completion');
+  await completeTransport(trailer.slice(0,-2));
+  assert.equal(stateFor(movieResource).positionSeconds,40);
+  assert(!stateFor(movieResource).completed,'truncated terminal index does not prove complete delivery');
+  await press('Wiedergabe stoppen');
+  workerFinished=false;
+  await completeTransport(trailer);
+  assert.equal(stateFor(movieResource).positionSeconds,40);
+  assert(!stateFor(movieResource).completed,'valid trailer without worker exit leaves real progress');
+  await press('Wiedergabe stoppen');
+  workerFinished=true;
+  await completeTransport(trailer);
+  assert.equal(stateFor(movieResource).positionSeconds,0);
+  assert(stateFor(movieResource).completed,'all three facts mark watched');
+  assert.equal(mutations.at(-1).completed,true);
+  assert.equal(mutations.at(-1).expectedRevision,mutations.at(-2).expectedRevision+1,'completion uses latest CAS revision');
+  const confirmed=mutations.length;
+  movieVideo.emit('ended');await flush();
+  assert.equal(mutations.length,confirmed,'repeated ended is idempotent');
+  await press('Wiedergabe stoppen');
+  assert(stateFor(movieResource).completed,'STOP must not undo completion');
+  workerFinished=false;controlledRead=false;
   delete window.MediaSource;delete window.ReadableStream;
   window.fetch=priorFetch;
   await press('Details schließen');assert(revoked.includes('blob:fixture-1'));

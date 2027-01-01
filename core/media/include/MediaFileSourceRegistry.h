@@ -29,6 +29,9 @@ public:
     virtual const std::string& contentType() const = 0;
     virtual bool available() const = 0;
     virtual void revoke() = 0;
+    // Optional evidence for a finite adapted presentation. Source availability
+    // and a drained HTTP response alone do not prove a successful worker exit.
+    virtual bool presentationCompleted() const { return false; }
     virtual bool recentlyRead(Clock::duration interval) const = 0;
     virtual Reader openReader(std::uint64_t offset,std::uint64_t count) const = 0;
 };
