@@ -276,8 +276,8 @@ assert.strictEqual(requests[0].url, '/api/vdr/live/overlay');
 
 console.log('remote frontend contract ok');
 async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
- const sockets=[], reads=[], timerReads=[], timerWrites=[], pipWrites=[]; let dialog, selected='default', token='a'.repeat(40);
- let binding='verified', operationState='accepted';
+ const sockets=[], reads=[], timerReads=[], timerWrites=[], pipWrites=[], catalogReads=[]; let dialog, selected='default', token='a'.repeat(40);
+ let binding='verified', operationState='accepted', pipOn=false, pipPosition='top right', pipChannel='3 arte HD', pipVideo='h264 1280x720 hardware';
  function node(tag) {
   const listeners={};
   const x={tagName:tag.toUpperCase(),dataset:{},style:{},attrs:{},children:[],
@@ -287,7 +287,7 @@ async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
    addEventListener(k,fn){(listeners[k]||=[]).push(fn)},
    emit(k,event){(listeners[k]||=[]).forEach(fn=>fn(event))},
    querySelector(s){return this.querySelectorAll(s)[0]||null},
-   querySelectorAll(s){const out=[];for(const c of this.children){if(s==='[data-overlay]'&&c.dataset.overlay||s==='[data-status]'&&c.dataset.status||s==='[data-action]'&&c.dataset.action||s==='[data-pip-status]'&&c.dataset.pipStatus||s==='[data-pip-channel]'&&c.dataset.pipChannel)out.push(c);out.push(...c.querySelectorAll(s))}return out},
+   querySelectorAll(s){const out=[];for(const c of this.children){const attr=s.match(/^\[data-([a-z-]+)\]$/);if(attr&&c.dataset[attr[1].replace(/-([a-z])/g,(_,v)=>v.toUpperCase())]!==undefined)out.push(c);out.push(...c.querySelectorAll(s))}return out},
    showModal(){this.open=true},close(){this.open=false;(listeners.close||[]).forEach(fn=>fn())}
   };
   if(tag==='dialog')dialog=x;
@@ -302,8 +302,9 @@ async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
  }
  const window={document,EventSource,console:log,setTimeout(){return 1},clearTimeout(){},fetch:async()=>({ok:true,status:200,text:async()=>JSON.stringify({csrfToken:token,expiresAt:'2099-01-01T00:00:00Z'})}),
   crypto:{getRandomValues(bytes){bytes.fill(5);return bytes}},confirm(){return true},
-  VdrSuiteClientApi:{requestJson(url,opts){if(url==='/api/vdr/remote/actions'){const payload=JSON.parse(opts.body);pipWrites.push(payload);return Promise.resolve({success:true,message:'Picture in picture: '+(payload.action==='pipOff'?'off':'on')})}assert.strictEqual(url,'/api/vdr/live/overlay');return new Promise((resolve,reject)=>reads.push({backend:opts.query.backend,resolve,reject}))},
+  VdrSuiteClientApi:{requestJson(url,opts){if(url==='/api/vdr/remote/actions'){const payload=JSON.parse(opts.body);pipWrites.push(payload);if(payload.action==='pipOn')pipOn=true; if(payload.action==='pipOff')pipOn=false; if(payload.action==='pipChannel'){pipOn=true;pipChannel="4 NDR FS HH HD"} if(payload.action==='pipCorner')pipPosition='bottom right';return Promise.resolve({success:true,message:'Picture in picture: '+(pipOn?`on -- channel='${pipChannel}' position='${pipPosition}' video='${pipVideo}'`:'off')})}assert.strictEqual(url,'/api/vdr/live/overlay');return new Promise((resolve,reject)=>reads.push({backend:opts.query.backend,resolve,reject}))},
    fetchClientBackends(){return Promise.resolve({backends:[{backendId:selected,canRemoteControl:true}]})},
+   fetchClientChannels(input){catalogReads.push(input);return Promise.resolve({channels:[{channelId:'C-1-2-3',channelNumber:4,name:'NDR FS HH HD'}]})},
    fetchClientTimers(){return Promise.resolve({timers:[{id:'17',channelId:'Arte',recording:true}]})},
    fetchPublicNativeTimerDetail(input){timerReads.push(input);return Promise.resolve({status:200,etag:'"fixture-etag"',data:{bindingState:binding,directActions:true}})},
    fetchPublicNativeTimerDelete(input){timerWrites.push({kind:'managed',input});return Promise.resolve({status:202,data:{operation:{operationId:'op_remote_stop'}}})},
@@ -366,16 +367,38 @@ async function exerciseRemoteOverlay(clientSource, source, assert, load, log) {
  assert.equal(timerReads.length,2);
  const pipButton=a=>dialog.querySelectorAll('[data-action]').find(x=>x.dataset.action===a);
  const clickPip=a=>dialog.children[0].emit('click',{target:{closest:()=>pipButton(a)}});
+ const panel=dialog.querySelector('[data-pip-panel]'),toggle=dialog.querySelector('[data-pip-toggle]'),summary=dialog.querySelector('[data-pip-summary]');
+ const pipStatus=()=>dialog.querySelector('[data-pip-status]').textContent;
+ assert(!panel.open);assert.equal(catalogReads.length,0);
+ assert(summary.textContent.endsWith('Aus'));assert.equal(toggle.dataset.action,'pipOn');
+ panel.open=true;panel.emit('toggle',{});await flush();
+ assert.equal(catalogReads.length,1);assert.equal(catalogReads[0].query.backend,'secondary');
+ assert.equal(catalogReads[0].compactCatalog,true);
+ const select=dialog.querySelector('[data-pip-select]');
+ assert.equal(select.children[1].textContent,'4 · NDR FS HH HD');
+ select.value='C-1-2-3';select.emit('change',{});
  const pipInput=dialog.querySelector('[data-pip-channel]');
- pipInput.value='C-1-2-3';
+ assert.equal(pipInput.value,'C-1-2-3');
  clickPip('pipChannel');await flush();
  assert.strictEqual(pipWrites[pipWrites.length-1].action,'pipChannel');
  assert.strictEqual(pipWrites[pipWrites.length-1].channelId,'C-1-2-3');
  assert.strictEqual(pipWrites[pipWrites.length-1].backendId,'secondary');
- assert(dialog.querySelector('[data-pip-status]').textContent.includes('Picture in picture: on'));
+ assert(pipStatus().includes('Sender: 4 NDR FS HH HD'));
+ assert(pipStatus().includes('Position: Oben rechts'));
+ assert(pipStatus().includes('Hardware-Decodierung'));
+ assert(summary.textContent.endsWith('An'));assert.equal(toggle.dataset.action,'pipOff');
+ assert.equal(dialog.querySelector('[data-pip-screen]').dataset.corner,'top right');
+ clickPip('pipCorner');await flush();
+ assert.equal(dialog.querySelector('[data-pip-screen]').dataset.corner,'bottom right');
+ assert(pipStatus().includes('Position: Unten rechts'));
+ pipVideo='none yet';clickPip('pipStatus');await flush();assert(pipStatus().includes('Warte auf erstes Bild'));
+ panel.open=false;panel.emit('toggle',{});panel.open=true;panel.emit('toggle',{});await flush();assert.equal(catalogReads.length,1);
  clickPip('pipOff');await flush();
  assert.strictEqual(pipWrites[pipWrites.length-1].action,'pipOff');
- assert(dialog.querySelector('[data-pip-status]').textContent.includes('Picture in picture: off'));
+ assert(pipStatus().includes('Zuletzt bestätigt: Aus'));assert.equal(toggle.dataset.action,'pipOn');
+ assert.equal(dialog.querySelector('[data-pip-screen]').dataset.corner,'');
+ clickPip('pipOn');await flush();assert.equal(toggle.dataset.action,'pipOff');
+ pipInput.value='9';pipInput.emit('input',{});assert.equal(select.value,'');clickPip('pipChannel');await flush();assert.equal(pipWrites[pipWrites.length-1].channelId,'9');
  dialog.close();console.log('REMOTE_PIP_WEB_COMPOSITION=PASS');
 
 }

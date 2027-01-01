@@ -1501,5 +1501,21 @@ No product change or runtime restriction in this documentation-only review.
   no free tuner, invalid channel, older plugin, disconnected/readonly backend,
   close/reopen and backend switch. No automatic retry of mutations. Focused
   production route, fake-SVDRP socket and Web DOM regression PASS locally.
-  Full daemon build/CI, real authenticated API and TV visual evidence separate.
+  yaVDR operator evidence (01.01.2027): sealed daemon f08f30890 installed
+  with verified SQLite backup and matching staged frontend, no rebuild or
+  VDR restart. Authenticated mobile screenshots confirmed status, enable,
+  independent next-channel selection (arte -> NDR), swap (NDR main / arte
+  PiP) and disable. Corner change, previous, show, direct channel selection
+  and TV visual acceptance not yet proven on the real host.
   PIP.3 (controls during native video/recordings from SuiteOSD) remains open.
+
+- PIP.2 mobile UX follow-up: collapsed-by-default native PiP disclosure,
+  single on/off action reflecting confirmed state, full German status
+  (channel, corner, decode information), four-corner indicator driven by
+  native readback and existing cycle action. Channel picker lazily reuses
+  the selected backend's existing compact catalog; manual ID/number remains
+  available, including catalog failure. No new transport, polling, API,
+  permission, daemon build or service restart. Targeted remote DOM contract
+  exercises disclosure, lazy catalog, selected channel, on/off, corner
+  rendering, pending decoder and manual fallback. New layout's actual
+  mobile/TV visual acceptance remains open.
