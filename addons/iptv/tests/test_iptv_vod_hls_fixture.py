@@ -1,5 +1,7 @@
 """Private finite HLS playlists and real FFmpeg worker regression."""
+import array
 import base64
+import math
 import collections
 import http.server
 import os
@@ -113,6 +115,24 @@ def main(binary):
                                 "/session-ts/", "/session-fmp4/")):
                 prefix,rest=name[1:].split("-",1)
                 assets["/"+prefix+"-sw-"+rest]=payload
+        # Distinct changing tones permit sample-content alignment checks at
+        # the resume point, not just packet counts or a periodic fixed sine.
+        for kind,start,ext,codec in (("ts",11,"ts","ac3"),("fmp4",21,"m4s","aac")):
+            directory=root/f"audio-{kind}"
+            directory.mkdir()
+            args=["/usr/bin/ffmpeg","-v","error","-i",str(media),"-f","lavfi","-i",
+                  "aevalsrc=0.15*sin(2*PI*(230*t+55*t*t))|0.12*sin(2*PI*(470*t+24*t*t)):s=48000",
+                  "-map","0:v:0","-map","1:a:0","-t","10","-c:v","copy","-c:a",codec,"-ac","2",
+                  "-f","hls","-hls_time","2","-hls_playlist_type","vod","-hls_flags","independent_segments",
+                  "-start_number",str(start),"-hls_segment_filename",str(directory/f"part%02d.{ext}")]
+            if kind=="fmp4":
+                args+=["-hls_segment_type","fmp4","-hls_fmp4_init_filename","init.mp4"]
+            run(*args,str(directory/"index.m3u8"))
+            for path in directory.iterdir():
+                for owner in ("session","runtime"):
+                    assets[f"/{owner}-audio-{kind}/{path.name}"]=path.read_bytes()
+                    if kind=="ts":
+                        assets[f"/{owner}-sw-audio-ts/{path.name}"]=path.read_bytes()
         calls = collections.Counter()
         seek_calls = collections.Counter()
         auth = "Basic " + base64.b64encode(b"fixture:synthetic-secret").decode()
@@ -127,7 +147,7 @@ def main(binary):
                 with lock:
                     calls[path] += 1
                     visit = calls[path]
-                    if path.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-bad/", "/seek-no-independent/", "/seek-aes/", "/seek-unknown/", "/runtime-ts/", "/runtime-fmp4/", "/runtime-aes/", "/runtime-sw-ts/", "/runtime-sw-fmp4/", "/runtime-sw-aes/")):
+                    if path.startswith(("/seek-ts/", "/seek-fmp4/", "/seek-bad/", "/seek-no-independent/", "/seek-aes/", "/seek-unknown/", "/runtime-ts/", "/runtime-fmp4/", "/runtime-aes/", "/runtime-sw-ts/", "/runtime-sw-fmp4/", "/runtime-sw-aes/", "/runtime-audio-ts/", "/runtime-audio-fmp4/", "/runtime-sw-audio-ts/")):
                         folder, filename = path.rsplit("/", 1)
                         seek_calls[(folder, calls[folder + "/index.m3u8"], filename)] += 1
                 assert not self.headers.get("X-VDR-Suite-Media-Authorization")
@@ -238,6 +258,56 @@ def main(binary):
             assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==0 for i in range(start,start+2))
             assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==1 for i in range(start+2,start+5))
             print(f"HLS software {name}: 90 resized frames, MAE={mae:.3f}, source PTS + audio PASS")
+        def decoded_audio(path):
+            buf=run("/usr/bin/ffmpeg","-v","error","-i",str(path),"-map","0:a:0","-ac","1","-ar","8000",
+                    "-f","s16le","-",capture_output=True).stdout
+            samples=array.array("h")
+            samples.frombytes(buf)
+            if sys.byteorder!="little":
+                samples.byteswap()
+            return samples
+        for name,start,ext,channels in (("audio-ts",11,"ts",2),("audio-fmp4",21,"m4s",1),("sw-audio-ts",11,"ts",2)):
+            path=root/f"runtime-{name}.mp4"
+            full=root/f"session-{name}.mp4"
+            codec=run("/usr/bin/ffprobe","-v","error","-select_streams","a:0","-show_entries",
+                      "stream=codec_name,channels","-of","csv=p=0",str(path),capture_output=True,text=True).stdout.strip()
+            assert codec==f"aac,{channels}",(name,codec)
+            if name=="sw-audio-ts":
+                frames=raw_frames(path)
+                assert len(frames)==90*frame_bytes
+                assert sum(abs(a-b) for a,b in zip(frames,scaled[60*frame_bytes:]))/len(frames)<5
+            else:
+                assert hashes(path)==reference[60:]
+            pts=packet_times(path)
+            whole_pts=packet_times(full)
+            assert len(pts)==90 and len(whole_pts)==150
+            assert abs(pts[0]-64)<0.035 and abs(pts[15]-65)<0.035
+            assert abs(whole_pts[0]-60)<0.035
+            assert max(abs(a-b) for a,b in zip(pts,whole_pts[60:]))<0.002
+            audio_pts=packet_times(path,"a:0")
+            full_audio_pts=packet_times(full,"a:0")
+            assert abs(audio_pts[0]-pts[0])<0.1
+            suffix=decoded_audio(path)
+            whole=decoded_audio(full)
+            assert 5.85<=len(suffix)/8000<=6.15,(name,len(suffix))
+            # Compare at source 5.25s, after preroll and encoder warmup.
+            # Correct using packet origins (including AAC priming).
+            for checkpoint in (5.25,8.25):
+                a=round((60+checkpoint-audio_pts[0])*8000)
+                b=round((whole_pts[0]+checkpoint-full_audio_pts[0])*8000)
+                x=suffix[a:a+2400]
+                xnorm=sum(v*v for v in x)
+                assert len(x)==2400 and xnorm>0
+                def corr(lag):
+                    y=whole[b+lag:b+lag+len(x)]
+                    return sum(u*v for u,v in zip(x,y))/math.sqrt(xnorm*sum(v*v for v in y))
+                lag=max(range(-480,481),key=corr)
+                assert corr(lag)>0.88 and abs(lag)<=280,(name,checkpoint,lag,corr(lag))
+                print(f"HLS AAC {name} at {checkpoint:.2f}s: sample correlation={corr(lag):.3f}, lag={lag/8:.1f}ms PASS")
+            folder="/runtime-"+name
+            assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==0 for i in range(start,start+2))
+            assert all(seek_calls[(folder,2,f"part{i}.{ext}")]==1 for i in range(start+2,start+5))
+            print(f"HLS AAC {name}: 90 video frames, {len(suffix)/8000:.3f}s audio PASS")
         assert len(hashes(root / "ts-software.mp4")) == len(reference)
         assert hashes(root / "ts-aes.mp4") == reference[:30]
         print("HLS TS, fMP4 and AES-128 TS copy: 630 exact frame hashes (including session FIFO outputs); TS software: 150 frames PASS")

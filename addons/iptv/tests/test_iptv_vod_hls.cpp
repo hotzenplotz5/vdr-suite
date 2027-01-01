@@ -58,9 +58,10 @@ void sessionTests(const std::string& base,const std::string& directory){
     assert(!prepareVodHls(base+"/rolling.m3u8",client,MediaTranscodePolicy{},directory));
     MediaTranscodePolicyConfig software;software.videoEncoderMode=MediaVideoEncoderMode::Software;
     const MediaTranscodePolicy softwarePolicy(software);
-    for(const std::string name:{"ts","fmp4","sw-ts","sw-fmp4"}){
+    for(const std::string name:{"ts","fmp4","sw-ts","sw-fmp4","audio-ts","audio-fmp4","sw-audio-ts"}){
         auto capabilities=client;
         if(name.rfind("sw-",0)==0){capabilities.maxVideoWidth=160;capabilities.maxVideoHeight=90;}
+        if(name=="audio-fmp4")capabilities.maxAudioChannels=1;
         auto owner=prepareVodHls(base+"/session-"+name+"/index.m3u8",capabilities,softwarePolicy,directory);
         assert(owner);
         if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
@@ -73,6 +74,10 @@ void sessionTests(const std::string& base,const std::string& directory){
         const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
         assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
         assert(response.body.find("\"durationSeconds\":null")!=std::string::npos);
+        if(name.find("audio-")!=std::string::npos){
+            assert(response.body.find("\"presentationTimestampOffsetSeconds\":-60")!=std::string::npos);
+            assert(response.body.find("\"positionSeconds\":0")!=std::string::npos);
+        }
         assert(response.body.find("\"window\":{\"startSeconds\":0,\"endSeconds\":10}")!=std::string::npos);
         assert(response.body.find("synthetic-secret")==std::string::npos);
         const auto from=response.body.find("\"id\":\"")+6;
@@ -100,9 +105,10 @@ void sessionTests(const std::string& base,const std::string& directory){
         ::unsetenv("FFREPORT");
         std::cout<<"HLS "<<name<<" codec probe, MediaSession authorization, FIFO, completion and revoke: PASS\n";
     }
-    for(const std::string name:{"ts","fmp4","aes","sw-ts","sw-fmp4","sw-aes"}){
+    for(const std::string name:{"ts","fmp4","aes","sw-ts","sw-fmp4","sw-aes","audio-ts","audio-fmp4","sw-audio-ts"}){
         auto capabilities=client;
         if(name.rfind("sw-",0)==0){capabilities.maxVideoWidth=160;capabilities.maxVideoHeight=90;}
+        if(name=="audio-fmp4")capabilities.maxAudioChannels=1;
         auto owner=prepareVodHls(base+"/runtime-"+name+"/index.m3u8",capabilities,softwarePolicy,directory,5);
         assert(owner);
         if(!report.empty())::setenv("FFREPORT",report.c_str(),1);
@@ -111,7 +117,7 @@ void sessionTests(const std::string& base,const std::string& directory){
         progress.positionSeconds=6;
         assert(createVodHlsSession(sessions,"fixture-actor",*request,owner,progress).statusCode==422);
         progress.positionSeconds=5;
-        if(name=="fmp4"||name=="sw-fmp4"){request->resumeCompatibility=false;request->seekCompatibility=true;request->positionSeconds=5;}
+        if(name=="fmp4"||name=="sw-fmp4"||name=="audio-fmp4"){request->resumeCompatibility=false;request->seekCompatibility=true;request->positionSeconds=5;}
         const auto response=createVodHlsSession(sessions,"fixture-actor",*request,owner,progress);
         assert(response.statusCode==201&&response.body.find("byteLength")==std::string::npos);
         assert(response.body.find("\"durationSeconds\":null")!=std::string::npos);

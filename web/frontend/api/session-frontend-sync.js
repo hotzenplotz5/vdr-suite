@@ -1375,8 +1375,8 @@
           const offset=contract?.presentationTimestampOffsetSeconds;
           // A new HLS title may honor resume intent at zero even if a
           // replacement seek is supported. Never silently rewind a checkpoint.
-          const freshAtStart=base===0&&offset===undefined&&
-            (contract.positionSeconds==null||contract.positionSeconds===0)&&
+          const freshAtStart=base===0&&
+            ((offset===undefined&&contract.positionSeconds==null)||contract.positionSeconds===0)&&
             validProgress(session.progress)&&(session.progress.completed||session.progress.positionSeconds===0);
           if(resumeCompatibility&&!freshAtStart&&(!validProgress(session.progress)||session.progress.completed||
             session.progress.positionSeconds<=0))throw new Error('invalid_vod_timeline');
@@ -1384,9 +1384,9 @@
           if(!Number.isSafeInteger(base)||base<0||base>2147483647||
             (seekTarget!==null&&contract.positionSeconds!==target))throw new Error('invalid_vod_timeline');
           if(offset!==undefined){
-            // Copy streams retain source-relative PTS with an encoding bias.
+            // Timestamp-preserving streams retain source-relative PTS with an encoding bias.
             // Normalize at the MSE boundary; progress remains source time.
-            if(target<=0||!Number.isSafeInteger(offset)||offset>=0||base!==0||
+            if(target<0||!Number.isSafeInteger(offset)||offset>=0||base!==0||
               contract.positionSeconds!==target)throw new Error('invalid_vod_timeline');
             resumePositionReady=false;
             presentationBase=0;

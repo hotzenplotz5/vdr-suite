@@ -1208,7 +1208,7 @@ async function runVod(){
   window.MediaSource=hlsMse;window.ReadableStream=hlsReadable;window.fetch=hlsFetch;
   const hlsRequests=[];
   const hlsResource={id:movieResource,title:'HLS fixture',resume:true};
-  let hlsCheckpoint=0,hlsRevision=0,hlsSeekEnabled=false,hlsWorkerFinished=false,hlsCompleted=false,hlsWindow;
+  let hlsCheckpoint=0,hlsRevision=0,hlsSeekEnabled=false,hlsWorkerFinished=false,hlsCompleted=false,hlsWindow,hlsBiasFresh=false;
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
     const body=JSON.parse(options.body);hlsRequests.push(body);
     if(body.operation==='stop')return {mediaSession:{id:body.sessionId,state:'ended'}};
@@ -1228,6 +1228,7 @@ async function runVod(){
     playback.presentationBasePositionSeconds=0;
     playback.positionSeconds=body.positionSeconds??(target>0?target:null);
     if(target>0&&hlsSeekEnabled)playback.presentationTimestampOffsetSeconds=-60;
+    if(target===0&&hlsBiasFresh){playback.positionSeconds=0;playback.presentationTimestampOffsetSeconds=-60;}
     result.mediaSession.progress={positionSeconds:hlsCheckpoint,completed:hlsCompleted,revision:hlsRevision};
     return result;
   }};
@@ -1256,6 +1257,15 @@ async function runVod(){
   const freshHls=realVod(hlsResource,'local');await freshHls.start();await flush();
   assert(!freshHls.element.find(e=>e.className==='recordings2-playback-direct-seek').hidden);
   await freshHls.destroy();
+  hlsBiasFresh=true;controlledRead=true;hlsCheckpoint=0;
+  const audioStart=realVod(hlsResource,'local');await audioStart.start();await flush();
+  const audioVideo=audioStart.element.find(e=>e.tagName==='video');
+  let audioPlays=0;audioVideo.play=()=>{++audioPlays;return Promise.resolve();};
+  await deliver(init,null);assert.equal(copyBuffer.timestampOffset,-60);
+  assert.equal(audioPlays,0);
+  await deliver(frag,[0,1]);assert.equal(audioVideo.currentTime,0);assert.equal(audioPlays,1);
+  await audioStart.destroy();hlsBiasFresh=false;
+  console.log('IPTV HLS AAC encoder priming: biased fresh start uses same MSE source timeline: PASS');
   hlsCheckpoint=5;controlledRead=true;
   const seekHls=realVod(hlsResource,'local');await seekHls.start();await flush();
   const seekVideo=seekHls.element.find(e=>e.tagName==='video');

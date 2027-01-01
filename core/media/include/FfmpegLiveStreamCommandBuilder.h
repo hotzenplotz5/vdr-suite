@@ -69,7 +69,7 @@ public:
         const bool softwareVideo=profile.videoAction==MediaTrackAction::Transcode&&
             profile.videoEncoderBackend==MediaVideoEncoderBackend::SoftwareX264&&!profile.deinterlaceVideo;
         if(sourceTimestampOffsetMicroseconds&&((profile.videoAction!=MediaTrackAction::Copy&&!softwareVideo)||
-            (profile.audioAction!=MediaTrackAction::Copy&&profile.audioAction!=MediaTrackAction::Omit)))return {};
+            (profile.audioAction!=MediaTrackAction::Omit&&profile.targetAudioCodec!=MediaCodec::Aac)))return {};
         auto plan=buildInput(profile, "pipe:0", outputPath,
                           FfmpegLiveStreamReadTimeoutPolicy::Bounded, true,
                           fragmentedMp4 ? InputFormat::FragmentedMp4 : InputFormat::MpegTs, true);
@@ -80,7 +80,7 @@ public:
             // Software encoding must neither invent frames in the initial
             // timestamp gap nor round source PTS to a different frame grid.
             plan.argv.insert(plan.argv.begin()+1,"-copyts");
-            if(softwareVideo)plan.argv.insert(plan.argv.end()-1,{"-fps_mode","passthrough","-enc_time_base","-1"});
+            if(softwareVideo)plan.argv.insert(plan.argv.end()-1,{"-fps_mode","passthrough","-enc_time_base:v","-1"});
             const auto flags=std::find(plan.argv.begin(),plan.argv.end(),"-movflags");
             *(flags+1)+="+frag_discont";
             plan.argv.insert(plan.argv.end()-1,{"-output_ts_offset",std::to_string(*sourceTimestampOffsetMicroseconds)+"us",

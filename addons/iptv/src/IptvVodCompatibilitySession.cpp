@@ -139,7 +139,7 @@ std::shared_ptr<CompatibilitySource> prepareVodHls(const std::string& locator,
             (p.videoAction==MediaTrackAction::Copy||(p.videoAction==MediaTrackAction::Transcode&&
                 p.videoEncoderBackend==MediaVideoEncoderBackend::SoftwareX264&&!p.deinterlaceVideo))&&
             p.targetVideoCodec==MediaCodec::H264&&
-            (p.audioAction==MediaTrackAction::Omit||(p.audioAction==MediaTrackAction::Copy&&p.targetAudioCodec==MediaCodec::Aac));
+            (p.audioAction==MediaTrackAction::Omit||p.targetAudioCodec==MediaCodec::Aac);
     };
     // Only positively evidenced independent variants with preserved timestamps can
     // use source-relative timestamps. Ordinary adaptation remains available.
@@ -189,6 +189,12 @@ std::shared_ptr<CompatibilitySource> prepareVodHls(const std::string& locator,
         timestampOffset=static_cast<std::int64_t>(HlsCopyTimestampBiasSeconds)*1000000-
             static_cast<std::int64_t>(*firstPts);
     }
+    // AAC encoding introduces priming timestamps even at source zero.
+    // Normalize the verified fresh and replacement presentations against
+    // the same video anchor instead of letting the muxer shift fresh PTS.
+    if(targetSeconds==0&&seekAvailable&&profile.audioAction==MediaTrackAction::Transcode)
+        timestampOffset=static_cast<std::int64_t>(HlsCopyTimestampBiasSeconds)*1000000-
+            static_cast<std::int64_t>(*firstPts);
     std::optional<int> declaredSeekEnd;
     if(seekAvailable&&info->declaredDurationMicroseconds){
         // Integer targets strictly below the existing manifest limit.
@@ -229,8 +235,8 @@ ApiResponse createVodHlsSession(MediaByteSessionRuntime& sessions,const std::str
         return error(503,"iptv_vod_worker_start_failed");
     }
     return vodSessionResponse(sessions,actor,request,created,progress,true,0,
-        (target>0||request.seekCompatibility)?std::optional<int>(target):std::nullopt,
-        target>0?std::optional<int>(-HlsCopyTimestampBiasSeconds):std::nullopt,owner->seekAvailable(),owner->declaredSeekEnd());
+        (owner->timestampShifted()||request.seekCompatibility)?std::optional<int>(target):std::nullopt,
+        owner->timestampShifted()?std::optional<int>(-HlsCopyTimestampBiasSeconds):std::nullopt,owner->seekAvailable(),owner->declaredSeekEnd());
 }
 
 ApiResponse createVodCompatibilitySession(MediaByteSessionRuntime& sessions,const std::string& actor,
