@@ -999,6 +999,33 @@
 
   // Finite direct presentation on the same playback facade. No tuner, MSE,
   // live recovery or provider URL in the browser.
+  function formatTime(value) {
+    const seconds = Math.max(0, Math.floor(Number(value) || 0));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const remaining = seconds % 60;
+    return String(hours).padStart(2, '0') + ':' +
+      String(minutes).padStart(2, '0') + ':' +
+      String(remaining).padStart(2, '0');
+  }
+
+  function parseTime(value) {
+    const raw = text(value).trim();
+    if (!raw) return null;
+    if (/^\d+$/.test(raw)) return Number(raw);
+    const parts = raw.split(':');
+    if (parts.length < 2 || parts.length > 3 ||
+        parts.some(function (part) { return !/^\d+$/.test(part); })) {
+      return null;
+    }
+    const numbers = parts.map(Number);
+    const hours = parts.length === 3 ? numbers[0] : 0;
+    const minutes = parts.length === 3 ? numbers[1] : numbers[0];
+    const seconds = parts.length === 3 ? numbers[2] : numbers[1];
+    if (minutes >= 60 || seconds >= 60) return null;
+    return hours * 3600 + minutes * 60 + seconds;
+  }
+
   function createVodPanel(resource, backendId) {
     const panel = global.document.createElement('section');
     panel.className = 'recordings2-playback';
@@ -1021,11 +1048,38 @@
     compatibilityButton.textContent='Kompatibilitätsmodus · von Anfang';
     compatibilityButton.hidden=true;
     panel.appendChild(compatibilityButton);
+    const seekRow=global.document.createElement('div');
+    seekRow.className='recordings2-playback-direct-seek';seekRow.hidden=true;
+    const seekClock=global.document.createElement('span');
+    const seekInput=global.document.createElement('input');
+    seekInput.type='text';seekInput.placeholder='HH:MM:SS';seekInput.setAttribute('aria-label','VOD-Zielzeit');
+    function seekButton(label,action){
+      const button=global.document.createElement('button');button.type='button';button.textContent=label;
+      button.addEventListener('click',action);return button;
+    }
+    const seekBack=seekButton('−30 s',()=>seekTo(Math.max(0,currentSeekPosition()-30)));
+    const seekForward=seekButton('+30 s',()=>seekTo(currentSeekPosition()+30));
+    const seekGo=seekButton('Springen',()=>seekTo(parseTime(seekInput.value)));
+    for(const element of [seekClock,seekBack,seekForward,seekInput,seekGo])seekRow.appendChild(element);
+    panel.appendChild(seekRow);
     let destroyed = false, keepalive = false, activeId = '', pending = null, stopping = Promise.resolve();
     let progress = null, progressWritable = false, progressTail = Promise.resolve(), scheduled = null;
     let played = false, metadataReady = false, ended = false, serial = 0;
     let compatibility=false, attempted=false, switching=false, continuousTransport=null, sourceType='';
     let resumeCompatibility=false, allowRestart=false, presentationBase=0, resumePositionReady=true;
+    let seekAvailable=false,seekTarget=null,seekPosition=0;
+    function currentSeekPosition(){
+      if(played&&metadataReady&&resumePositionReady){
+        const position=Math.floor(presentationBase+video.currentTime);
+        if(Number.isSafeInteger(position)&&position>=0&&position<=2147483647)return position;
+      }
+      return seekPosition;
+    }
+    function updateSeekControls(){
+      seekRow.hidden=!compatibility||!seekAvailable||destroyed;
+      seekClock.textContent=formatTime(currentSeekPosition());
+      for(const element of [seekBack,seekForward,seekInput,seekGo])element.disabled=switching||!activeId||destroyed;
+    }
     function canCompatibility(){
       return !attempted&&(sourceType==='video/webm'||sourceType==='video/x-matroska')&&
         supportsContinuousFmp4Mse()&&global.MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
@@ -1086,7 +1140,7 @@
       }).catch(reportProgressFailure);
       return progressTail;
     }
-    function stop(finalSample=null) {
+    function stop(finalSample=null,confirmRelease=false) {
       const id=activeId;
       activeId='';
       if(!id)return stopping;
@@ -1103,13 +1157,16 @@
       if(keepalive){
         try{stopping=Promise.resolve(release()).catch(()=>null);}catch(_){stopping=Promise.resolve(null);}
         progressWritable=false;
-      }else stopping=progressTail.then(release).catch(()=>null);
+      }else stopping=progressTail.then(release).then(result=>{
+        if(!confirmRelease)return result;
+        return result?.mediaSession?.id===id&&result.mediaSession.state==='ended';
+      }).catch(()=>confirmRelease?false:null);
       return stopping;
     }
     function destroy() {
       if (!destroyed) {
         const finalSample=sampleProgress();
-        destroyed = true;
+        destroyed = true;updateSeekControls();
         global.removeEventListener?.('pagehide', pagehide);
         continuousTransport?.destroy();continuousTransport=null;
         video.pause();
@@ -1134,11 +1191,48 @@
       if (!destroyed&&!switching&&!resumePositionReady){video.pause();return;}
       if (!destroyed&&!switching) {played=true;ended=false;status.textContent = '';publish('playing','playing',activeId);}
     });
-    video.addEventListener('timeupdate',()=>{if(!destroyed&&!switching&&!ended)void save();});
+    video.addEventListener('timeupdate',()=>{if(!destroyed&&!switching){updateSeekControls();if(!ended)void save();}});
     video.addEventListener('pause',()=>{if(!destroyed&&!switching&&!ended)void save(true);});
     video.addEventListener('ended', () => {
       if (!destroyed&&!switching) {ended=true;status.textContent = compatibility?'Kompatibilitätsstream beendet.':'Wiedergabe beendet.';publish('ended','ended',activeId);void save(true);}
     });
+    function resetCompatibility(resume,target){
+      compatibility=true;resumeCompatibility=resume;seekTarget=target;seekPosition=target??0;
+      seekAvailable=false;presentationBase=0;resumePositionReady=true;switching=false;
+      progress=null;progressWritable=false;scheduled=null;progressTail=Promise.resolve();
+      played=false;metadataReady=false;ended=false;updateSeekControls();
+    }
+    function seekTo(target){
+      if(destroyed||switching||!activeId||!compatibility||!seekAvailable)return;
+      if(!Number.isSafeInteger(target)||target<0||target>2147483647){
+        status.textContent='Bitte eine gültige Zielzeit eingeben.';return;
+      }
+      const previousId=activeId;
+      seekPosition=currentSeekPosition();
+      void save(true);switching=true;
+      const released=stop(null,true);
+      continuousTransport?.destroy();continuousTransport=null;
+      video.pause();video.removeAttribute('src');video.load();
+      played=false;metadataReady=false;ended=false;
+      updateSeekControls();
+      status.textContent='Sprung zu '+formatTime(target)+' wird vorbereitet …';
+      pending=Promise.resolve(released).then(confirmed=>{
+        if(destroyed){
+          if(!confirmed){activeId=previousId;return stop();}
+          return;
+        }
+        if(!confirmed){
+          // An uncertain stop must not launch a second worker. Retain the
+          // old identity for an explicit retry or closing the player.
+          activeId=previousId;switching=false;updateSeekControls();
+          status.textContent='Beenden der bisherigen Sitzung nicht bestätigt. Bitte erneut versuchen oder Wiedergabe schließen.';
+          return;
+        }
+        resetCompatibility(false,target);
+        return requestSession();
+      });
+      return pending;
+    }
     function beginCompatibility(resume=false, explicitRestart=false){
       if(destroyed||switching||(!canCompatibility()&&!(explicitRestart&&allowRestart)))return;
       attempted=true;allowRestart=false;switching=true;compatibilityButton.hidden=true;
@@ -1148,9 +1242,7 @@
       status.textContent='Kompatibilitätswiedergabe wird vorbereitet …';
       pending=Promise.resolve(released).then(()=>{
         if(destroyed)return;
-        compatibility=true;resumeCompatibility=resume;presentationBase=0;resumePositionReady=true;switching=false;
-        progress=null;progressWritable=false;scheduled=null;progressTail=Promise.resolve();
-        played=false;metadataReady=false;ended=false;
+        resetCompatibility(resume,null);
         return requestSession();
       });
       return pending;
@@ -1172,7 +1264,8 @@
       const body={resourceKind:'iptv-vod',backendId:text(backendId||'default'),resourceId:resource.id};
       if(compatibility){
         body.presentationProfileId='progressive-fmp4';
-        if(resumeCompatibility)body.resume=true;
+        if(seekTarget!==null)body.positionSeconds=seekTarget;
+        else if(resumeCompatibility)body.resume=true;
       }
       return afterBrowserSessionRestore(() => global.VdrSuiteClientApi.requestJson(liveSessionPath(true), {
         method: 'POST',
@@ -1195,30 +1288,35 @@
         if(compatibility){
           const contract=session.playbackContract.playback, base=contract?.presentationBasePositionSeconds;
           const offset=contract?.presentationTimestampOffsetSeconds;
+          if(resumeCompatibility&&(!validProgress(session.progress)||session.progress.completed||
+            session.progress.positionSeconds<=0))throw new Error('invalid_vod_timeline');
+          const target=seekTarget??(resumeCompatibility?session.progress.positionSeconds:0);
           if(!Number.isSafeInteger(base)||base<0||base>2147483647||
-            (resumeCompatibility?(!validProgress(session.progress)||session.progress.completed||
-              session.progress.positionSeconds<=0):base!==0))throw new Error('invalid_vod_timeline');
-          if(resumeCompatibility&&offset!==undefined){
+            (seekTarget!==null&&contract.positionSeconds!==target))throw new Error('invalid_vod_timeline');
+          if(offset!==undefined){
             // Copy streams retain source-relative PTS with an encoding bias.
-            // Normalize at the MSE boundary; the displayed clock and CAS
-            // progress then use the absolute source timeline without bias.
-            if(!Number.isSafeInteger(offset)||offset>=0||base!==0||
-              contract.positionSeconds!==session.progress.positionSeconds)throw new Error('invalid_vod_timeline');
+            // Normalize at the MSE boundary; progress remains source time.
+            if(target<=0||!Number.isSafeInteger(offset)||offset>=0||base!==0||
+              contract.positionSeconds!==target)throw new Error('invalid_vod_timeline');
             resumePositionReady=false;
             presentationBase=0;
-            initialPlayback={positionSeconds:contract.positionSeconds,timestampOffsetSeconds:offset,
+            initialPlayback={positionSeconds:target,timestampOffsetSeconds:offset,
               onReady:()=>{resumePositionReady=true;}};
           }else{
-            if(offset!==undefined||(resumeCompatibility&&base!==session.progress.positionSeconds))throw new Error('invalid_vod_timeline');
+            if(base!==target)throw new Error('invalid_vod_timeline');
             presentationBase=base;
           }
+          seekPosition=target;
+          seekAvailable=session.playbackContract.seek?.supported===true&&
+            session.playbackContract.seek.mode==='replacement-session-restart';
+          updateSeekControls();
         }
         if(validProgress(session.progress)){progress=session.progress;progressWritable=true;resource.onProgress?.(progress);}
         else{progressStatus.textContent='Wiedergabefortschritt derzeit nicht verfügbar.';progressStatus.hidden=false;}
         publish('session-started','ready',activeId);
         if(compatibility){
           continuousTransport=createContinuousFmp4Mse(video,path,error=>{
-            if(!destroyed){status.textContent='Kompatibilitätsstream fehlgeschlagen: '+text(error?.message);void destroy();}
+            if(!destroyed&&!switching){status.textContent='Kompatibilitätsstream fehlgeschlagen: '+text(error?.message);void destroy();}
           },true,true,false,true,initialPlayback);
           if(!continuousTransport)throw new Error('compatibility_transport_unavailable');
           status.textContent='Kompatibilitätswiedergabe wird geladen …';
@@ -1229,6 +1327,12 @@
           Promise.resolve().then(() => !destroyed && video.play()).catch(() => null);
         }
       }).catch(error => {
+        if(!destroyed&&seekTarget!==null&&!activeId){
+          allowRestart=true;compatibilityButton.hidden=false;
+          status.textContent='Sprung zu '+formatTime(seekTarget)+' nicht möglich. Der letzte bestätigte Fortschritt bleibt erhalten.';
+          publish('failed','failed',null);
+          return stop();
+        }
         if(!destroyed&&resumeCompatibility&&error?.status===422&&!activeId){
           allowRestart=true;compatibilityButton.hidden=false;
           status.textContent='Fortsetzen im Kompatibilitätsmodus ist für dieses Format noch nicht möglich. Der gespeicherte Fortschritt bleibt erhalten.';
@@ -2209,33 +2313,6 @@
           transport: 'hls-compatibility'
         });
       });
-    }
-
-    function formatTime(value) {
-      const seconds = Math.max(0, Math.floor(Number(value) || 0));
-      const hours = Math.floor(seconds / 3600);
-      const minutes = Math.floor((seconds % 3600) / 60);
-      const remaining = seconds % 60;
-      return String(hours).padStart(2, '0') + ':' +
-        String(minutes).padStart(2, '0') + ':' +
-        String(remaining).padStart(2, '0');
-    }
-
-    function parseTime(value) {
-      const raw = text(value).trim();
-      if (!raw) return null;
-      if (/^\d+$/.test(raw)) return Number(raw);
-      const parts = raw.split(':');
-      if (parts.length < 2 || parts.length > 3 ||
-          parts.some(function (part) { return !/^\d+$/.test(part); })) {
-        return null;
-      }
-      const numbers = parts.map(Number);
-      const hours = parts.length === 3 ? numbers[0] : 0;
-      const minutes = parts.length === 3 ? numbers[1] : numbers[0];
-      const seconds = parts.length === 3 ? numbers[2] : numbers[1];
-      if (minutes >= 60 || seconds >= 60) return null;
-      return hours * 3600 + minutes * 60 + seconds;
     }
 
     function localPositionSeconds() {

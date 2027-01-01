@@ -11,7 +11,7 @@
 namespace vdrsuite::iptv {
 struct VodSessionRequest {
     std::string backend,resourceId,sessionId,operation="create",operationId,sourceId,generation;
-    bool stop=false,completed=false,compatibility=false,resumeCompatibility=false;
+    bool stop=false,completed=false,compatibility=false,resumeCompatibility=false,seekCompatibility=false;
     int positionSeconds=0;
     std::int64_t expectedRevision=0;
     std::optional<VodPlaybackIdentity> identity;
@@ -90,9 +90,11 @@ inline std::optional<VodSessionRequest> parseVodSessionRequest(const std::string
         if(q.operation!="state"||seen.size()!=4)return {};
     }else if(seen.size()!=3){
         if(fields["presentationProfileId"]!="progressive-fmp4"||
-            (seen.size()!=4&&!(seen.size()==5&&seen.count("resume")&&q.resumeCompatibility))||
+            (seen.size()!=4&&!(seen.size()==5&&
+                ((seen.count("resume")&&q.resumeCompatibility)||seen.count("positionSeconds"))))||
             (seen.count("resume")&&!q.resumeCompatibility))return {};
         q.compatibility=true;
+        q.seekCompatibility=seen.count("positionSeconds")!=0;
     }
     q.resourceId=fields["resourceId"];q.identity=parseVodPlaybackIdentity(q.resourceId);
     if(!q.identity)return {};
@@ -168,7 +170,7 @@ inline ApiResponse finishVodSessionProgress(MediaByteSessionRuntime& sessions,co
 inline ApiResponse vodSessionResponse(MediaByteSessionRuntime& sessions,const std::string& actor,
     const VodSessionRequest& q,MediaByteSessionRuntime::Created& created,
     const std::optional<VodProgressState>& progress,bool compatibility=false,int presentationBase=0,
-    std::optional<int> initialPosition=std::nullopt,std::optional<int> timestampOffset=std::nullopt){
+    std::optional<int> initialPosition=std::nullopt,std::optional<int> timestampOffset=std::nullopt,bool replacementSeek=false){
     using namespace browse_detail;
     auto& issued=created.issuance.session;
     const auto cookie=MediaAccessCredentialHttp::publicV1SessionCookie(issued.sessionId,issued.accessCredential,
@@ -178,7 +180,7 @@ inline ApiResponse vodSessionResponse(MediaByteSessionRuntime& sessions,const st
         sessions.stop(actor,q.backend,"iptv-vod",issued.sessionId);
         return error(503,"vod_session_cookie_failed");
     }
-    const auto contract=compatibility?MediaPlaybackContractFactory::vodCompatibility(presentationBase,initialPosition,timestampOffset):MediaPlaybackContractFactory::vodDirect();
+    const auto contract=compatibility?MediaPlaybackContractFactory::vodCompatibility(presentationBase,initialPosition,timestampOffset,replacementSeek):MediaPlaybackContractFactory::vodDirect();
     auto response=json(201,"{\"mediaSession\":{\"id\":"+quote(issued.sessionId)+
         ",\"backendId\":"+quote(q.backend)+",\"resourceKind\":\"iptv-vod\",\"resourceId\":"+quote(q.resourceId)+
         ",\"state\":\"ready\",\"presentationProfileId\":"+quote(contract.presentationProfileId)+",\"mediaPath\":"+

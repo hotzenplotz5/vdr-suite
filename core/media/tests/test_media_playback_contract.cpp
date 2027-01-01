@@ -150,6 +150,11 @@ int main()
     assert(copyJson.find("\"presentationBasePositionSeconds\":0,\"presentationTimestampOffsetSeconds\":-60")!=std::string::npos);
     assert(MediaPlaybackContractFactory::json(resumedVod).find("presentationTimestampOffsetSeconds")==std::string::npos);
     assert(!*copyVod.seek.supported);
+    const auto seekVod=MediaPlaybackContractFactory::vodCompatibility(0,187,-60,true);
+    assert(*seekVod.seek.supported&&*seekVod.restartSupported);
+    assert(seekVod.seek.mode==MediaPlaybackSeekMode::ReplacementSessionRestart);
+    assert(!seekVod.durationSeconds&&!seekVod.seek.windowStartSeconds&&!seekVod.seek.windowEndSeconds);
+    assert(MediaPlaybackContractFactory::json(seekVod).find("\"mode\":\"replacement-session-restart\"")!=std::string::npos);
 
     const MediaPlaybackContract live = MediaPlaybackContractFactory::live("progressive-fmp4");
     assert(live.resourceMode == MediaPlaybackResourceMode::Live);

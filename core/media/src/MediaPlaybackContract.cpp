@@ -222,16 +222,16 @@ MediaPlaybackContract MediaPlaybackContractFactory::vodDirect()
 }
 
 MediaPlaybackContract MediaPlaybackContractFactory::vodCompatibility(int presentationBasePositionSeconds,
-    std::optional<int> initialPositionSeconds,std::optional<int> timestampOffsetSeconds)
+    std::optional<int> initialPositionSeconds,std::optional<int> timestampOffsetSeconds,bool replacementSeek)
 {
     auto contract=vodDirect();
     contract.presentationProfileId="progressive-fmp4";
     contract.presentationBasePositionSeconds=presentationBasePositionSeconds;
     contract.positionSeconds=initialPositionSeconds;
     contract.presentationTimestampOffsetSeconds=timestampOffsetSeconds;
-    contract.seek.supported=false;
-    contract.seek.mode=MediaPlaybackSeekMode::Unsupported;
-    contract.restartSupported=false;
+    contract.seek.supported=replacementSeek;
+    contract.seek.mode=replacementSeek?MediaPlaybackSeekMode::ReplacementSessionRestart:MediaPlaybackSeekMode::Unsupported;
+    contract.restartSupported=replacementSeek;
     return contract;
 }
 

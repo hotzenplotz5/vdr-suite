@@ -75,21 +75,31 @@ ApiResponse createVodCompatibilitySession(MediaByteSessionRuntime& sessions,cons
     std::optional<int> initialPosition,timestampOffset;
     std::optional<std::int64_t> copyTimestampOffsetSeconds;
     std::int64_t sourcePositionMs=0;
-    if(request.resumeCompatibility){
-        if(!progress||progress->completed||progress->positionSeconds<=0)
-            return error(422,"iptv_vod_compatibility_resume_unavailable");
-        base=progress->positionSeconds;
-        if(!sourceStartTimeMs||(profile.videoAction!=MediaTrackAction::Copy&&
-            (profile.videoAction!=MediaTrackAction::Transcode||
-             profile.videoEncoderBackend!=MediaVideoEncoderBackend::SoftwareX264)))
-            return error(422,"iptv_vod_compatibility_resume_unavailable");
-        sourcePositionMs=static_cast<std::int64_t>(base)*1000+*sourceStartTimeMs;
-        if(sourcePositionMs<0)return error(422,"iptv_vod_compatibility_resume_unavailable");
-        if(profile.videoAction==MediaTrackAction::Copy){
+    const bool seekAvailable=sourceStartTimeMs.has_value()&&
+        (profile.videoAction==MediaTrackAction::Copy||
+         (profile.videoAction==MediaTrackAction::Transcode&&
+          profile.videoEncoderBackend==MediaVideoEncoderBackend::SoftwareX264));
+    if(request.resumeCompatibility||request.seekCompatibility){
+        const char* unavailable=request.resumeCompatibility?"iptv_vod_compatibility_resume_unavailable":
+            "iptv_vod_compatibility_seek_unavailable";
+        if(!seekAvailable)return error(422,unavailable);
+        if(request.resumeCompatibility){
+            if(!progress||progress->completed||progress->positionSeconds<=0)return error(422,unavailable);
+            base=progress->positionSeconds;
+        }else{
+            base=request.positionSeconds;
+            if(base<0)return error(422,unavailable);
             initialPosition=base;
-            copyTimestampOffsetSeconds=static_cast<std::int64_t>(base)+copyTimestampBiasSeconds;
-            timestampOffset=-copyTimestampBiasSeconds;
-            base=0;
+        }
+        if(base>0){
+            sourcePositionMs=static_cast<std::int64_t>(base)*1000+*sourceStartTimeMs;
+            if(sourcePositionMs<0)return error(422,unavailable);
+            if(profile.videoAction==MediaTrackAction::Copy){
+                initialPosition=base;
+                copyTimestampOffsetSeconds=static_cast<std::int64_t>(base)+copyTimestampBiasSeconds;
+                timestampOffset=-copyTimestampBiasSeconds;
+                base=0;
+            }
         }
     }
     auto owner=std::make_shared<CompatibilitySource>(std::move(source),workspaceRoot);
@@ -101,6 +111,6 @@ ApiResponse createVodCompatibilitySession(MediaByteSessionRuntime& sessions,cons
         sessions.stop(actor,request.backend,"iptv-vod",created.issuance.session.sessionId);
         return error(503,"iptv_vod_worker_start_failed");
     }
-    return vodSessionResponse(sessions,actor,request,created,progress,true,base,initialPosition,timestampOffset);
+    return vodSessionResponse(sessions,actor,request,created,progress,true,base,initialPosition,timestampOffset,seekAvailable);
 }
 }

@@ -201,6 +201,14 @@ int main(int argc, char** argv)
     const auto parsedResume=parseVodSessionRequest(resumeJson);
     assert(parsedResume&&parsedResume->resumeCompatibility);
     assert(!parseVodSessionRequest(resumeJson.substr(0,resumeJson.size()-1)+",\"positionSeconds\":7}"));
+    const auto seekJson=resumeJson.substr(0,resumeJson.find(",\"resume\""))+",\"positionSeconds\":7}";
+    const auto parsedSeek=parseVodSessionRequest(seekJson);
+    assert(parsedSeek&&parsedSeek->seekCompatibility&&!parsedSeek->resumeCompatibility&&parsedSeek->positionSeconds==7);
+    assert(!parseVodSessionRequest(seekJson.substr(0,seekJson.size()-2)+"-1}"));
+    assert(!parseVodSessionRequest(seekJson.substr(0,seekJson.size()-2)+"1.5}"));
+    assert(!parseVodSessionRequest(seekJson.substr(0,seekJson.find(",\"presentationProfileId\""))+",\"positionSeconds\":7}"));
+    const auto zeroSeek=parseVodSessionRequest(seekJson.substr(0,seekJson.size()-2)+"0}");
+    assert(zeroSeek&&zeroSeek->seekCompatibility&&zeroSeek->positionSeconds==0);
     const auto resumeRequest=*parsedResume;
     const VodProgressState saved{vodHistoryKey(*resumeRequest.identity),7,false,1,{}};
     // A missing source clock must not silently overwrite the checkpoint.
@@ -238,13 +246,18 @@ int main(int argc, char** argv)
         assert(copyProbe.valid&&copyProbe.vodStartTimeMs&&*copyProbe.vodStartTimeMs>4000);
         const auto copyProfile=selectVodEbmlProfile(copyProbe,client,MediaTranscodePolicy{});
         assert(copyProfile.available&&copyProfile.videoAction==MediaTrackAction::Copy&&copyProfile.audioAction==MediaTrackAction::Copy);
-        auto copySaved=saved;copySaved.positionSeconds=checkpoint;
-        const auto copied=createVodCompatibilitySession(sessions,"fixture-actor",resumeRequest,copySource,
+        auto copySaved=saved;copySaved.positionSeconds=checkpoint==7?2:checkpoint;
+        const auto& copyRequest=checkpoint==7?*parsedSeek:resumeRequest;
+        if(checkpoint==7)assert(createVodCompatibilitySession(sessions,"fixture-actor",copyRequest,copySource,
+            copyProfile,copySaved,directory,port,std::nullopt).statusCode==422);
+        const auto copied=createVodCompatibilitySession(sessions,"fixture-actor",copyRequest,copySource,
             copyProfile,copySaved,directory,port,copyProbe.vodStartTimeMs);
         assert(copied.statusCode==201);
         assert(copied.body.find("\"presentationBasePositionSeconds\":0")!=std::string::npos);
         assert(copied.body.find("\"presentationTimestampOffsetSeconds\":-60")!=std::string::npos);
         assert(copied.body.find("\"positionSeconds\":"+std::to_string(checkpoint))!=std::string::npos);
+        assert(copied.body.find("\"mode\":\"replacement-session-restart\"")!=std::string::npos);
+        assert(copied.body.find("\"progress\":{\"positionSeconds\":"+std::to_string(copySaved.positionSeconds))!=std::string::npos);
         const auto copyFrom=copied.body.find("\"id\":\"")+6;
         const auto copyId=copied.body.substr(copyFrom,copied.body.find('"',copyFrom)-copyFrom);
         const auto copyUrl="http://127.0.0.1:"+std::to_string(port)+"/api/v1/media/sessions/"+copyId+"/vod/stream.mp4";

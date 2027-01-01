@@ -97,7 +97,7 @@ public:
     static MediaPlaybackContract vodDirect();
     static MediaPlaybackContract vodCompatibility(int presentationBasePositionSeconds=0,
         std::optional<int> initialPositionSeconds=std::nullopt,
-        std::optional<int> timestampOffsetSeconds=std::nullopt);
+        std::optional<int> timestampOffsetSeconds=std::nullopt,bool replacementSeek=false);
 
     static MediaPlaybackContract live(
         const std::string& presentationProfileId,
