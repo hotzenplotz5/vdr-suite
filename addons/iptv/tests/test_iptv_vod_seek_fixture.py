@@ -34,7 +34,15 @@ def main(binary):
             "testsrc2=size=640x360:rate=15", "-t", "40", "-c:v", "libx264",
             "-preset", "ultrafast", "-g", "15", "-keyint_min", "15",
             "-sc_threshold", "0", "-bf", "0", str(media))
-        data = media.read_bytes()
+        resume_media = root / "resume-source.mkv"
+        run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=size=320x180:rate=15", "-f", "lavfi", "-i",
+            "sine=frequency=550:sample_rate=48000", "-t", "12",
+            "-c:v", "libvpx", "-g", "45", "-b:v", "500k",
+            "-c:a", "libopus", "-output_ts_offset", "5", str(resume_media))
+        fixture = media.read_bytes()
+        resume_data = resume_media.read_bytes()
+        data = fixture
         ranges = []
         sent = []
         lock = threading.Lock()
@@ -44,8 +52,9 @@ def main(binary):
                 pass
 
             def do_GET(self):
-                assert self.path in ("/movie?token=private-fixture", "/movie?token=private-fixture-compat")
-                seek_request = not self.path.endswith("-compat")
+                assert self.path in ("/movie?token=private-fixture", "/movie?token=private-fixture-compat", "/movie?token=private-fixture-resume")
+                data = resume_data if self.path.endswith("-resume") else fixture
+                seek_request = self.path.endswith("private-fixture")
                 assert not self.headers.get("X-VDR-Suite-Media-Authorization")
                 assert not self.headers.get("Authorization")
                 match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers["Range"])
@@ -92,6 +101,23 @@ def main(binary):
         actual = hashes(root / "seek.mp4")
         assert hashes(root / "compat.mp4") == hashes(media), "actual compatibility gateway stream differs"
         assert len(expected) == 150 and actual == expected, (len(expected), len(actual))
+        resumed = root / "resume.mp4"
+        reference = run("/usr/bin/ffmpeg", "-v", "error", "-ss", "7", "-i", str(resume_media),
+                        "-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-",
+                        capture_output=True).stdout
+        first = run("/usr/bin/ffmpeg", "-v", "error", "-i", str(resumed),
+                    "-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-",
+                    capture_output=True).stdout
+        assert len(first) == len(reference) > 0
+        mae = sum(abs(a-b) for a,b in zip(first, reference)) / len(first)
+        frames = len(hashes(resumed))
+        assert mae < 4 and 74 <= frames <= 76, (mae,frames)
+        streams = run("/usr/bin/ffprobe", "-v", "error", "-show_entries",
+                      "stream=codec_name,start_time,duration", "-of", "csv=p=0", str(resumed),
+                      capture_output=True,text=True).stdout
+        assert "h264,0.000000," in streams and "aac,0.000000," in streams, streams
+        print(f"Non-keyframe resume: first-frame MAE={mae:.3f}, {frames} frames; H264/AAC start at zero")
+
         assert ranges[:2] == [(0, 511), (0, min(len(data), 1048576)-1)], ranges
         assert any(first > len(data) // 2 for first, _ in ranges[2:]), ranges
         assert len(sent) == len(ranges), (sent, ranges)

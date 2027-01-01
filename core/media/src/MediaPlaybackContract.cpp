@@ -221,11 +221,11 @@ MediaPlaybackContract MediaPlaybackContractFactory::vodDirect()
     return contract;
 }
 
-MediaPlaybackContract MediaPlaybackContractFactory::vodCompatibility()
+MediaPlaybackContract MediaPlaybackContractFactory::vodCompatibility(int presentationBasePositionSeconds)
 {
     auto contract=vodDirect();
     contract.presentationProfileId="progressive-fmp4";
-    contract.presentationBasePositionSeconds=0;
+    contract.presentationBasePositionSeconds=presentationBasePositionSeconds;
     contract.seek.supported=false;
     contract.seek.mode=MediaPlaybackSeekMode::Unsupported;
     contract.restartSupported=false;

@@ -748,7 +748,7 @@ async function runVod(){
   };
   const mutations=[],progressReads=[],saved=new Map();let delayedCreate=null,currentResource=null;
   const stateFor=resource=>saved.get(resource)||{positionSeconds:0,completed:false,revision:0};
-  let vodContentType='video/mp4';
+  let vodContentType='video/mp4', resumeAvailable=false;
   const sessionFor=body=>{
     currentResource=body.resourceId;
     const adapted=body.presentationProfileId==='progressive-fmp4';
@@ -756,7 +756,7 @@ async function runVod(){
     return {mediaSession:{id:sessionId,backendId:body.backendId,resourceKind:body.resourceKind,
       resourceId:body.resourceId,presentationProfileId:adapted?'progressive-fmp4':'vod-progressive-direct',
       contentType:adapted?'video/mp4':vodContentType,
-      playbackContract:{contractVersion:1,resourceMode:'vod'},progress:stateFor(body.resourceId),
+      playbackContract:{contractVersion:1,resourceMode:'vod',presentationBasePositionSeconds:body.resume?stateFor(body.resourceId).positionSeconds:0},progress:stateFor(body.resourceId),
       mediaPath:'/api/v1/media/sessions/'+sessionId+(adapted?'/vod/stream.mp4':'/vod/video')}};
   };
   window.VdrSuiteClientApi={requestJson:async(path,options)=>{
@@ -780,6 +780,7 @@ async function runVod(){
       return {progress};
     }
     if(body.operation==='stop')return {};
+    if(body.resume&&!resumeAvailable)throw Object.assign(new Error('resume unavailable'),{status:422});
     return delayedCreate||sessionFor(body);
   }};
   vm.runInNewContext(fs.readFileSync('web/frontend/api/playback-owner-lifecycle.js','utf8'),{window});
@@ -931,7 +932,8 @@ async function runVod(){
   };
   await press('Fortsetzen');
   movieVideo=currentVideo();movieVideo.error={code:4};movieVideo.emit('error');await flush();
-  assert.equal(mutations.at(-1).operation,'stop');
+  assert.equal(mutations.at(-2).operation,'stop');
+  assert.equal(mutations.at(-1).resume,true);
   assert(!currentVideo());
   assert.equal(stateFor(movieResource).positionSeconds,105,'saved position preserved until explicit restart');
   await press('Kompatibilitätsmodus · von Anfang');
@@ -949,12 +951,22 @@ async function runVod(){
   assert.equal(mutations.at(-1).presentationProfileId,'progressive-fmp4','explicit restart automatically falls back');
   assert.equal(currentVideo(),movieVideo);
   await press('Wiedergabe stoppen');assert.equal(cancelled,2);
+  resumeAvailable=true;
+  const checkpoint=stateFor(movieResource).positionSeconds;
+  await press('Fortsetzen');
+  movieVideo=currentVideo();movieVideo.error={code:4};movieVideo.emit('error');await flush();
+  assert.equal(mutations.at(-1).resume,true,'resume requests durable checkpoint, never caller position');
+  assert.equal(currentVideo(),movieVideo);
+  movieVideo.currentTime=12;movieVideo.emit('loadedmetadata');movieVideo.emit('playing');
+  await press('Wiedergabe stoppen');await flush();
+  assert.equal(stateFor(movieResource).positionSeconds,checkpoint+12,'progress is on source timeline');
+  assert.equal(cancelled,3);
   emptyCompat=true;
   await press('Von Anfang');
   movieVideo=currentVideo();movieVideo.error={code:4};movieVideo.emit('error');await flush();
   assert.equal(mutations.at(-1).operation,'stop','empty adapted stream releases session');
   assert(!currentVideo());
-  assert.equal(cancelled,3);
+  assert.equal(cancelled,4);
   await press('Wiedergabe stoppen');
   delete window.MediaSource;delete window.ReadableStream;
   window.fetch=priorFetch;

@@ -8129,14 +8129,18 @@ bool DaemonRuntime::initialize()
                 };
                 const auto selected=resolve();
                 if(selected.status!=200)return browse_detail::error(selected.status,selected.reason.c_str());
-                using AcquiredVod=std::pair<std::shared_ptr<IptvVodHttpSource>,MediaPresentationProfile>;
+                struct AcquiredVod {
+                    std::shared_ptr<IptvVodHttpSource> source;
+                    MediaPresentationProfile profile;
+                    std::optional<std::int64_t> sourceStartTimeMs;
+                };
                 const auto policy=request->compatibility?
                     MediaTranscodeSettingsApiRuntime::instance().resolvePolicy(request->backend):MediaTranscodePolicy{};
                 const auto acquire=[locator=selected.privateUrl,compatibility=request->compatibility,policy]{
                     AcquiredVod acquired;
-                    acquired.first=IptvVodHttpSource::open(locator,MediaByteSource::Clock::now()+
+                    acquired.source=IptvVodHttpSource::open(locator,MediaByteSource::Clock::now()+
                         std::chrono::seconds(MediaByteSessionRuntime::LifetimeSeconds));
-                    if(compatibility&&acquired.first){
+                    if(compatibility&&acquired.source){
                         // Same bounded browser progressive capability profile used
                         // by the established browser recording/live transport.
                         ClientMediaCapabilities client;
@@ -8145,7 +8149,9 @@ bool DaemonRuntime::initialize()
                         client.videoCodecs={MediaCodec::H264};
                         client.audioCodecs={MediaCodec::Aac};
                         client.maxVideoWidth=1920;client.maxVideoHeight=1080;client.maxAudioChannels=2;
-                        acquired.second=selectVodEbmlProfile(probeVodEbml(*acquired.first),client,policy);
+                        const auto probe=probeVodEbml(*acquired.source);
+                        acquired.profile=selectVodEbmlProfile(probe,client,policy);
+                        acquired.sourceStartTimeMs=probe.vodStartTimeMs;
                     }
                     return acquired;
                 };
@@ -8160,9 +8166,9 @@ bool DaemonRuntime::initialize()
                         vodHistoryKey(*request.identity));
                     if(request.compatibility)
                         return createVodCompatibilitySession(*mediaByteSessionRuntime_,actorId,request,
-                            std::move(acquired.first),acquired.second,progress,
-                            MediaSessionWorkspace::DefaultRoot,config_.httpListenPort());
-                    return createVodSession(*mediaByteSessionRuntime_,actorId,request,std::move(acquired.first),progress);
+                            std::move(acquired.source),acquired.profile,progress,
+                            MediaSessionWorkspace::DefaultRoot,config_.httpListenPort(),acquired.sourceStartTimeMs);
+                    return createVodSession(*mediaByteSessionRuntime_,actorId,request,std::move(acquired.source),progress);
                 };
                 if(deferred&&providerPollingAsync_&&backendPollingCoordinator_) {
                     const CacheRefreshScheduler schedule=[this](const std::string& backend,std::function<void()> read) {

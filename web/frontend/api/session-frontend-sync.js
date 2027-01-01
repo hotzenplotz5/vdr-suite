@@ -997,6 +997,7 @@
     let progress = null, progressWritable = false, progressTail = Promise.resolve(), scheduled = null;
     let played = false, metadataReady = false, ended = false, serial = 0;
     let compatibility=false, attempted=false, switching=false, continuousTransport=null, sourceType='';
+    let resumeCompatibility=false, allowRestart=false, presentationBase=0;
     function canCompatibility(){
       return !attempted&&(sourceType==='video/webm'||sourceType==='video/x-matroska')&&
         supportsContinuousFmp4Mse()&&global.MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
@@ -1013,7 +1014,7 @@
     function sameProgress(a,b) { return !!a&&!!b&&a.positionSeconds===b.positionSeconds&&a.completed===b.completed; }
     function sampleProgress() {
       if(!played||!metadataReady)return null;
-      const position=Math.floor(video.currentTime);
+      const position=Math.floor(presentationBase+video.currentTime);
       if(ended&&!compatibility)return {positionSeconds:0,completed:true};
       if(!Number.isSafeInteger(position)||position<=0||position>2147483647)return null;
       return {positionSeconds:position,completed:false};
@@ -1109,38 +1110,28 @@
     video.addEventListener('ended', () => {
       if (!destroyed&&!switching) {ended=true;status.textContent = compatibility?'Kompatibilitätsstream beendet.':'Wiedergabe beendet.';publish('ended','ended',activeId);void save(true);}
     });
-    function beginCompatibility(){
-      if(destroyed||switching||!canCompatibility())return;
-      attempted=true;switching=true;compatibilityButton.hidden=true;
+    function beginCompatibility(resume=false, explicitRestart=false){
+      if(destroyed||switching||(!canCompatibility()&&!(explicitRestart&&allowRestart)))return;
+      attempted=true;allowRestart=false;switching=true;compatibilityButton.hidden=true;
       const finalSample=sampleProgress();
       const released=stop(finalSample);
       video.pause();video.removeAttribute('src');video.load();
       status.textContent='Kompatibilitätswiedergabe wird vorbereitet …';
       pending=Promise.resolve(released).then(()=>{
         if(destroyed)return;
-        compatibility=true;switching=false;
+        compatibility=true;resumeCompatibility=resume;presentationBase=0;switching=false;
         progress=null;progressWritable=false;scheduled=null;progressTail=Promise.resolve();
         played=false;metadataReady=false;ended=false;
         return requestSession();
       });
       return pending;
     }
-    compatibilityButton.addEventListener('click',beginCompatibility);
+    compatibilityButton.addEventListener('click',()=>beginCompatibility(false,true));
     video.addEventListener('error', () => {
       if(destroyed||switching)return;
       const code=Number(video.error?.code);
       if((code===3||code===4)&&canCompatibility()){
-        if(resource.resume!==false&&(progress?.positionSeconds||0)>0){
-          status.textContent='Der Browser unterstützt das Format nicht. Kompatibilitätswiedergabe ist zunächst von Anfang möglich.';
-          switching=true;
-          const released=stop(sampleProgress());
-          video.pause();video.removeAttribute('src');video.load();
-          void Promise.resolve(released).then(()=>{
-            if(!destroyed){switching=false;compatibilityButton.hidden=false;}
-          });
-          return;
-        }
-        void beginCompatibility();
+        void beginCompatibility(resource.resume!==false&&(progress?.positionSeconds||0)>0);
         return;
       }
       status.textContent = 'Die VOD-Datei konnte nicht abgespielt werden. Format oder Codec wird möglicherweise vom Browser nicht unterstützt.';
@@ -1150,7 +1141,10 @@
       status.textContent = compatibility?'Kompatibilitätswiedergabe wird geöffnet …':'VOD wird geöffnet …';
       publish('starting','starting',null);
       const body={resourceKind:'iptv-vod',backendId:text(backendId||'default'),resourceId:resource.id};
-      if(compatibility)body.presentationProfileId='progressive-fmp4';
+      if(compatibility){
+        body.presentationProfileId='progressive-fmp4';
+        if(resumeCompatibility)body.resume=true;
+      }
       return afterBrowserSessionRestore(() => global.VdrSuiteClientApi.requestJson(liveSessionPath(true), {
         method: 'POST',
         headers: Object.assign({'Content-Type': 'application/json'}, csrfHeaders()),
@@ -1168,6 +1162,13 @@
             session.mediaPath !== '/api/v1/media/sessions/' + id + (compatibility?'/vod/stream.mp4':'/vod/video')) throw new Error('invalid_session');
         const path = publicMediaPath(session.mediaPath);
         if (!path) throw new Error('invalid_path');
+        if(compatibility){
+          const base=session.playbackContract.presentationBasePositionSeconds;
+          if(!Number.isSafeInteger(base)||base<0||base>2147483647||
+            (resumeCompatibility?(!validProgress(session.progress)||session.progress.completed||
+              base<=0||base!==session.progress.positionSeconds):base!==0))throw new Error('invalid_vod_timeline');
+          presentationBase=base;
+        }
         if(validProgress(session.progress)){progress=session.progress;progressWritable=true;resource.onProgress?.(progress);}
         else{progressStatus.textContent='Wiedergabefortschritt derzeit nicht verfügbar.';progressStatus.hidden=false;}
         publish('session-started','ready',activeId);
@@ -1183,7 +1184,13 @@
           status.textContent='Zum Abspielen Play drücken.';
           Promise.resolve().then(() => !destroyed && video.play()).catch(() => null);
         }
-      }).catch(() => {
+      }).catch(error => {
+        if(!destroyed&&resumeCompatibility&&error?.status===422&&!activeId){
+          allowRestart=true;compatibilityButton.hidden=false;
+          status.textContent='Fortsetzen im Kompatibilitätsmodus ist für dieses Format noch nicht möglich. Der gespeicherte Fortschritt bleibt erhalten.';
+          publish('failed','failed',null);
+          return stop();
+        }
         if (!destroyed) status.textContent = compatibility?'Kompatibilitätswiedergabe nicht verfügbar. Encoder- oder Formatunterstützung prüfen.':'VOD nicht verfügbar. Direktwiedergabe benötigt MP4, WebM oder Matroska mit Bereichsabruf.';
         if(!destroyed)publish('failed','failed',null);
         return stop();

@@ -71,10 +71,19 @@ public:
     // Its private HTTP headers and inpoint are never command-line arguments.
     // Only the existing MediaGateway can authorize the source.
     FfmpegLiveStreamCommandPlan buildInheritedMatroskaSeek(
-        const MediaPresentationProfile& profile, const std::string& outputPath) const
+        const MediaPresentationProfile& profile, const std::string& outputPath, bool trimPreroll = false) const
     {
-        return buildInput(profile, "pipe:0", outputPath,
+        // Output-side accurate trim requires a decoded video stream. Copy
+        // can only start at a later keyframe and must retain its old plan.
+        if (trimPreroll && profile.videoAction != MediaTrackAction::Transcode) return {};
+        auto plan = buildInput(profile, "pipe:0", outputPath,
                           FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, InputFormat::MatroskaSeekConcat);
+        if (trimPreroll && plan.valid) {
+            const auto input = std::find(plan.argv.begin(),plan.argv.end(),"-i");
+            plan.argv.insert(input+2, {"-ss", "0"});
+            plan.argv.insert(plan.argv.begin()+1, "-copyts");
+        }
+        return plan;
     }
 
     // An already connected TS descriptor can come from the IPTV input owner,

@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <climits>
+#include <cmath>
 #include <cctype>
 #include <cstdlib>
 #include <map>
@@ -187,7 +188,7 @@ FfprobeRecordingPlan FfprobeRecordingSource::vodEbmlPlan() const
     return {{"/usr/bin/ffprobe", "-v", "error", "-protocol_whitelist", "pipe",
         "-probesize", "1048576", "-analyzeduration", "1000000",
         "-f", "matroska", "-i", "pipe:0", "-show_entries",
-        "stream=codec_type,codec_name,profile,level,bits_per_raw_sample,width,height,r_frame_rate,field_order,color_primaries,color_transfer,color_space,pix_fmt,time_base,bit_rate,channels,channel_layout:stream_disposition=default",
+        "stream=codec_type,codec_name,profile,level,bits_per_raw_sample,width,height,r_frame_rate,field_order,color_primaries,color_transfer,color_space,pix_fmt,time_base,bit_rate,channels,channel_layout:stream_disposition=default:format=start_time",
         "-of", "compact=p=0:nk=0"}};
 }
 
@@ -211,6 +212,15 @@ static FfprobeRecordingResult parseInventory(
         const auto fields = parseCompactLine(line);
         const std::string codecType = fieldValue(fields, "codec_type");
         const std::string codecName = fieldValue(fields, "codec_name");
+        if (vod && codecType.empty()) {
+            const auto time = fieldValue(fields, "start_time");
+            char* end = nullptr;
+            const double seconds = std::strtod(time.c_str(), &end);
+            if (end != time.c_str() && *end == '\0' && std::isfinite(seconds) &&
+                std::abs(seconds) <= 2147483647.0)
+                result.vodStartTimeMs = std::llround(seconds * 1000.0);
+        }
+
 
         if (codecType == "video") {
             MediaVideoStreamDescriptor video;

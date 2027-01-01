@@ -182,6 +182,51 @@ int main(int argc, char** argv)
     assert(!std::filesystem::exists(std::filesystem::path(directory)/compatId));
     denied.headers["Cookie"]=cookieValue;
     assert(gateway.handleRequest(denied).statusCode==401);
+    // Real non-keyframe resume with an already-selected software video
+    // transcode, a nonzero source start timestamp and audio preroll.
+    auto resumeSource=IptvVodHttpSource::open(std::string(argv[1])+"-resume",
+        MediaByteSource::Clock::now()+std::chrono::minutes(2));
+    assert(resumeSource);
+    assert(::unsetenv("FFREPORT")==0);
+    const auto resumeProbe=probeVodEbml(*resumeSource);
+    assert(::setenv("FFREPORT",report.c_str(),1)==0);
+    assert(resumeProbe.valid&&resumeProbe.vodStartTimeMs&&*resumeProbe.vodStartTimeMs>4000);
+    MediaTranscodePolicyConfig software;
+    software.videoEncoderMode=MediaVideoEncoderMode::Software;
+    software.globalPresetMode=MediaTranscodePresetMode::Veryfast;
+    const auto resumeProfile=selectVodEbmlProfile(resumeProbe,client,MediaTranscodePolicy(software));
+    assert(resumeProfile.available&&resumeProfile.videoAction==MediaTrackAction::Transcode);
+    const auto resumeJson="{\"resourceKind\":\"iptv-vod\",\"backendId\":\"default\",\"resourceId\":\""+
+        identity+"\",\"presentationProfileId\":\"progressive-fmp4\",\"resume\":true}";
+    const auto parsedResume=parseVodSessionRequest(resumeJson);
+    assert(parsedResume&&parsedResume->resumeCompatibility);
+    assert(!parseVodSessionRequest(resumeJson.substr(0,resumeJson.size()-1)+",\"positionSeconds\":7}"));
+    const auto resumeRequest=*parsedResume;
+    const VodProgressState saved{vodHistoryKey(*resumeRequest.identity),7,false,1,{}};
+    // The existing remux plan is not silently replaced or falsely rebased.
+    assert(createVodCompatibilitySession(sessions,"fixture-actor",resumeRequest,resumeSource,profile,
+        saved,directory,port,resumeProbe.vodStartTimeMs).statusCode==422);
+    const auto resumed=createVodCompatibilitySession(sessions,"fixture-actor",resumeRequest,resumeSource,
+        resumeProfile,saved,directory,port,resumeProbe.vodStartTimeMs);
+    assert(resumed.statusCode==201);
+    assert(resumed.body.find("\"presentationBasePositionSeconds\":7")!=std::string::npos);
+    const auto resumeFrom=resumed.body.find("\"id\":\"")+6;
+    const auto resumeId=resumed.body.substr(resumeFrom,resumed.body.find('"',resumeFrom)-resumeFrom);
+    const auto resumeUrl="http://127.0.0.1:"+std::to_string(port)+"/api/v1/media/sessions/"+resumeId+"/vod/stream.mp4";
+    const auto resumeCookie=resumed.headers.at("Set-Cookie");
+    const auto resumeCookieValue=resumeCookie.substr(0,resumeCookie.find(';'));
+    curl=curl_easy_init();assert(curl);
+    file=std::fopen((directory+"/resume.mp4").c_str(),"wb");assert(file);
+    curl_easy_setopt(curl,CURLOPT_URL,resumeUrl.c_str());
+    curl_easy_setopt(curl,CURLOPT_PROXY,"");
+    curl_easy_setopt(curl,CURLOPT_COOKIE,resumeCookieValue.c_str());
+    curl_easy_setopt(curl,CURLOPT_WRITEDATA,file);
+    curl_easy_setopt(curl,CURLOPT_TIMEOUT,30L);
+    assert(curl_easy_perform(curl)==CURLE_OK);
+    curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);assert(status==200);
+    std::fclose(file);curl_easy_cleanup(curl);
+    assert(sessions.stop("fixture-actor","default","iptv-vod",resumeId)==MediaByteSessionRuntime::Stop::Stopped);
+    assert(!resumeSource->available()&&!sources.lookup(resumeId));
     stop.store(true);
     server.join();
     assert(listenerResult==0);

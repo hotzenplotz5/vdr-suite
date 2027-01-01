@@ -3,6 +3,8 @@
 #include "MediaCapabilities.h"
 
 #include <string>
+#include <cstdint>
+#include <optional>
 #include <vector>
 
 struct FfprobeRecordingPlan
@@ -15,6 +17,7 @@ struct FfprobeRecordingResult
     bool valid = false;
     std::string reasonCode;
     MediaSourceDescriptor source;
+    std::optional<std::int64_t> vodStartTimeMs;
 };
 
 class FfprobeRecordingSource

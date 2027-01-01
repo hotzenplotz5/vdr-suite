@@ -137,6 +137,13 @@ int main()
     assert(!vod.durationSeconds&&!vod.positionSeconds&&!vod.seek.windowEndSeconds);
     assert(MediaPlaybackContractFactory::json(vod).find("\"resourceMode\":\"vod\"")!=std::string::npos);
 
+    const auto resumedVod=MediaPlaybackContractFactory::vodCompatibility(187);
+    assert(resumedVod.presentationBasePositionSeconds==187);
+    assert(resumedVod.resourceMode==MediaPlaybackResourceMode::Vod);
+    assert(resumedVod.seek.supported&&!*resumedVod.seek.supported);
+    assert(!resumedVod.durationSeconds&&!resumedVod.positionSeconds);
+    assert(MediaPlaybackContractFactory::json(resumedVod).find("\"presentationBasePositionSeconds\":187")!=std::string::npos);
+
     const MediaPlaybackContract live = MediaPlaybackContractFactory::live("progressive-fmp4");
     assert(live.resourceMode == MediaPlaybackResourceMode::Live);
     assert(live.seek.mode == MediaPlaybackSeekMode::Unsupported);
