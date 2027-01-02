@@ -954,6 +954,11 @@ test-addon-iptv-vod:
 		core/http/src/MediaGatewayHttpServer.cpp core/media/src/MediaPlaybackContract.cpp core/media/src/ContinueWatchingRepository.cpp addons/iptv/src/IptvVodHttpSource.cpp addons/iptv/tests/test_iptv_vod_http_source.cpp \
 		-lsqlite3 -lcrypt $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_http_source"
 	python3 addons/iptv/tests/test_iptv_vod_http_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_http_source"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/daemon/include -I core/operations/include $$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/operations/src/MutationOperation.cpp core/operations/src/MutationOperationIdentity.cpp core/operations/src/MutationOperationRepository.cpp \
+		addons/iptv/src/IptvVodHttpSource.cpp core/daemon/src/IptvVodAcquisitionOperation.cpp addons/iptv/tests/test_iptv_vod_acquisition_operation.cpp \
+		-lsqlite3 -lcrypto $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_acquisition_operation"
+	python3 addons/iptv/tests/test_iptv_vod_http_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_acquisition_operation" --operation
 
 # Real local FFmpeg fixture; independent of the catalog/gateway contract tests.
 .PHONY: test-addon-iptv-vod-ffmpeg

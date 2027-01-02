@@ -67,6 +67,13 @@ if __name__ == '__main__':
         thread.start()
         try:
             subprocess.run([sys.argv[1], f'http://127.0.0.1:{server.server_port}'], check=True, timeout=30)
+            if len(sys.argv) > 2 and sys.argv[2] == '--operation':
+                for path in ('/operation-ok?provider=private', '/operation-cancel',
+                             '/operation-ready', '/operation-changed', '/operation-race'):
+                    assert [field for p, field in REQUESTS if p == path] == [
+                        'bytes=0-511', f'bytes=0-{LENGTH-1}'], path
+                assert len(REQUESTS) == 10, REQUESTS
+                sys.exit(0)
             movie = [field for path, field in REQUESTS if path == '/movie?token=private']
             assert movie == ['bytes=0-511', 'bytes=17-2000000',
                              f'bytes={LENGTH-57}-{LENGTH-1}',
