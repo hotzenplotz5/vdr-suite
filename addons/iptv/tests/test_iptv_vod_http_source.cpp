@@ -38,10 +38,72 @@ std::string drain(HttpServerResponse& response) {
     return output;
 }
 }
+namespace {
+struct TempStage {
+    int fd=-1;
+    TempStage(){char path[]="/tmp/iptv-acquire-XXXXXX";fd=::mkstemp(path);assert(fd>=0);assert(::unlink(path)==0);}
+    ~TempStage(){::close(fd);}
+    std::uint64_t size() const {struct stat st{};assert(::fstat(fd,&st)==0);return st.st_size;}
+    std::string read() const {
+        std::string out(size(),'\0');
+        std::size_t done=0;
+        while(done<out.size()){
+            auto n=::pread(fd,out.data()+done,out.size()-done,done);
+            assert(n>0);done+=static_cast<std::size_t>(n);
+        }
+        return out;
+    }
+};
+void acquisition(const std::string& base,MediaByteSource::Clock::time_point deadline) {
+    using State=VodAcquisitionState;
+    for(const auto* path:{"/acquire","/acquire-mkv","/acquire-webm"}){
+        auto origin=IptvVodHttpSource::open(base+path,deadline);assert(origin);
+        TempStage stage;std::uint64_t progress=0;unsigned reports=0;
+        assert(origin->acquireTo(stage.fd,[]{return false;}).state==State::interrupted);
+        assert(origin->acquireTo(-1,[]{return true;}).state==State::stagingFailed);
+        auto result=origin->acquireTo(stage.fd,[]{return true;},[&](auto n,auto total){
+            assert(n>progress&&n-progress<=MediaByteSource::ChunkBytes&&total==Length);
+            progress=n;++reports;
+        });
+        assert(result.state==State::complete&&result.bytes==Length&&stage.size()==Length);
+        assert(progress==Length&&reports>1&&!origin->recentlyRead(std::chrono::minutes(1)));
+        auto expected=bytes(0,Length);
+        if(std::string(path)!="/acquire"){
+            const std::string type=std::string(path)=="/acquire-mkv"?"matroska":"webm";
+            std::string children("\x42\x86\x81\x01\x42\x82",6);
+            children+=static_cast<char>(0x80|type.size());children+=type;
+            std::string header("\x1a\x45\xdf\xa3",4);
+            header+=static_cast<char>(0x80|children.size());header+=children;
+            expected.replace(0,header.size(),header);
+        }
+        assert(stage.read()==expected);
+        // No overwrite, no accidental continuation of a previously staged object.
+        assert(origin->acquireTo(stage.fd,[]{return true;}).state==State::stagingFailed);
+        assert(stage.read()==expected);
+        origin->revoke();
+        assert(origin->acquireTo(stage.fd,[]{return true;}).state==State::interrupted);
+    }
+    for(const auto* path:{"/acquire-truncated","/acquire-changed","/acquire-wrong-format","/acquire-cancel"}){
+        auto origin=IptvVodHttpSource::open(base+path,deadline);assert(origin);
+        TempStage stage;bool permitted=true;
+        const bool cancel=std::string(path)=="/acquire-cancel";
+        auto result=origin->acquireTo(stage.fd,[&]{return permitted;},[&](auto,auto){if(cancel)permitted=false;});
+        assert(result.state==(cancel?State::interrupted:State::originFailed));
+        assert(result.bytes==stage.size());
+        if(cancel||std::string(path)=="/acquire-truncated")assert(result.bytes>0&&result.bytes<Length);
+        if(std::string(path)=="/acquire-changed")assert(result.bytes==0);
+        if(std::string(path)=="/acquire-wrong-format")assert(result.bytes==Length);
+        assert(!origin->recentlyRead(std::chrono::minutes(1)));
+    }
+    std::cout<<"IPTV finite VOD staged acquisition, cancellation and terminal validation: PASS\n";
+}
+}
+
 int main(int argc,char** argv) {
     assert(argc==2);
     const std::string base=argv[1];
     const auto deadline=MediaByteSource::Clock::now()+std::chrono::minutes(1);
+    acquisition(base,deadline);
     auto source=IptvVodHttpSource::open(base+"/movie?token=private",deadline);
     assert(source&&source->size()==Length&&source->contentType()=="video/mp4");
     assert(!IptvVodHttpSource::open(base+"/no-range",deadline));

@@ -258,4 +258,53 @@ MediaByteSource::Reader IptvVodHttpSource::openReader(std::uint64_t offset,std::
         return bytes;
     };
 }
+VodAcquisitionResult IptvVodHttpSource::acquireTo(int fd,const std::function<bool()>& allowed,
+    const std::function<void(std::uint64_t,std::uint64_t)>& progress) const {
+    // Reuse the finite private origin and its range/header/validator and
+    // terminal CURL validation, not the playback HTTP response reader.
+    const auto current=[&] {
+        try{return available()&&allowed&&allowed();}catch(...){return false;}
+    };
+    VodAcquisitionResult result;
+    const auto fail=[&](VodAcquisitionState state){result.state=state;return result;};
+    if(!current())return fail(VodAcquisitionState::interrupted);
+    struct stat initial{};
+    const int flags=::fcntl(fd,F_GETFL);
+    if(flags<0||(flags&O_ACCMODE)==O_RDONLY||(flags&O_APPEND)||
+        ::fstat(fd,&initial)!=0||!S_ISREG(initial.st_mode)||initial.st_size!=0||
+        size_>static_cast<std::uint64_t>(std::numeric_limits<off_t>::max()))
+        return fail(VodAcquisitionState::stagingFailed);
+    RangeTransfer transfer(locator_,0,size_-1,size_,validator_,current);
+    std::string prefix;
+    for(;;) {
+        auto bytes=transfer.read();
+        if(!current())return fail(VodAcquisitionState::interrupted);
+        if(bytes.empty())break;
+        if(bytes.size()>size_-result.bytes)return fail(VodAcquisitionState::originFailed);
+        if(prefix.size()<512)
+            prefix.append(bytes,0,std::min<std::size_t>(bytes.size(),512-prefix.size()));
+        std::size_t done=0;
+        while(done<bytes.size()) {
+            if(!current())return fail(VodAcquisitionState::interrupted);
+            ssize_t n=::pwrite(fd,bytes.data()+done,bytes.size()-done,static_cast<off_t>(result.bytes));
+            if(n<0&&errno==EINTR)continue;
+            if(n<=0)return fail(VodAcquisitionState::stagingFailed);
+            done+=static_cast<std::size_t>(n);
+            result.bytes+=static_cast<std::uint64_t>(n);
+        }
+        try{if(progress)progress(result.bytes,size_);}catch(...){return fail(VodAcquisitionState::interrupted);}
+    }
+    if(!transfer.complete()||result.bytes!=size_||videoType(prefix)!=type_)
+        return fail(VodAcquisitionState::originFailed);
+    if(!current())return fail(VodAcquisitionState::interrupted);
+    int synced;
+    do{synced=::fsync(fd);}while(synced<0&&errno==EINTR&&current());
+    struct stat staged{};
+    if(synced!=0||::fstat(fd,&staged)!=0||staged.st_dev!=initial.st_dev||
+        staged.st_ino!=initial.st_ino||staged.st_size!=static_cast<off_t>(size_))
+        return fail(VodAcquisitionState::stagingFailed);
+    if(!current())return fail(VodAcquisitionState::interrupted);
+    return fail(VodAcquisitionState::complete);
+}
+
 }

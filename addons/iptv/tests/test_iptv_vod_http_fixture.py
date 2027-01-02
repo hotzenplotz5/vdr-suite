@@ -17,6 +17,8 @@ def ebml(doctype):
 PREFIXES = {
     '/webm': ebml(b'webm'),
     '/mkv': ebml(b'matroska'),
+    '/acquire-mkv': ebml(b'matroska'),
+    '/acquire-webm': ebml(b'webm'),
     '/unknown-ebml': ebml(b'unknown'),
     '/truncated-ebml': b'\x1a\x45\xdf\xa3\x42\x00' + ebml(b'webm'),
     '/unknown-size-ebml': b'\x1a\x45\xdf\xa3\xff' + ebml(b'webm'),
@@ -44,12 +46,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         content_first = first + 1 if self.path == '/bad-range' else first
         self.send_header('Content-Range', f'bytes {content_first}-{last}/{LENGTH}')
         self.send_header('Content-Length', str(last-first+1))
-        self.send_header('ETag', '"new"' if self.path == '/changed' and first else '"fixture"')
+        self.send_header('ETag', '"new"' if (self.path == '/changed' and first or self.path == '/acquire-changed' and last > 511) else '"fixture"')
         self.end_headers()
         try:
             prefix = PREFIXES.get(self.path)
             data = DATA if prefix is None else prefix + DATA[len(prefix):]
-            self.wfile.write(b'x'*(last-first+1) if self.path == '/wrong-format' else data[first:last+1])
+            if self.path == '/acquire-truncated' and last > 511:
+                self.wfile.write(data[first:first+256*1024])
+            elif self.path == '/wrong-format' or self.path == '/acquire-wrong-format' and last > 511:
+                self.wfile.write(b'x'*(last-first+1))
+            else:
+                self.wfile.write(data[first:last+1])
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -67,6 +74,10 @@ if __name__ == '__main__':
             for path in ('/webm', '/mkv'):
                 assert [field for p, field in REQUESTS if p == path] == [
                     'bytes=0-511', 'bytes=0-31', f'bytes={LENGTH-57}-{LENGTH-1}']
+            for path in ('/acquire', '/acquire-mkv', '/acquire-webm', '/acquire-cancel',
+                         '/acquire-truncated', '/acquire-changed', '/acquire-wrong-format'):
+                assert [field for p, field in REQUESTS if p == path] == [
+                    'bytes=0-511', f'bytes=0-{LENGTH-1}'], path
         finally:
             server.shutdown()
             thread.join()
