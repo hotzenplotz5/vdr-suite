@@ -16,6 +16,12 @@ int main(int argc, char** argv)
     if (argc == 6 && std::string(argv[4]).find("scenario-") != std::string::npos) {
         const std::string name = argv[4];
         if (name.find("silent") != std::string::npos) return 1;
+        if (name.find("lock") != std::string::npos) {
+            std::cerr << "MEDIA_IMPORT_STAGE=start\n"
+                      << "MEDIA_IMPORT_LOCK_DETAIL=lock_present_denied\n"
+                      << "private /secret/path\n";
+            return 138;
+        }
         std::cerr << "MEDIA_IMPORT_STAGE=start\nMEDIA_IMPORT_STAGE=remux\n";
         if (name.find("publishing") != std::string::npos) {
             std::cerr << "MEDIA_IMPORT_STAGE=publish\n";

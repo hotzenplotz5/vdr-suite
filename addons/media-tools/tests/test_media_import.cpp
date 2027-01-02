@@ -301,17 +301,17 @@ void exerciseMldPublicationAndLock() {
     assert(::chmod(f.video.c_str(), 0777) == 0);
     assert(::chmod(f.source.c_str(), 0644) == 0);
     assert(::chmod(marker.c_str(), root ? 0644 : 0444) == 0);
-    assert(::chmod(lock.c_str(), root ? 0600 : 0400) == 0);
+    assert(::chmod(lock.c_str(), root ? 0600 : 0000) == 0);
     const auto markerTime = fs::last_write_time(marker);
 
-    auto childTest = [&](bool deniedLock) {
+    auto childTest = [&](bool deniedLock, bool readOnlyLock = false, bool missingLock = false) {
         const pid_t child = ::fork();
         assert(child >= 0);
         if (child == 0) {
             if (root && (::setgroups(0, nullptr) != 0 ||
                          ::setgid(65534) != 0 || ::setuid(65534) != 0))
                 ::_exit(77);
-            assert(::access(f.video.c_str(), W_OK | X_OK) == 0);
+            assert((::access(f.video.c_str(), W_OK | X_OK) == 0) == !missingLock);
             assert(::access(marker.c_str(), W_OK) != 0);
             assert(::geteuid() != 0);
             // Force real production ACL and rename fallback paths; all
@@ -331,9 +331,13 @@ void exerciseMldPublicationAndLock() {
             ::umask(0077);
             FakeProcess runner;
             const auto plan = inspectImport(f.request());
-            assert(inspectImportCapacity(plan).writable); // green preview
+            assert(inspectImportCapacity(plan).writable == !missingLock);
             if (deniedLock) {
                 bool diagnosed = false;
+                FILE* journal = std::tmpfile();
+                assert(journal);
+                const int saved = ::dup(STDERR_FILENO);
+                assert(saved >= 0 && ::dup2(::fileno(journal), STDERR_FILENO) >= 0);
                 try {
                     (void)executeRemuxImport(plan, runner, [](const ImportPlan&) {});
                 } catch (const std::runtime_error& error) {
@@ -341,15 +345,30 @@ void exerciseMldPublicationAndLock() {
                     diagnosed = code == 138 && std::string(importWorkerDiagnosticReason(code)) ==
                         "import_lock_permission_denied";
                 }
+                assert(::dup2(saved, STDERR_FILENO) >= 0);
+                ::close(saved);
+                std::rewind(journal);
+                char bytes[256]{};
+                const auto count = std::fread(bytes, 1, sizeof bytes, journal);
+                std::fclose(journal);
+                assert(std::string(bytes, count).find(missingLock
+                    ? "MEDIA_IMPORT_LOCK_DETAIL=lock_missing_create_denied\n"
+                    : "MEDIA_IMPORT_LOCK_DETAIL=lock_present_denied\n") != std::string::npos);
                 assert(diagnosed && runner.remuxes == 0 && runner.indices == 0);
             } else {
+                if (readOnlyLock) {
+                    assert(::access(lock.c_str(), R_OK) == 0);
+                    assert(::access(lock.c_str(), W_OK) != 0);
+                }
+                const int lockFlags = readOnlyLock ? O_RDONLY | O_CLOEXEC
+                    : O_CREAT | O_RDWR | O_CLOEXEC;
                 // A killed holder leaves only the file, never the lock.
                 int ready[2];
                 assert(::pipe(ready) == 0);
                 const pid_t holder = ::fork();
                 assert(holder >= 0);
                 if (holder == 0) {
-                    const int held = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+                    const int held = ::open(lock.c_str(), lockFlags, 0600);
                     const char ok = held >= 0 && ::flock(held, LOCK_EX | LOCK_NB) == 0;
                     if (::write(ready[1], &ok, 1) != 1) ::_exit(1);
                     for (;;) ::pause();
@@ -361,7 +380,7 @@ void exerciseMldPublicationAndLock() {
                 ::close(ready[0]);
                 ::close(ready[1]);
                 // Actually hold a competing lock with the worker's own UID.
-                const int fd = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+                const int fd = ::open(lock.c_str(), lockFlags, 0600);
                 assert(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0);
                 bool busy = false;
                 try {
@@ -390,9 +409,26 @@ void exerciseMldPublicationAndLock() {
     }
     assert(first == 0);
     assert(!fs::exists(f.video / "Sample"));
-    assert(modeOf(lock) == (root ? 0600 : 0400));
+    assert(modeOf(lock) == (root ? 0600 : 0000));
+    // Readable, non-writable lock: keep the exact inode and mode. Both a
+    // competing holder and a free lock must use the existing coordination.
+    assert(::chmod(lock.c_str(), root ? 0644 : 0400) == 0);
+    struct stat before{}, after{};
+    assert(::stat(lock.c_str(), &before) == 0);
+    assert(childTest(false, true) == 0);
+    assert(::stat(lock.c_str(), &after) == 0);
+    assert(before.st_ino == after.st_ino && before.st_dev == after.st_dev &&
+           before.st_uid == after.st_uid && before.st_mode == after.st_mode &&
+           before.st_size == after.st_size);
+    // A separate fresh target still exercises normal lock creation.
+    assert(fs::remove_all(f.video / "Sample") > 0);
     // Fixture-only removal; never advise removal of the host's actual lock.
     assert(fs::remove(lock));
+    // Distinguish an inaccessible existing lock from a denied creation.
+    assert(::chmod(f.video.c_str(), 0555) == 0);
+    assert(childTest(true, false, true) == 0);
+    assert(!fs::exists(lock));
+    assert(::chmod(f.video.c_str(), 0777) == 0);
     assert(childTest(false) == 0);
     assert(modeOf(marker) == (root ? 0644 : 0444));
     assert(fs::last_write_time(marker) == markerTime);
@@ -430,6 +466,10 @@ int main() {
         assert(std::string(importTargetAccessFailure(false, EPERM)) == "target_access_denied");
         assert(std::string(importTargetAccessFailure(false, EIO)) == "target_not_writable");
         Fixture f;
+        // The archive root cannot be / or relative: both would violate the
+        // existing disjoint/absolute root contract before any write.
+        mustFail([&] { (void)inspectImport({f.input, "/", f.source}); });
+        mustFail([&] { (void)inspectImport({f.input, "video", f.source}); });
         const auto plan = inspectImport(f.request());
         const auto ready = inspectImportCapacity(plan);
         assert(ready.writable && ready.failureCode.empty());

@@ -1817,11 +1817,40 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     // backend worker; no stale-PID guessing or global /tmp 0777 job directory.
     const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
     FdGuard lock(::open(lockName.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (lock.fd < 0 && (errno == EACCES || errno == EPERM)) {
+        const int writeError = errno;
+        // The lock is never written to. A readable legacy lock can still
+        // participate in the SAME exclusive flock (as historical proof does).
+        // Do not create, unlink, chmod, chown, or substitute another inode.
+        {
+            FdGuard existing(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC |
+                                     O_NOFOLLOW | O_NONBLOCK));
+            struct stat held{}, named{};
+            if (existing.fd >= 0 && ::fstat(existing.fd, &held) == 0 &&
+                S_ISREG(held.st_mode) && held.st_nlink == 1 &&
+                ::lstat(lockName.c_str(), &named) == 0 && sameObject(held, named)) {
+                lock.fd = existing.fd;
+                existing.fd = -1;
+            }
+        }
+        if (lock.fd < 0) errno = writeError;
+    }
     if (lock.fd < 0) {
         const int error = errno;
         if (historical) throw std::runtime_error("historical retry lock unavailable");
-        if (error == EACCES || error == EPERM)
+        if (error == EACCES || error == EPERM) {
+            // Fixed, path-free observations for the Agent journal. This is
+            // diagnostic only: a concurrent filesystem change is possible.
+            struct stat info{};
+            const char* detail = "lock_lookup_failed";
+            if (::lstat(lockName.c_str(), &info) == 0)
+                detail = S_ISREG(info.st_mode) ? "lock_present_denied" : "lock_not_regular";
+            else if (errno == ENOENT)
+                detail = "lock_missing_create_denied";
+            const std::string line = std::string("MEDIA_IMPORT_LOCK_DETAIL=") + detail + "\n";
+            (void)::write(STDERR_FILENO, line.data(), line.size());
             throw std::runtime_error("backend import lock permission denied");
+        }
         if (error == EROFS)
             throw std::runtime_error("backend import lock read-only filesystem");
         throw std::runtime_error("cannot open backend import lock");

@@ -486,3 +486,57 @@ Import/Readback auf diesem Host noch NOT_VERIFIED.
 ## MPERM (2026-12)
 - Dateisystem-UUID-Bindung entfernt, Inventar-Readback beschleunigt.
 - Privilegierter Dateihelfer (`vdr-suite-media-fileop`) mit `SO_PEERCRED`, `SocketMode=0660` + dynamischer Agent-Gruppe, Debian- & MLD-Paketierung, TOCTOU-Härtung und sicherem `linkat`+`unlinkat`-Rollback integriert.
+
+## MT.MLD – Import-Lock und native TVScraper-Abstürze (02.01.2027)
+
+- Basis: `main` `b502b947108dc08a5211300d82b9fac07dcdeeb7`.
+  MLD 6.6 meldet am 01.01. zweimal `exit=138`,
+  `import_lock_permission_denied`, `stage=start`, `detail=none`.
+  Im Worker bedeutet das EACCES/EPERM beim Öffnen von
+  `<konfiguriertes VDR-Aufnahmeziel>/.vdr-suite-media-import.lock`
+  mit `O_CREAT|O_RDWR`, Modus 0600, vor Staging, Remux und Index.
+  Die Agent-Unit läuft als `vdr:vdr` (UMask 0077); für VDR/Daemon
+  enthält der Log keine gesetzten systemd-User. Effektive Prozess-UID,
+  Zielpfad, Lock-Inode/Owner/Mode und Mount-Namespace fehlen im Bericht.
+  Eine root-eigene 0600-Datei oder verweigerte Neuanlage sind mögliche,
+  unterschiedliche Ursachen; keine davon ist auf diesem Host bewiesen.
+- Reproduzierter Fehler: Eine bereits existierende, lesbare, nicht
+  beschreibbare Lockdatei verhindert den Import, obwohl nur ein exklusiver
+  `flock` und kein Schreiben in die Datei benötigt wird. Der Worker
+  versucht bei EACCES/EPERM dieselbe reguläre, nicht verlinkte Datei
+  lesend zu öffnen und erwirbt unverändert den exklusiven Lock. Kein
+  Löschen, Ersetzen, chmod/chown, zweiter Lock oder Retry des Auftrags.
+  Vollständig unlesbare Locks bleiben Exit 138; bei einem Dateisystem,
+  das exklusive Locks auf lesenden Deskriptoren nicht unterstützt, bleibt
+  der Import verweigert. Agent-Log unterscheidet nun bei Exit 138 die
+  Beobachtungen `lock_present_denied`, `lock_missing_create_denied`,
+  `lock_not_regular`, `lock_lookup_failed` ohne Pfade/Geheimnisse.
+  Kein neues binäres Admission-Gate und kein Rechtewechsel.
+- Kein Hinweis auf versehentliche Importe direkt unter `/` in dieser
+  Datei: Produktionspfad kommt aus dem lokalen Quelleninventar;
+  absolute, normalisierte, getrennte Quell-/Zielwurzeln sind bereits
+  vorgeschrieben (`checkedRoot`, `inspectImport`). `/` ist mit jeder
+  absoluten anderen Wurzel überlappend und wird vor dem Worker-I/O
+  abgewiesen. Regression prüft auch relative Zielwurzel. Keine
+  distributionsspezifische Pfadvorgabe. Andere Root-Dateien sind ohne
+  Pfad-/Inode-/Prozessbelege nicht diesem Import zuzuordnen.
+- Regression: isolierter Worker-Build und C++-Test (69 Prüffälle) mit
+  tatsächlich verweigertem open, lesbarem Lock, konkurrierendem flock,
+  unverändertem Lock-Inode/Mode/Owner, fehlendem Lock bei verweigerter
+  Erstellung und erneut freier Lock-Erstellung. Root-Owner/UID-Wechsel
+  bleibt CI-Variante; lokal nicht-root DAC-Surrogat, ACL-Test übersprungen.
+  Gepinnter Agent-Executor enthält Journal-/Pfadfilter-Regression;
+  Root-Fixture-Abnahme erfolgt in bestehender CI, nicht am produktiven VDR.
+- TVScraper separat: 10 Kernel-Absturzmeldungen, 8 im tvscraper-Thread,
+  davon 7 mit gleicher gemeldeter Bibliotheksposition. Die 503 gemeldeten
+  invalid-artwork-file-Ergebnisse sind alle Typ 2 mit leerem Pfad und
+  0x0-Dimensionen; upstream `services.c` erlaubt trotzdem EPG-Fallbackbilder
+  bei `tNone`. SuiteBridge unterscheidet `no-artwork` von tatsächlich
+  ungültiger nichtleerer Bildreferenz; EPG-Fallback und Provider-Aufrufe
+  bleiben erhalten. Siehe `vdr-plugin-suite-bridge/BUILDING.md`.
+  Kein Nachweis, dass SuiteBridge den nativen Absturz auslöst; für Zuordnung
+  sind Backtrace und identischer TVScraper-Build mit Symbolen erforderlich.
+- REAL-MLD/yaVDR: NOT_VERIFIED. Keine Installation oder produktive
+  Rechteänderung. Bei einem tatsächlich root-eigenen 0600-Lock muss die
+  bestehende native Besitz-/Dienstkonfiguration gezielt geklärt werden;
+  kein pauschales Entfernen eines möglicherweise gehaltenen Locks.

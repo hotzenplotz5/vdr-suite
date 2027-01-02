@@ -58,6 +58,11 @@ struct WorkerStderr {
     }
 
     const char* detail() const {
+        for (const char* value : {"lock_present_denied", "lock_missing_create_denied",
+                                  "lock_not_regular", "lock_lookup_failed"}) {
+            if (tail.find(std::string("MEDIA_IMPORT_LOCK_DETAIL=") + value + "\n")
+                != std::string::npos) return value;
+        }
         static constexpr const char* known[][2] = {
             {"No space left", "no_space"},
             {"Permission denied", "permission_denied"},

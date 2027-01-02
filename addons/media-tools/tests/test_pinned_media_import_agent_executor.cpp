@@ -608,6 +608,22 @@ int main()
         assert(run("noisy", 0) == "worker_failed");
         // The pinned Worker emits exit 107: diagnostic only, never publication proof.
         assert(run("subtitle", 0) == "subtitle_inventory_failed");
+        FILE* journal = std::tmpfile();
+        assert(journal);
+        const int saved = ::dup(STDERR_FILENO);
+        assert(saved >= 0 && ::dup2(::fileno(journal), STDERR_FILENO) >= 0);
+        assert(run("lock", 0) == "import_lock_permission_denied");
+        std::fflush(stderr);
+        assert(::dup2(saved, STDERR_FILENO) >= 0);
+        ::close(saved);
+        std::rewind(journal);
+        char bytes[2048]{};
+        const auto count = std::fread(bytes, 1, sizeof bytes, journal);
+        std::fclose(journal);
+        const std::string text(bytes, count);
+        assert(text.find("exit=138 reason=import_lock_permission_denied stage=start "
+                         "detail=lock_present_denied diagnostic_exit=138") != std::string::npos);
+        assert(text.find("/secret/path") == std::string::npos);
         assert(run("hang", 3) == "worker_time_limit");
     }
 
