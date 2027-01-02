@@ -249,6 +249,7 @@ DAEMON_SRC := \
         core/daemon/src/MediaCalibrationOperationRuntime.cpp \
         core/daemon/src/IptvRefreshOperationRuntime.cpp \
         core/daemon/src/IptvVodAcquisitionOperation.cpp \
+        core/daemon/src/IptvVodAcquisitionRuntime.cpp \
         core/daemon/src/RecordingArtworkHttpServer.cpp \
         core/daemon/src/RestfulApiEventStreamClient.cpp \
         core/daemon/src/EmbeddedBackendLifecycle.cpp \

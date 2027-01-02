@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "IptvVodAcquisitionOperation.h"
+#include "IptvVodAcquisitionRuntime.h"
 #include "Database.h"
 #include <cassert>
 #include <filesystem>
 #include <iostream>
 #include <vector>
 #include <thread>
+#include <condition_variable>
 
 using namespace vdrsuite::iptv;
 using namespace vdrsuite::operations;
@@ -26,6 +28,94 @@ struct StageDirectory {
     std::uint64_t bytes(const std::string& id) const {return std::filesystem::file_size(stage(id));}
 };
 }
+namespace {
+void exerciseRuntime(const std::string& base){
+    StageDirectory parent;
+    Database db;assert(db.open(parent.path+"/runtime.sqlite"));
+    MutationOperationRepository journal(db);assert(journal.ensureSchema());
+    const std::string source(32,'d'),generation(32,'e');
+    const VodPlaybackIdentity item{source,generation,"movie","vod_"+source+"_m_2"};
+    std::mutex eventMutex;std::condition_variable changed;
+    std::vector<MutationOperation> events;
+    std::atomic<int> resolves{0};
+    std::atomic<bool> authorized{true};
+    std::string locator=base+"/runtime-ok";
+    const auto notify=[&](const std::string& id){
+        auto op=journal.findById(id);assert(op.ok());
+        {std::lock_guard<std::mutex> lock(eventMutex);events.push_back(op.operation);}
+        changed.notify_all();
+    };
+    const auto resolve=[&](const std::string& backend,const VodPlaybackIdentity& request,std::int64_t rev)
+        ->std::optional<std::string>{
+        ++resolves;
+        if(backend!="local"||request.generation!=generation||request.id!=item.id||rev!=7)return {};
+        return locator;
+    };
+    const auto allowed=[&]{return authorized.load();};
+    const auto wait=[&](const std::string& id,bool progress=false){
+        std::unique_lock<std::mutex> lock(eventMutex);
+        const auto find=[&]()->std::optional<MutationOperation>{
+            for(const auto& row:events)if(row.operationId==id&&
+                (progress?row.resultReference.rfind("iptv_vod_bytes:",0)==0:
+                    mutationOperationStateTerminal(row.state)||row.state==State::outcomeUnknown))return row;
+            return {};
+        };
+        assert(changed.wait_for(lock,std::chrono::seconds(10),[&]{return find().has_value();}));
+        return *find();
+    };
+    const auto staging=parent.path+"/vod-acquisitions";
+    std::string completed,cancelled;
+    {
+        IptvVodAcquisitionRuntime runtime(db,journal,parent.path,resolve,notify);
+        assert(!std::filesystem::exists(staging));
+        authorized=false;
+        assert(runtime.start("local","actor",1,item,7,"denied",allowed).status==Status::invalid);
+        assert(!std::filesystem::exists(staging));authorized=true;
+        const auto first=runtime.start("local","actor",1,item,7,"ok",allowed);
+        assert(first.ok());completed=first.operation.operationId;
+        assert(wait(completed).state==State::succeeded);
+        // Joining is deterministic for the first worker before preparing the
+        // next controlled task; no provider request or new staging on replay.
+        const int before=resolves.load();
+        const auto replay=runtime.start("local","actor",1,item,7,"ok",allowed);
+        assert(replay.status==Status::idempotentReplay&&replay.operation.operationId==completed);
+        assert(resolves.load()==before);
+    }
+    {
+        // Startup reconciliation doesn't create or contact the origin.
+        const int before=resolves.load();
+        IptvVodAcquisitionRuntime runtime(db,journal,parent.path,resolve,notify);
+        assert(resolves.load()==before);
+        locator=base+"/runtime-cancel";
+        const auto second=runtime.start("local","actor",1,item,7,"cancel",allowed);
+        assert(second.ok());cancelled=second.operation.operationId;
+        wait(cancelled,true);
+        assert(runtime.start("local","actor",1,item,7,"busy",allowed).status==Status::operationConflict);
+        assert(runtime.start("local","actor",1,item,7,"cancel",allowed).status==Status::idempotentReplay);
+        assert(!runtime.cancel("local","foreign",cancelled));
+        assert(runtime.cancel("local","actor",cancelled));
+        assert(wait(cancelled).state==State::failedVerified);
+        runtime.stop();
+    }
+    assert(std::filesystem::file_size(staging+"/"+completed+".part")==Length);
+    const auto partial=std::filesystem::file_size(staging+"/"+cancelled+".part");
+    assert(partial>0&&partial<Length);
+    {
+        IptvVodAcquisitionRuntime runtime(db,journal,parent.path,resolve,notify);
+        locator=base+"/runtime-stop";
+        const auto third=runtime.start("local","actor",1,item,7,"shutdown",allowed);
+        assert(third.ok());wait(third.operation.operationId,true);
+        runtime.stop();assert(wait(third.operation.operationId).state==State::failedVerified);
+    }
+    // A symlink in place of the private stage directory never receives writes.
+    StageDirectory wrong;
+    assert(::symlink(staging.c_str(),(wrong.path+"/vod-acquisitions").c_str())==0);
+    IptvVodAcquisitionRuntime invalid(db,journal,wrong.path,resolve,{});
+    assert(invalid.start("local","actor",1,item,7,"bad-dir",allowed).status==Status::storageError);
+    std::cout<<"IPTV VOD runtime dispatch, independent worker, cancellation, shutdown and private staging: PASS\n";
+}
+}
+
 int main(int argc,char** argv){
     assert(argc==2);const std::string base=argv[1];
     StageDirectory dir;const std::string databaseName=dir.path+"/journal.sqlite";
@@ -115,4 +205,5 @@ int main(int argc,char** argv){
     assert(row(partial).state==State::outcomeUnknown&&dir.bytes(partial)==7);
     assert(dir.bytes(interrupted)>0&&!restarted.verifiedStage(interrupted,yes));
     std::cout<<"IPTV VOD acquisition operation, progress, idempotency, interruption and durable recovery: PASS\n";
+    exerciseRuntime(base);
 }

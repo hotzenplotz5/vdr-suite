@@ -70,7 +70,7 @@ MutationOperationRepositoryResult IptvVodAcquisitionOperation::reserve(const std
     std::int64_t revision,const std::string& key,const Admission& allowed) {
     const auto parsed=parseVodPlaybackIdentity("iptv-vod:"+item.sourceId+":"+item.generation+":"+item.type+":"+item.id);
     if(!parsed||parsed->sourceId!=item.sourceId||parsed->generation!=item.generation||
-        parsed->type!=item.type||parsed->id!=item.id||revision<=0||!permitted(allowed)||!privateDir(directory_))
+        parsed->type!=item.type||parsed->id!=item.id||revision<=0||!permitted(allowed))
         return {Status::invalid,{}};
     // Reuse the canonical item ID and source/catalog revision. Never persist
     // a provider URL or a staging path in the operation.
@@ -95,7 +95,7 @@ MutationOperationRepositoryResult IptvVodAcquisitionOperation::reserve(const std
         return {Status::idempotentReplay,old};
     }
     if(previous.status!=Status::notFound)return previous;
-    if(!permitted(allowed))return {Status::invalid,{}};
+    if(!permitted(allowed)||!privateDir(directory_))return {Status::invalid,{}};
     const auto saved=operations_.reserve(op);
     lease.unlock();
     try{if(saved.ok()&&notify_)notify_(saved.operation.operationId);}catch(...){}
@@ -111,7 +111,7 @@ bool IptvVodAcquisitionOperation::advance(Operation& op,State next,const std::st
     return true;
 }
 bool IptvVodAcquisitionOperation::execute(const std::string& id,const IptvVodHttpSource& source,
-    const Admission& allowed) {
+    const Admission& allowed,const Admission& finalAllowed) {
     const auto found=operations_.findById(id);
     if(!found.ok()||!owned(found.operation))return false;
     auto op=found.operation;
@@ -136,18 +136,27 @@ bool IptvVodAcquisitionOperation::execute(const std::string& id,const IptvVodHtt
         }
     });
     if(!current)return false; // ownership/revision lost: do not overwrite newer state
-    if(result.state!=VodAcquisitionState::complete||!check()) {
+    const auto finalCheck=[&]{return check()&&(!finalAllowed||permitted(finalAllowed));};
+    if(result.state!=VodAcquisitionState::complete||!finalCheck()) {
         const auto reason=result.state==VodAcquisitionState::stagingFailed?"staging_failed":
             result.state==VodAcquisitionState::originFailed?"origin_failed":"interrupted";
         return advance(op,State::failedVerified,"iptv_vod_"+std::string(reason)+":"+std::to_string(result.bytes));
     }
     const auto proof=evidence(op,fd.value,extension(source.contentType()));
-    if(proof.empty()||!syncDirectory(directory_)||!check())
+    if(proof.empty()||!syncDirectory(directory_)||!finalCheck())
         return advance(op,State::failedVerified,"iptv_vod_staging_unconfirmed:"+std::to_string(result.bytes));
     if(!advance(op,State::executedUnverified,proof))return false;
     // The operation describes acquisition, never a successful local import.
-    if(!matchesStage(op)||!check())return advance(op,State::failedVerified,"iptv_vod_staging_changed");
+    if(!matchesStage(op)||!finalCheck())return advance(op,State::failedVerified,"iptv_vod_staging_changed");
     return advance(op,State::succeeded,proof);
+}
+bool IptvVodAcquisitionOperation::failBeforeDispatch(const std::string& id,bool interrupted) {
+    const auto found=operations_.findById(id);
+    if(!found.ok()||!owned(found.operation))return false;
+    auto op=found.operation;
+    if(op.state!=State::accepted&&op.state!=State::queued)return false;
+    return advance(op,interrupted?State::cancelled:State::failedBeforeDispatch,
+        interrupted?"iptv_vod_interrupted_before_dispatch":"iptv_vod_origin_unavailable");
 }
 bool IptvVodAcquisitionOperation::matchesStage(const Operation& op) const {
     if(!owned(op)||!privateDir(directory_))return false;

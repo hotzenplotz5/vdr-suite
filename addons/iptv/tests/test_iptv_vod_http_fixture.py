@@ -3,6 +3,7 @@ import http.server
 import subprocess
 import sys
 import threading
+import time
 
 LENGTH = 2 * 1024 * 1024 + 57
 PREFIX = b'\x00\x00\x00\x18ftypisom'
@@ -51,7 +52,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             prefix = PREFIXES.get(self.path)
             data = DATA if prefix is None else prefix + DATA[len(prefix):]
-            if self.path == '/acquire-truncated' and last > 511:
+            if self.path in ('/runtime-cancel', '/runtime-stop') and last > 511:
+                for pos in range(first, last+1, 64*1024):
+                    self.wfile.write(data[pos:min(last+1,pos+64*1024)])
+                    self.wfile.flush()
+                    time.sleep(0.06)
+            elif self.path == '/acquire-truncated' and last > 511:
                 self.wfile.write(data[first:first+256*1024])
             elif self.path == '/wrong-format' or self.path == '/acquire-wrong-format' and last > 511:
                 self.wfile.write(b'x'*(last-first+1))
@@ -69,10 +75,11 @@ if __name__ == '__main__':
             subprocess.run([sys.argv[1], f'http://127.0.0.1:{server.server_port}'], check=True, timeout=30)
             if len(sys.argv) > 2 and sys.argv[2] == '--operation':
                 for path in ('/operation-ok?provider=private', '/operation-cancel',
-                             '/operation-ready', '/operation-changed', '/operation-race'):
+                             '/operation-ready', '/operation-changed', '/operation-race',
+                             '/runtime-ok', '/runtime-cancel', '/runtime-stop'):
                     assert [field for p, field in REQUESTS if p == path] == [
                         'bytes=0-511', f'bytes=0-{LENGTH-1}'], path
-                assert len(REQUESTS) == 10, REQUESTS
+                assert len(REQUESTS) == 16, REQUESTS
                 sys.exit(0)
             movie = [field for path, field in REQUESTS if path == '/movie?token=private']
             assert movie == ['bytes=0-511', 'bytes=17-2000000',

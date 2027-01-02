@@ -212,11 +212,14 @@ private:
 };
 }
 
-std::shared_ptr<IptvVodHttpSource> IptvVodHttpSource::open(const std::string& locator,Clock::time_point deadline) {
+std::shared_ptr<IptvVodHttpSource> IptvVodHttpSource::open(const std::string& locator,Clock::time_point deadline,
+    const std::function<bool()>& allowed) {
     // One bounded range proves a finite, byte-seekable origin and identifies
     // MP4 or the EBML DocType (WebM/Matroska). No codec claim is made.
     // Unknown/non-range formats remain for the existing adaptation pipeline.
-    RangeTransfer probe(locator,0,511,0,{},[deadline]{return Clock::now()<deadline;});
+    RangeTransfer probe(locator,0,511,0,{},[&]{
+        try{return Clock::now()<deadline&&(!allowed||allowed());}catch(...){return false;}
+    });
     std::string prefix;
     for(;;) {
         auto bytes=probe.read();

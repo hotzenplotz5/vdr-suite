@@ -956,7 +956,7 @@ test-addon-iptv-vod:
 	python3 addons/iptv/tests/test_iptv_vod_http_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_http_source"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/daemon/include -I core/operations/include $$($(PKG_CONFIG) --cflags libcurl) \
 		core/sqlite/src/Database.cpp core/operations/src/MutationOperation.cpp core/operations/src/MutationOperationIdentity.cpp core/operations/src/MutationOperationRepository.cpp \
-		addons/iptv/src/IptvVodHttpSource.cpp core/daemon/src/IptvVodAcquisitionOperation.cpp addons/iptv/tests/test_iptv_vod_acquisition_operation.cpp \
+		addons/iptv/src/IptvVodHttpSource.cpp core/daemon/src/IptvVodAcquisitionOperation.cpp core/daemon/src/IptvVodAcquisitionRuntime.cpp addons/iptv/tests/test_iptv_vod_acquisition_operation.cpp \
 		-lsqlite3 -lcrypto $$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_vod_acquisition_operation"
 	python3 addons/iptv/tests/test_iptv_vod_http_fixture.py "$(BUILD_DIR)/addons/test_iptv_vod_acquisition_operation" --operation
 

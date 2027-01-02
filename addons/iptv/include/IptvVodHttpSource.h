@@ -17,7 +17,8 @@ struct VodAcquisitionResult {
 // No media URL, cookie, origin header or provider credential is public.
 class IptvVodHttpSource final : public MediaByteSource {
 public:
-    static std::shared_ptr<IptvVodHttpSource> open(const std::string& locator,Clock::time_point deadline);
+    static std::shared_ptr<IptvVodHttpSource> open(const std::string& locator,Clock::time_point deadline,
+        const std::function<bool()>& allowed={});
     std::uint64_t size() const override {return size_;}
     const std::string& contentType() const override {return type_;}
     bool available() const override {return !revoked_.load()&&Clock::now()<deadline_;}

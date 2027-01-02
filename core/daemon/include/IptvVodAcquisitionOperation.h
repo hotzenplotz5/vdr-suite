@@ -25,7 +25,10 @@ public:
     // have been resolved privately from the same authorized item by the caller.
     // True means a terminal state was durably recorded, not necessarily success.
     bool execute(const std::string& operationId,const IptvVodHttpSource& source,
-        const Admission& allowed);
+        const Admission& allowed,const Admission& finalAllowed={});
+    // The acquired source could not be opened or the task was cancelled
+    // before claim. No second dispatch or client-supplied diagnostic.
+    bool failBeforeDispatch(const std::string& operationId,bool interrupted);
     // Startup-only, after prior workers have stopped. Never fetch/replay or
     // delete partial bytes. Reconcile only a previously recorded completion.
     bool recover();

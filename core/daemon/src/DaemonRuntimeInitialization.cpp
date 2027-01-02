@@ -8053,6 +8053,24 @@ bool DaemonRuntime::initialize()
             [hub=deviceLiveEventHub_](const std::string& operationId) {
                 if(hub)hub->publishOperation(operationId);
             },[this] {recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);});
+        // A separate execution lane, not a second operation journal or service.
+        // Reuse the already protected IPTV state root and private VOD resolver.
+        iptvVodAcquisition_=std::make_unique<vdrsuite::iptv::IptvVodAcquisitionRuntime>(
+            database_,*mutationOperationRepository_,
+            (std::filesystem::path(database_.filename()).parent_path()/"secrets"/"iptv").string(),
+            [this](const std::string& backend,const vdrsuite::iptv::VodPlaybackIdentity& item,
+                std::int64_t expectedRevision)->std::optional<std::string> {
+                auto lease=database_.acquireTransactionLease();
+                if(!iptvCatalogRepository_||!iptvSourceRuntime_)return {};
+                const auto source=iptvCatalogRepository_->read(backend,item.sourceId);
+                if(!source||source->revision!=expectedRevision)return {};
+                const auto state=iptvCatalogRepository_->vodState(*source);
+                if(!state||state->generation!=item.generation||state->revision!=source->revision||
+                    !iptvCatalogRepository_->vodPlayable(*source,*state,item.type,item.id))return {};
+                return iptvSourceRuntime_->resolveVod(*source,*state,item.type,item.id);
+            },[hub=deviceLiveEventHub_](const std::string& operationId){
+                if(hub)hub->publishOperation(operationId);
+            });
         iptvRefreshOperations_->schedule(bridge.backendId,
             [authorizeRefresh,iptvPayloadAvailable,backend=bridge.backendId](const vdrsuite::iptv::PlaylistSchedule& p) {
                 return iptvPayloadAvailable()?authorizeRefresh(backend,p.actor,p.activation):0;
