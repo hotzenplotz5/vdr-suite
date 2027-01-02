@@ -997,6 +997,10 @@ test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match test-addon-ip
 		addons/iptv/tests/test_m3u_catalog.cpp \
 		-o "$(BUILD_DIR)/addons/test_m3u_catalog"
 	"$(BUILD_DIR)/addons/test_m3u_catalog"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include -I core/agent/include \
+		addons/iptv/src/StalkerProvider.cpp addons/iptv/tests/test_stalker_parser.cpp \
+		-o "$(BUILD_DIR)/addons/test_stalker_parser"
+	"$(BUILD_DIR)/addons/test_stalker_parser" addons/iptv/tests/fixtures/stalker
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include \
 		$$($(PKG_CONFIG) --cflags libcurl) \
 		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp \

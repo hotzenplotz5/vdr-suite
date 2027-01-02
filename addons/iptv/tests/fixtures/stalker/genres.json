@@ -1,0 +1,6 @@
+{"js":[
+ {"id":"*","title":"All","alias":"All","censored":0},
+ {"id":"1","title":"News","alias":"news","censored":"0"},
+ {"id":2,"title":"Sport \ud83c\udfc6","alias":"sport"},
+ {"id":"9","title":"Restricted","censored":"1"}
+]}

@@ -1,0 +1,6 @@
+{"js":{"total_items":4,"max_page_items":4,"cur_page":0,"selected_item":0,"data":[
+ {"id":"101","name":"Synthetic News","number":"1","cmd":"ffmpeg http://localhost/ch/101_","tv_genre_id":"1","xmltv_id":"news.example","logo":"https://images.invalid/101.png","use_http_tmp_link":"1","use_load_balancing":"0","cmds":[{"id":"1","url":"ignored","nested":{"a":[1,null,true]}}]},
+ {"id":102,"name":"Sport \u00e4 \ud83d\ude00","number":2,"cmd":"ffmpeg http:\/\/media.invalid\/102.ts","tv_genre_id":2,"logo":"102.png","use_http_tmp_link":0,"use_load_balancing":false},
+ {"id":"103","name":"Unknown flags","number":"x","cmd":"auto http://media.invalid/103","tv_genre_id":"77","xmltv_id":"","use_http_tmp_link":""},
+ {"id":"104","name":"No command","cmd":""}
+]},"text":""}
