@@ -392,3 +392,18 @@ without calling the provider, all threads are joined, and the listener path is
 removed. The VDR plugin destructor also joins the control plane before its
 callback dependencies are destroyed. This standalone Unix-socket test is not
 a substitute for real VDR shutdown/backtrace acceptance.
+
+### TVScraper artwork absence (2027-01-02)
+
+The MLD 6.6 runtime report contains 503 `invalid-artwork-file` entries with
+`tNone`, an empty path and zero dimensions. TVScraper's public `getImage`
+contract permits fallback EPG images even with `tNone` (upstream
+`services.c`, `cScraperVideoImp::getImage`). The adapter keeps that lookup
+and its existing orientation preferences, but logs `result=no-artwork`
+for an empty returned path. A nonempty unavailable/invalid reference still
+logs `invalid-artwork-file`, and valid images still use actual file dimensions.
+`make test-epg-artwork-contract` now exercises the real adapter with a mock
+provider (empty, missing, valid fallback, movie and series). This is not a
+native TVScraper crash fix: the report's repeated native faults in the
+TVScraper thread require a symbolized backtrace and the exact installed ABI.
+Neither the TVScraper database nor its provider-owned lifecycle is modified.

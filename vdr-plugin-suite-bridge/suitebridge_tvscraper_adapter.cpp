@@ -271,6 +271,15 @@ SuiteBridgeTvScraperAdapter::ResolvePreferredArtwork(
   }
 
   const cTvMedia media = PreferredArtwork(*request.m_scraperVideo);
+  // TVScraper can return an EPG fallback image even for tNone. Ask for it,
+  // but do not mistake the legitimate empty result for a broken file.
+  if (media.path.empty()) {
+    isyslog(
+        "suitebridge: tvscraper result=no-artwork event=%u type=%d",
+        event.EventID(),
+        static_cast<int>(request.m_scraperVideo->getVideoType()));
+    return {};
+  }
 
   const SuiteBridgeArtworkReference reference = ToArtworkReference(media);
   if (!reference.Valid()) {

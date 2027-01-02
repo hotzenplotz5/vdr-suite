@@ -240,6 +240,12 @@ test-epg-artwork-contract:
 		-o $(EPG_ARTWORK_CONTRACT_TEST)
 	$(EPG_ARTWORK_CONTRACT_TEST)
 	rm -f $(EPG_ARTWORK_CONTRACT_TEST)
+	$(CXX) -std=c++17 -Wall -Wextra -pedantic -I. -Itests/tvscraper_fakes \
+		suitebridge_artwork_reference.cpp suitebridge_tvscraper_adapter.cpp \
+		tests/test_suitebridge_tvscraper_artwork.cpp \
+		-o $(EPG_ARTWORK_CONTRACT_TEST)
+	$(EPG_ARTWORK_CONTRACT_TEST)
+	rm -f $(EPG_ARTWORK_CONTRACT_TEST)
 
 test-epg-metadata-contract:
 	$(CXX) -std=c++17 -Wall -Wextra -pedantic -I. \
